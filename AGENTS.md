@@ -16,7 +16,8 @@ The project should provide:
 - User-defined custom commands runnable inside or outside the project's services.
 - Generation of an `apc.json` file on every invocation so services can consume the pod configuration without parsing TOML.
 - Clear feedback for errors, missing binaries, invalid configuration, and Podman failures.
-- Linux as the primary target, with other platforms supported where practical.
+- Cross-platform support, with Linux, macOS, and Windows as the primary targets.
+- Keep platform-specific behavior behind small, testable abstractions and use platform-appropriate paths, permissions, process handling, and certificate trust-store integration.
 
 ## Why pods: the localhost model
 
@@ -263,6 +264,8 @@ command = ["podman", "pod", "ps"]
 ### Service lifecycle and logs
 
 - `apc start` and `apc stop` accept zero or more service names. With no names, they operate on all configured services; with names, they operate only on the named services. Validate all names before making Podman calls and report unknown names clearly.
+- Before starting services, `apc start` checks whether every required service/client image and configured download is available locally. If any are missing, run the same pull logic as `apc pull` to fetch the missing resources, and stop with a clear error if pulling fails.
+- `apc start` ensures the project pod exists before starting services. If it does not exist, create it by reusing the same service logic as `apc pod create`.
 - `apc logs` displays logs from all services by default and accepts zero or more service names to limit output to those services. Support `-f` and `--follow` to continue streaming new log output.
 - Prefix each log line with its service name. When output is a terminal, use distinct colors per service; keep prefixes readable and avoid color escape sequences when output is redirected or piped.
 
@@ -316,6 +319,7 @@ Implementation guidance:
 - Base the implementation on Go's standard library (`crypto/x509`, `crypto/ecdsa`, `crypto/tls`), following the design of [mkcert](https://github.com/FiloSottile/mkcert), which is itself written in Go, creates a local CA, optionally installs it into the system trust store, and issues locally-trusted certificates from it. Its BSD-licensed source is a good reference for trust-store handling across Linux, macOS, and Windows.
 - Generate the root CA once per project/pod and store it in a well-known location inside the project (for example `.apc/ca/`), ignored by git.
 - Generate one leaf certificate per service with SANs for `localhost`, the service name, and any user-configured SANs, since in-pod services reach each other via `localhost`.
+- Certificate definitions may optionally specify certificate and private-key output paths. Resolve relative paths against the config directory; when omitted, use the project-managed defaults. Validate configured paths and expose the resolved paths in `apc.json`.
 - Write certificates and keys with restrictive file permissions (for example `0600`).
 - Never commit CA keys or service keys; add their locations to `.gitignore`.
 - Expose certificate paths in `apc.json` so services can find them.
