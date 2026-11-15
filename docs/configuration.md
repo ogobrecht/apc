@@ -7,7 +7,8 @@
 - Look for `apc.toml` in the current directory and the project root. A config may be in the project root or one top-level subdirectory.
 - If more than one candidate exists in the project root and its top-level subdirectories, fail with all found paths and ask the user to keep exactly one.
 - Do not recurse below top-level subdirectories or follow symlinks out of the project.
-- `--config <path>` selects one file and overrides discovery.
+- Root persistent `--config <path>` selects any specific file and overrides discovery, allowing management of different pods from any working directory.
+- The directory containing the selected `apc.toml` is the config directory, the working directory for custom commands, and the base for relative paths and project-managed folders.
 - **Open decision:** define how the project root is found and how the current directory relates to it.
 
 ## Schema
@@ -45,6 +46,7 @@ image = "ghcr.io/example/api:latest"
 command = ["./migrate"]
 
 [[downloads]]
+name = "linux tool"
 source = "https://example.com/tool/1.2.3/tool-linux-amd64.tar.gz"
 target = "./downloads/tool.tar.gz"
 
@@ -66,7 +68,6 @@ client = "migrate"
 - Validate port mappings, image references, volume paths, environment syntax, download sources, and certificate SANs before execution.
 - Do not silently ignore invalid config or mutate `apc.toml` unless a command is explicitly designed to do so.
 - Document fields, defaults, validation, and JSON representation. Keep the schema versioned.
-- **Open decision:** downloads are required to have unique names by the rules, but the example/schema has no download `name` field. Resolve before implementing validation.
 - **Open decision:** settle the exact command target field spelling (`service` and `client`; earlier drafts also mentioned `container`).
 
 ## Services and clients
