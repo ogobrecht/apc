@@ -11,7 +11,7 @@ This document is the single source of truth for the public command surface. Comm
 | `apc start [service...]` | Start all configured services or only the named services | Root persistent `--config <path>` | If the project pod does not exist, create it implicitly, then start the requested services. No confirmation is required. |
 | `apc stop [service...]` | Stop all configured services or only the named services | Root persistent `--config <path>` | Validate all supplied names before making Podman calls. No confirmation is required. |
 | `apc restart [service...]` | Restart the whole pod or selected services | Root persistent `--config <path>` | With no service names, restart the whole pod, including all containers. With names, restart only those services. Service dependencies are not modeled; services are responsible for reliable startup behavior. No confirmation is required. |
-| `apc remove [service...]` | Remove the whole pod or selected service containers | Root persistent `--config <path>`, `--yes` | With no names, remove the whole pod. With names, remove only those services' containers. This is the only command requiring confirmation: prompt interactively or require `--yes` when non-interactive. If named volumes exist, ask separately for each volume before removing it; `--yes` confirms those removals too. Never remove unrelated resources. |
+| `apc remove [service...]` | Remove the whole pod or selected service containers | Root persistent `--config <path>`, `--yes` | With no names, remove the whole pod. With names, remove only those services' containers. This is the only command requiring confirmation: prompt interactively or require `--yes` when non-interactive. Remove containers/pod only; named volumes are not removed. Never remove unrelated resources. |
 | `apc inspect [service...]` | Inspect all service containers or selected service containers | Root persistent `--config <path>`, `--pod` | By default inspect all service containers; names limit inspection to those services. `--pod` inspects only the pod and ignores service arguments. Print indented serialized JSON suitable for redirection. |
 | `apc pull` | Fetch configured images and downloads | Root persistent `--config <path>` | Pull service and client images and fetch all configured downloads. |
 | `apc logs [service...]` | Display logs from all services or selected services | Root persistent `--config <path>`, `-f` / `--follow` | Prefix each line with service name; color prefixes only for terminal output. |
@@ -25,7 +25,7 @@ This document is the single source of truth for the public command surface. Comm
 - `start` and `stop` accept zero or more service names. With no names, they operate on all configured services. Validate every supplied name before making Podman calls and report unknown names clearly.
 - `start` implicitly creates the project pod if it does not exist.
 - `restart` with no service names restarts the whole pod; with names, it restarts those services. Service dependency ordering is outside the config model.
-- `remove` with no names removes the pod; with names, it removes only the selected service containers. Confirm the operation, and ask separately about each existing named volume before removing it.
+- `remove` with no names removes the pod; with names, it removes only the selected service containers. Confirm the operation. It does not remove named volumes; developers can manage those directly with Podman.
 - `inspect` emits indented JSON. `--pod` selects pod-only inspection and takes precedence over service arguments.
 - Starting checks for required images and downloads and invokes the same pull behavior as `pull` when resources are missing. See [implementation requirements](implementation.md) for details.
 - `logs` defaults to all services and accepts zero or more service names. `-f` and `--follow` stream new output.
@@ -33,5 +33,3 @@ This document is the single source of truth for the public command surface. Comm
 
 ## Open decisions
 
-- Which filesystem objects count as “named volumes,” and how are they associated with services for the per-volume prompt?
-- Does `apc certs --install` also create/refresh certificates before installation, or only install the current root CA?

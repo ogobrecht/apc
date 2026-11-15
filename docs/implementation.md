@@ -34,12 +34,15 @@
 ## Certificates
 
 - Use one project/pod root CA and one signed leaf certificate per configured service, with SANs for `localhost`, the service name, and configured SANs.
+- Set the root certificate validity to 9999 days and leaf certificate validity to 9998 days.
 - Store project-managed CA material in an ignored location such as `.apc/ca/`. The CA is for local development only, never production.
 - Certificate and key paths may be configured; relative paths resolve against the config directory. Defaults are project-managed. Expose resolved paths in `apc.json`.
 - Use restrictive key permissions (for example `0600`); never log or commit private keys, and never copy keys into container images.
 - Regenerate leaf certificates if desired SANs change.
-- `apc certs --install` installs the root CA into the OS trust store. See [CLI open decisions](cli-contract.md#open-decisions) for behavior without the flag and CA-path printing.
+- `apc certs --install` only installs the current root CA into the OS trust store; it does not create or refresh certificates. Without the flag, `apc certs` creates missing certificates and recreates them when config changes.
 - Follow the mkcert design for platform trust-store integration, using Go standard-library crypto primitives where possible.
+
+The whole project is intended for local development and prototyping, not production use.
 
 ## Custom commands
 
