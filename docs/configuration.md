@@ -4,12 +4,11 @@
 
 ## Discovery
 
-- Look for `apc.toml` in the current directory and the project root. A config may be in the project root or one top-level subdirectory.
-- If more than one candidate exists in the project root and its top-level subdirectories, fail with all found paths and ask the user to keep exactly one.
-- Do not recurse below top-level subdirectories or follow symlinks out of the project.
+- Search only the current working directory and its immediate (top-level) subdirectories for `apc.toml`.
+- If more than one candidate is found, fail with all found paths and ask the user to keep exactly one.
+- Do not recurse into subdirectories of those immediate subdirectories. Do not follow symlinks.
 - Root persistent `--config <path>` selects any specific file and overrides discovery, allowing management of different pods from any working directory.
 - The directory containing the selected `apc.toml` is the config directory, the working directory for custom commands, and the base for relative paths and project-managed folders.
-- **Open decision:** define how the project root is found and how the current directory relates to it.
 
 ## Schema
 
@@ -31,33 +30,66 @@ version = 1
 name = "my-project"
 
 [[services]]
-name = "web"
-image = "docker.io/library/nginx:latest"
-ports = ["8080:80"]
+name = "DB" # https://www.oracle.com/database/free/
+image = "container-registry.oracle.com/database/free:latest"
+ports = [ "1521:1521" ]
+environment = [ "ORACLE_PWD=oracle" ]
+volumes = [ "..:/workdir", "scripts/db/startup:/opt/oracle/scripts/startup" ]
 
 [[services]]
-name = "api"
-image = "ghcr.io/example/api:latest"
-command = ["./api", "--port", "8081"]
+name = "ORDS" # https://www.oracle.com/database/technologies/appdev/rest.html
+image = "container-registry.oracle.com/database/ords:latest"
+ports = [ "8080:8080", "8443:8443" ]
+environment = [
+    "DBHOST=localhost",
+    "DBPORT=1521",
+    "DBSERVICENAME=freepdb1",
+    "ORACLE_PWD=oracle",
+    "APEX_PWD=apex",
+    "DEBUG=false",
+    "FORCE_SECURE=true"
+]
+volumes = [ "config/ords:/etc/ords/config", "apex:/opt/oracle/apex" ]
+
+[[services]]
+name = "MailDev" # https://github.com/maildev/maildev
+ports = [ "1080:1080", "1025:1025" ]
+image = "docker.io/maildev/maildev:latest"
+
+[[services]]
+name = "GLAuth" # https://github.com/glauth/glauth
+ports = [ "8389:8389", "8636:8636" ]
+image = "docker.io/glauth/glauth:latest"
+
+[[services]]
+name = "Dex" # https://github.com/dexidp/dex
+ports = [ "5556:5556" ]
+image = "ghcr.io/dexidp/dex:latest"
 
 [[clients]]
-name = "migrate"
-image = "ghcr.io/example/api:latest"
-command = ["./migrate"]
+name = "SQLcl"
+image = "container-registry.oracle.com/database/sqlcl:latest"
+volumes = [ "..:/workdir" ]
 
 [[downloads]]
-name = "linux tool"
-source = "https://example.com/tool/1.2.3/tool-linux-amd64.tar.gz"
-target = "./downloads/tool.tar.gz"
+name = "Oracle APEX"
+source = "https://download.oracle.com/otn_software/apex/apex-latest.zip"
+target = "downloads/apex-latest.zip"
+extract = "apex"
 
 [[certificates]]
 name = "web"
 san = ["localhost", "web.localhost"]
 
 [[commands]]
-name = "migrate"
-command = ["./migrate", "up"]
-client = "migrate"
+name = "sql"
+command = ["sql", "-S"]
+client = "SQLcl"
+
+[[commands]]
+name = "sqlplus"
+command = ["sqlplus", "-S"]
+service = "DB"
 ```
 
 ## Validation and invariants
@@ -68,7 +100,6 @@ client = "migrate"
 - Validate port mappings, image references, volume paths, environment syntax, download sources, and certificate SANs before execution.
 - Do not silently ignore invalid config or mutate `apc.toml` unless a command is explicitly designed to do so.
 - Document fields, defaults, validation, and JSON representation. Keep the schema versioned.
-- **Open decision:** settle the exact command target field spelling (`service` and `client`; earlier drafts also mentioned `container`).
 
 ## Services and clients
 
@@ -79,7 +110,7 @@ client = "migrate"
 
 ## `apc.json`
 
-On a config-bearing invocation, after successful validation and before running the requested command, atomically write `apc.json` beside `apc.toml`.
+Commands that need the project config write `apc.json` beside `apc.toml` after successful parsing and validation, before running the requested command. Commands that do not need config do not need to write `apc.json`.
 
 - Include resolved/normalized service definitions, ports, environment, certificate paths, download targets, and custom commands.
 - On validation failure, leave an existing `apc.json` untouched; do not write stale or partial output.
@@ -88,4 +119,9 @@ On a config-bearing invocation, after successful validation and before running t
 - Keep its schema stable, backward-compatible, documented, and versioned alongside TOML.
 - Make it accessible to services, for example by mounting the config directory into the pod.
 - Unit tests cover structure and atomic-write behavior.
-- **Open decision:** define “config-bearing invocation,” including behavior for help/version, missing config, and commands that do not need config.
+
+## Help and configuration errors
+
+- Help parses the config so it can include configured custom commands.
+- If parsing fails while generating help, still show all built-in commands. Make clear that parsing failed and custom commands are therefore unknown and cannot be listed.
+- Commands that do not need project configuration, such as version output, remain usable without a config file.

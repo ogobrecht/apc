@@ -30,6 +30,3 @@ This document is the single source of truth for the public command surface. Comm
 - Starting checks for required images and downloads and invokes the same pull behavior as `pull` when resources are missing. See [implementation requirements](implementation.md) for details.
 - `logs` defaults to all services and accepts zero or more service names. `-f` and `--follow` stream new output.
 - Container names use the pod-name prefix convention in [implementation requirements](implementation.md).
-
-## Open decisions
-
