@@ -1,0 +1,71 @@
+# Architecture and implementation requirements
+
+## Architecture and technology
+
+- Go, Cobra, TOML via `github.com/pelletier/go-toml/v2` (or BurntSushi TOML if needed), standard-library JSON, Bubble Tea/Bubbles/Lipgloss for the TUI, and standard-library certificate primitives.
+- Prefer standard-library capabilities before adding a dependency; choose maintained, permissively licensed dependencies.
+- Keep `cmd/apc/` to the entry point. The CLI and TUI are thin adapters over `internal/service/`.
+- Suggested packages: `internal/cli`, `internal/config/{discovery,validate,export}`, `internal/podman`, `internal/certs`, `internal/downloads`, `internal/commands`, `internal/model`, `internal/service`, and `internal/tui`.
+- Keep platform-specific paths, permissions, process handling, and certificate trust-store behavior behind small, testable abstractions. Primary platforms are Linux, macOS, and Windows.
+
+## Podman and networking
+
+- Podman pods share a network namespace. Services communicate through `localhost:<port>`; do not introduce service-name networking or separate namespaces by default.
+- Publish ports only when the host or external tools need direct access.
+- All Podman interaction belongs in `internal/podman/` and uses the Podman CLI via `exec.CommandContext`, with sensible timeouts.
+- Capture stdout, stderr, and exit status. Surface useful stderr and identify failed commands. Prefer machine-readable output where available.
+- Unit tests use fakes and never invoke Podman. Integration tests requiring Podman are clearly marked and skipped when unavailable.
+
+## Pod and container names
+
+- Prefix every container name with the pod name, replacing spaces in the pod name with `-`.
+- Name the infra container with the same prefix and `infra` suffix. For pod `pod name`, service `db` is `pod-name-db`, and infra is `pod-name-infra`.
+- Client containers follow the same convention and get `_2`, `_3`, etc. for overlapping instances.
+
+## Downloads and pull
+
+- `apc pull` fetches service and client images plus configured downloads. Report each image result; pull failures must fail the command.
+- Download sources may be URLs or local paths; validate schemes explicitly. Resolve targets against the config directory.
+- Never leave a partial target: use atomic writes. Skip an existing target only when it matches a configured checksum.
+- Support resumable downloads or safe retries; show progress for long downloads.
+- Never execute downloaded files automatically.
+- Before starting, check required service/client images and downloads; use the pull flow for missing resources and stop clearly on failure.
+
+## Certificates
+
+- Use one project/pod root CA and one signed leaf certificate per configured service, with SANs for `localhost`, the service name, and configured SANs.
+- Store project-managed CA material in an ignored location such as `.apc/ca/`. The CA is for local development only, never production.
+- Certificate and key paths may be configured; relative paths resolve against the config directory. Defaults are project-managed. Expose resolved paths in `apc.json`.
+- Use restrictive key permissions (for example `0600`); never log or commit private keys, and never copy keys into container images.
+- Regenerate leaf certificates if desired SANs change.
+- `apc certs --install` installs the root CA into the OS trust store. See [CLI open decisions](cli-contract.md#open-decisions) for behavior without the flag and CA-path printing.
+- Follow the mkcert design for platform trust-store integration, using Go standard-library crypto primitives where possible.
+
+## Custom commands
+
+- Configured custom commands are exposed as `apc <name>` and run from the config directory with the normal `apc` environment conventions.
+- Without an execution target, run on the host. With a service target, run through Podman in that service. With a client target, create an ephemeral client container as specified in [configuration](configuration.md#services-and-clients).
+- Stream stdout/stderr and propagate the executed command's exit status.
+- Show configured commands in help and in the TUI where appropriate.
+
+## Safety
+
+- Be conservative with user workloads. Never remove unknown resources or resources the user did not explicitly request to remove.
+- In interactive mode, lifecycle commands show what they will do before acting. Non-interactive destructive operations require an explicit flag such as `--yes` or `--force`; exact command-by-command policy remains open in the CLI contract.
+- Do not expose host sockets, privileged containers, or host filesystem writes by default.
+- Warn before overwriting existing downloads or certificates.
+- TUI destructive actions require an explicit confirmation flow.
+
+## TUI
+
+- Dashboard for the configured pod and service state; show containers, images, ports, certificates, downloads, and custom commands.
+- Support refresh, filtering, selection, and help. Suggested keys: `q`/`Ctrl+C` quit, `r` refresh, `?` help, arrows or `j`/`k` navigate, `Enter` inspect selected service.
+- Keep UI responsive: run Podman/download work asynchronously with Bubble Tea commands. Show loading, empty, error, and stale-data states.
+- Read through the shared service layer; do not call `internal/podman` directly.
+
+## Tests and documentation
+
+- Use Go `testing`; table-driven tests for validation, parsing, discovery, formatting, and CLI flags.
+- Keep unit tests fast and hermetic: no network, Docker, root, or Podman daemon requirement. Cover invalid TOML, duplicate config files, missing Podman, failed downloads, certificate failures, and malformed Podman output.
+- Mark integration tests and skip when Podman is unavailable. Use small fixtures. Add tests for every behavior change; for bug fixes, first add a failing regression test.
+- README updates are required for user-visible command, flag, schema, or behavior changes. Add docs/examples for nontrivial workflows, especially OIDC and localhost. Document every config field and corresponding JSON representation.
