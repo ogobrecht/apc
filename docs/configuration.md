@@ -75,11 +75,13 @@ volumes = [ "..:/workdir" ]
 name = "Oracle APEX"
 source = "https://download.oracle.com/otn_software/apex/apex-latest.zip"
 target = "downloads/apex-latest.zip"
-extract = "apex"
+extract_to = "apex"
 
 [[certificates]]
-name = "web"
-san = ["localhost", "web.localhost"]
+name = "ORDS"
+san = [ "localhost", "ords.localhost" ]
+cert_path = "config/ords/ssl/cert.crt"
+key_path = "config/ords/ssl/key.key"
 
 [[commands]]
 name = "sql"

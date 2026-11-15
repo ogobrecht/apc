@@ -26,6 +26,7 @@
 
 - `apc pull` fetches service and client images plus configured downloads. Report each image result; pull failures must fail the command.
 - Download sources may be URLs or local paths; validate schemes explicitly. Resolve targets against the config directory.
+- When a download defines `extract_to`, extract the archive into that destination (resolved against the config directory). If every archive entry is beneath the same single top-level directory and that directory name matches the destination directory name, strip that one wrapper directory during extraction so the destination does not contain a duplicated folder level. Otherwise preserve the archive's internal paths.
 - Never leave a partial target: use atomic writes. Skip an existing target only when it matches a configured checksum.
 - Support resumable downloads or safe retries; show progress for long downloads.
 - Never execute downloaded files automatically.
