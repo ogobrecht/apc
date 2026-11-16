@@ -59,15 +59,15 @@ name = "my-project"
 "com.example.project" = "my-app"
 "environment" = "development"
 
-[[services]]
-name = "DB" # https://www.oracle.com/database/free/
+# Oracle AI Database Free: https://www.oracle.com/database/free/
+[services.db]
 image = "container-registry.oracle.com/database/free:latest"
 ports = [ "1521:1521" ]
 environment = [ "ORACLE_PWD=oracle" ]
 volumes = [ "..:/workdir", "scripts/db/startup:/opt/oracle/scripts/startup" ]
 
-[[services]]
-name = "ORDS" # https://www.oracle.com/database/technologies/appdev/rest.html
+# Oracle REST Data Services (ORDS): https://www.oracle.com/database/technologies/appdev/rest.html
+[services.ords]
 image = "container-registry.oracle.com/database/ords:latest"
 ports = [ "8080:8080", "8443:8443" ]
 environment = [
@@ -81,47 +81,44 @@ environment = [
 ]
 volumes = [ "config/ords:/etc/ords/config", "apex:/opt/oracle/apex" ]
 
-[[services]]
-name = "MailDev" # https://github.com/maildev/maildev
+# MailDev: https://github.com/maildev/maildev
+[services.maildev]
 ports = [ "1080:1080", "1025:1025" ]
 image = "docker.io/maildev/maildev:latest"
 
-[[services]]
-name = "GLAuth" # https://github.com/glauth/glauth
+# GLAuth: https://github.com/glauth/glauth
+[services.glauth]
 ports = [ "8389:8389", "8636:8636" ]
 image = "docker.io/glauth/glauth:latest"
 
-[[services]]
-name = "Dex" # https://github.com/dexidp/dex
+# Dex: https://github.com/dexidp/dex
+[services.dex]
 ports = [ "5556:5556" ]
 volumes = [ "config/dex/config.yaml:/etc/dex/config.yaml:Z" ]
 image = "ghcr.io/dexidp/dex:latest"
 command = [ "dex", "serve", "/etc/dex/config.yaml" ]
 
-[[clients]]
-name = "SQLcl"
+# Oracle SQLcl: https://www.oracle.com/database/sqldeveloper/technologies/sqlcl/
+[clients.sqlcl]
 volumes = [ "..:/workdir" ]
 image = "container-registry.oracle.com/database/sqlcl:latest"
 
-[[downloads]]
-name = "Oracle APEX"
+# Oracle APEX: https://www.oracle.com/tools/downloads/apex-downloads/
+[downloads.apex]
 source = "https://download.oracle.com/otn_software/apex/apex-latest.zip"
 target = "downloads/apex-latest.zip"
 extract_to = "apex"
 
-[[certificates]]
-name = "ORDS"
+[certificates.ords]
 san = [ "localhost", "ords.localhost" ]
 cert_path = "config/ords/ssl/cert.crt"
 key_path = "config/ords/ssl/key.key"
 
-[[commands]]
-name = "sql"
+[commands.sql]
 command = ["sql", "-S"]
 client = "SQLcl"
 
-[[commands]]
-name = "sqlplus"
+[commands.sqlplus]
 command = ["sqlplus", "-S"]
 service = "DB"
 ```
