@@ -10,16 +10,42 @@
 - Root persistent `--config <path>` selects any specific file and overrides discovery, allowing management of different pods from any working directory.
 - The directory containing the selected `apc.toml` is the config directory, the working directory for custom commands, and the base for relative paths and project-managed folders.
 
-## Schema
+## Schema version 1
 
-Use `version = 1` and these top-level sections:
+This table is the v1 field inventory. Fields not listed here are not part of the schema and must be rejected. `TBD` marks details that need a decision before strict validation is considered complete; do not infer them from a field name.
 
-- `[pod]`: name, labels, optional publish settings.
-- `[[services]]`: long-lived service containers; common attributes include image/container, command, arguments, environment, ports, volumes, dependencies, restart policy, and healthchecks.
-- `[[clients]]`: service-like definitions for on-demand containers used by custom commands.
-- `[[downloads]]`: source and target for each required file.
-- `[[certificates]]`: certificate definitions; see [implementation requirements](implementation.md#certificates).
-- `[[commands]]`: custom top-level `apc` commands, with name, command, and optional execution target.
+| TOML path | Type / shape | Required | Meaning and constraints |
+| --- | --- | --- | --- |
+| `version` | Integer | Yes | Must be `1`. |
+| `[pod]` | Table | Yes | Settings for the single project pod. |
+| `pod.name` | String | Yes | Pod name; used as the prefix for managed container names. |
+| `pod.labels` | String-to-string map | No | Pod labels. |
+| `[[services]]` | Array of tables | Yes | Long-lived service container definitions. |
+| `services[].name` | String | Yes | Unique service name. |
+| `services[].image` | String | Yes | Container image reference. |
+| `services[].command` | Array of strings | No | Executable and arguments, as shown in the example. |
+| `services[].environment` | Array of `NAME=value` strings | No | Environment variables; values must not be logged. |
+| `services[].ports` | Array of strings | No | Port mappings such as `8080:80`. |
+| `services[].volumes` | Array of strings | No | Volume/bind mount specifications. |
+| `[[clients]]` | Array of tables | No | On-demand container definitions; use the same fields as services unless otherwise specified. |
+| `clients[].name` | String | Yes | Unique client name; must not conflict with a service name. |
+| `clients[].image` | String | Yes | Container image reference. |
+| `clients[]` other fields | Same as `services[]` | No | Service-like configuration. |
+| `[[downloads]]` | Array of tables | No | Files fetched by `apc pull`. |
+| `downloads[].name` | String | Yes | Unique download name. |
+| `downloads[].source` | String | Yes | URL or local path; supported URL schemes are validated. |
+| `downloads[].target` | String | Yes | Download destination, resolved relative to the config directory. |
+| `downloads[].extract_to` | String | No | Optional archive extraction destination, resolved relative to the config directory. |
+| `[[certificates]]` | Array of tables | No | Leaf certificate definitions; see [implementation requirements](implementation.md#certificates). |
+| `certificates[].name` | String | Yes | Unique certificate name; identifies its associated service. |
+| `certificates[].san` | Array of strings | No; default includes `localhost` and the service name | Additional subject alternative names. |
+| `certificates[].cert_path` | String | No | Leaf certificate output path, relative to the config directory when not absolute. |
+| `certificates[].key_path` | String | No | Leaf private-key output path, relative to the config directory when not absolute. |
+| `[[commands]]` | Array of tables | No | User-defined top-level `apc` commands. |
+| `commands[].name` | String | Yes | Unique command name; must not collide with built-ins. |
+| `commands[].command` | Array of strings | Yes | Executable and arguments. |
+| `commands[].service` | String | No | Run inside this configured service. Mutually exclusive with `client`. |
+| `commands[].client` | String | No | Run using this configured client. Mutually exclusive with `service`. |
 
 Example:
 
@@ -28,6 +54,10 @@ version = 1
 
 [pod]
 name = "my-project"
+
+[pod.labels]
+"com.example.project" = "my-app"
+"environment" = "development"
 
 [[services]]
 name = "DB" # https://www.oracle.com/database/free/
@@ -64,12 +94,14 @@ image = "docker.io/glauth/glauth:latest"
 [[services]]
 name = "Dex" # https://github.com/dexidp/dex
 ports = [ "5556:5556" ]
+volumes = [ "config/dex/config.yaml:/etc/dex/config.yaml:Z" ]
 image = "ghcr.io/dexidp/dex:latest"
+command = [ "dex", "serve", "/etc/dex/config.yaml" ]
 
 [[clients]]
 name = "SQLcl"
-image = "container-registry.oracle.com/database/sqlcl:latest"
 volumes = [ "..:/workdir" ]
+image = "container-registry.oracle.com/database/sqlcl:latest"
 
 [[downloads]]
 name = "Oracle APEX"
