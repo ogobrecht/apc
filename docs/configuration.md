@@ -12,7 +12,7 @@
 
 ## Schema version 1
 
-This table is the v1 field inventory. Fields not listed here are not part of the schema and must be rejected. `TBD` marks details that need a decision before strict validation is considered complete; do not infer them from a field name.
+This table is the v1 field inventory. Named entries use TOML tables keyed by their name: for example, `[services.db]` defines the service named `db`. The table key is the identity, so entries do not also have a `name` field. Fields not listed here are not part of the schema and must be rejected.
 
 | TOML path | Type / shape | Required | Meaning and constraints |
 | --- | --- | --- | --- |
@@ -20,32 +20,27 @@ This table is the v1 field inventory. Fields not listed here are not part of the
 | `[pod]` | Table | Yes | Settings for the single project pod. |
 | `pod.name` | String | Yes | Pod name; used as the prefix for managed container names. |
 | `pod.labels` | String-to-string map | No | Pod labels. |
-| `[[services]]` | Array of tables | Yes | Long-lived service container definitions. |
-| `services[].name` | String | Yes | Unique service name. |
-| `services[].image` | String | Yes | Container image reference. |
-| `services[].command` | Array of strings | No | Executable and arguments, as shown in the example. |
-| `services[].environment` | Array of `NAME=value` strings | No | Environment variables; values must not be logged. |
-| `services[].ports` | Array of strings | No | Port mappings such as `8080:80`. |
-| `services[].volumes` | Array of strings | No | Volume/bind mount specifications. |
-| `[[clients]]` | Array of tables | No | On-demand container definitions; use the same fields as services unless otherwise specified. |
-| `clients[].name` | String | Yes | Unique client name; must not conflict with a service name. |
-| `clients[].image` | String | Yes | Container image reference. |
-| `clients[]` other fields | Same as `services[]` | No | Service-like configuration. |
-| `[[downloads]]` | Array of tables | No | Files fetched by `apc pull`. |
-| `downloads[].name` | String | Yes | Unique download name. |
-| `downloads[].source` | String | Yes | URL or local path; supported URL schemes are validated. |
-| `downloads[].target` | String | Yes | Download destination, resolved relative to the config directory. |
-| `downloads[].extract_to` | String | No | Optional archive extraction destination, resolved relative to the config directory. |
-| `[[certificates]]` | Array of tables | No | Leaf certificate definitions; see [implementation requirements](implementation.md#certificates). |
-| `certificates[].name` | String | Yes | Unique certificate name; identifies its associated service. |
-| `certificates[].san` | Array of strings | No; default includes `localhost` and the service name | Additional subject alternative names. |
-| `certificates[].cert_path` | String | No | Leaf certificate output path, relative to the config directory when not absolute. |
-| `certificates[].key_path` | String | No | Leaf private-key output path, relative to the config directory when not absolute. |
-| `[[commands]]` | Array of tables | No | User-defined top-level `apc` commands. |
-| `commands[].name` | String | Yes | Unique command name; must not collide with built-ins. |
-| `commands[].command` | Array of strings | Yes | Executable and arguments. |
-| `commands[].service` | String | No | Run inside this configured service. Mutually exclusive with `client`. |
-| `commands[].client` | String | No | Run using this configured client. Mutually exclusive with `service`. |
+| `[services.<name>]` | Table | One or more | Long-lived service container definition; `<name>` is its unique, case-sensitive service name. |
+| `services.<name>.image` | String | Yes | Container image reference. |
+| `services.<name>.command` | Array of strings | No | Executable and arguments, as shown in the example. |
+| `services.<name>.environment` | Array of `NAME=value` strings | No | Environment variables; values must not be logged. |
+| `services.<name>.ports` | Array of strings | No | Port mappings such as `8080:80`. |
+| `services.<name>.volumes` | Array of strings | No | Volume/bind mount specifications. |
+| `[clients.<name>]` | Table | Optional | On-demand container definition; `<name>` is its unique, case-sensitive client name. Uses the same fields as a service unless otherwise specified. |
+| `clients.<name>.image` | String | Yes | Container image reference. |
+| `clients.<name>` other fields | Same as `services.<name>` | No | Service-like configuration. |
+| `[downloads.<name>]` | Table | Optional | Download definition; `<name>` is its unique download name. |
+| `downloads.<name>.source` | String | Yes | URL or local path; supported URL schemes are validated. |
+| `downloads.<name>.target` | String | Yes | Download destination, resolved relative to the config directory. |
+| `downloads.<name>.extract_to` | String | No | Optional archive extraction destination, resolved relative to the config directory. |
+| `[certificates.<service-name>]` | Table | Optional | Leaf certificate definition keyed by its associated service name; see [implementation requirements](implementation.md#certificates). |
+| `certificates.<service-name>.san` | Array of strings | No; default includes `localhost` and service name | Additional subject alternative names. |
+| `certificates.<service-name>.cert_path` | String | No | Leaf certificate output path, relative to the config directory when not absolute. |
+| `certificates.<service-name>.key_path` | String | No | Leaf private-key output path, relative to the config directory when not absolute. |
+| `[commands.<name>]` | Table | Optional | User-defined top-level `apc` command; `<name>` is the command name and must not collide with built-ins. |
+| `commands.<name>.command` | Array of strings | Yes | Executable and arguments. |
+| `commands.<name>.service` | String | No | Run inside this configured service. Mutually exclusive with `client`. |
+| `commands.<name>.client` | String | No | Run using this configured client. Mutually exclusive with `service`. |
 
 Example:
 
@@ -61,15 +56,13 @@ name = "my-project"
 
 # Oracle AI Database Free: https://www.oracle.com/database/free/
 [services.db]
-image = "container-registry.oracle.com/database/free:latest"
-ports = [ "1521:1521" ]
 environment = [ "ORACLE_PWD=oracle" ]
+ports = [ "1521:1521" ]
 volumes = [ "..:/workdir", "scripts/db/startup:/opt/oracle/scripts/startup" ]
+image = "container-registry.oracle.com/database/free:latest"
 
 # Oracle REST Data Services (ORDS): https://www.oracle.com/database/technologies/appdev/rest.html
 [services.ords]
-image = "container-registry.oracle.com/database/ords:latest"
-ports = [ "8080:8080", "8443:8443" ]
 environment = [
     "DBHOST=localhost",
     "DBPORT=1521",
@@ -79,7 +72,9 @@ environment = [
     "DEBUG=false",
     "FORCE_SECURE=true"
 ]
+ports = [ "8080:8080", "8443:8443" ]
 volumes = [ "config/ords:/etc/ords/config", "apex:/opt/oracle/apex" ]
+image = "container-registry.oracle.com/database/ords:latest"
 
 # MailDev: https://github.com/maildev/maildev
 [services.maildev]
@@ -120,13 +115,13 @@ client = "SQLcl"
 
 [commands.sqlplus]
 command = ["sqlplus", "-S"]
-service = "DB"
+service = "db"
 ```
 
 ## Validation and invariants
 
 - Validate TOML and schema before any Podman call. Reject unknown keys/fields with precise errors, including line information where available.
-- Require unique service, client, download, certificate, and command names. Service and client names must not conflict.
+- TOML table keys provide unique names within each section. Names and references are case-sensitive. Service and client names must also be unique across both sections because they share the managed container-name namespace: both would otherwise produce the same `<pod-name>-<entry-name>` container name. Allowing them to share a key would require role-qualified container names, which are not part of the current naming convention.
 - Validate custom command targets; at most one target may be selected. A service target must exist in services; a client target must exist in clients. Custom command names must not collide with built-ins.
 - Validate port mappings, image references, volume paths, environment syntax, download sources, and certificate SANs before execution.
 - Do not silently ignore invalid config or mutate `apc.toml` unless a command is explicitly designed to do so.
@@ -144,6 +139,7 @@ service = "DB"
 Commands that need the project config write `apc.json` beside `apc.toml` after successful parsing and validation, before running the requested command. Commands that do not need config do not need to write `apc.json`.
 
 - Include resolved/normalized service definitions, ports, environment, certificate paths, download targets, and custom commands.
+- Represent named TOML sections as JSON objects keyed by their TOML table keys: `services`, `clients`, `downloads`, `certificates`, and `commands`. The object key is the entry identity; values do not need a duplicate `name` field.
 - On validation failure, leave an existing `apc.json` untouched; do not write stale or partial output.
 - Write to a temporary file and rename it atomically.
 - Treat it as generated output: ignore it in git and never edit by hand.
