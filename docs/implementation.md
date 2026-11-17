@@ -24,10 +24,13 @@
 
 ## Downloads and pull
 
-- `apc pull` fetches service and client images plus configured downloads. Report each image result; pull failures must fail the command.
+- `apc pull` fetches service and client images plus configured downloads. Invoke Podman image pulls with `--policy=always`, including images tagged `latest`. Report each image result; pull failures must fail the command. Pulling images does not recreate the pod or its containers; users are responsible for recreating the pod when they want it to use updated images.
 - Download sources may be URLs or local paths; validate schemes explicitly. Resolve targets against the config directory.
+- By default, if a download's `target` already exists, skip fetching it. The developer can remove the target to fetch it again. With `fetch_always = true`, fetch it on every `apc pull` and replace the existing target.
+- Run extraction only after a successful fetch: when the download target was missing, or when `fetch_always = true`. If fetching is skipped because the target already exists, skip extraction too.
 - When a download defines `extract_to`, extract the archive into that destination (resolved against the config directory). If every archive entry is beneath the same single top-level directory and that directory name matches the destination directory name, strip that one wrapper directory during extraction so the destination does not contain a duplicated folder level. Otherwise preserve the archive's internal paths.
-- Never leave a partial target: use atomic writes. Skip an existing target only when it matches a configured checksum.
+- When `fetch_always = true` and `extract_to` is set, remove the existing extraction destination before extracting the newly fetched archive. Do not merge new archive contents into a stale extraction tree.
+- Write downloaded files atomically so a failed fetch does not leave a partial download target.
 - Support resumable downloads or safe retries; show progress for long downloads.
 - Never execute downloaded files automatically.
 - Before starting, check required service/client images and downloads; use the pull flow for missing resources and stop clearly on failure.
