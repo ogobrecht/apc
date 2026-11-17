@@ -55,10 +55,10 @@ The whole project is intended for local development and prototyping, not product
 ## Safety
 
 - Be conservative with user workloads. Never remove unknown resources or resources the user did not explicitly request to remove.
-- In interactive mode, `apc remove` prompts for confirmation and requires `--yes` in non-interactive mode. No other lifecycle command requires confirmation.
+- Lifecycle commands act without confirmation. Remove only the pod or service containers explicitly selected by the user; never remove named volumes or unrelated resources.
 - Do not expose host sockets, privileged containers, or host filesystem writes by default.
 - Warn before overwriting existing downloads or certificates.
-- TUI destructive actions require an explicit confirmation flow.
+- The dashboard is read-only; lifecycle operations are performed through the CLI commands.
 
 ## TUI
 
