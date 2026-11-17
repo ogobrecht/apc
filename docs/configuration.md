@@ -136,7 +136,7 @@ service = "db"
 
 ## `apc.json`
 
-Commands that need the project config write `apc.json` beside `apc.toml` after successful parsing and validation, before running the requested command. Commands that do not need config do not need to write `apc.json`.
+Whenever APC successfully parses and validates a config, writing `apc.json` beside `apc.toml` is the final step of config loading. Only after this write does APC run the requested command. This includes help, which loads config to discover custom commands. Commands that do not need config do not need to write `apc.json`.
 
 - Include resolved/normalized service definitions, ports, environment, certificate paths, download targets, and custom commands.
 - Represent named TOML sections as JSON objects keyed by their TOML table keys: `services`, `clients`, `downloads`, `certificates`, and `commands`. The object key is the entry identity; values do not need a duplicate `name` field.
@@ -150,5 +150,6 @@ Commands that need the project config write `apc.json` beside `apc.toml` after s
 ## Help and configuration errors
 
 - Help parses the config so it can include configured custom commands.
+- If help successfully parses and validates the config, config loading writes `apc.json` before help is rendered.
 - If parsing fails while generating help, still show all built-in commands. Make clear that parsing failed and custom commands are therefore unknown and cannot be listed.
 - Commands that do not need project configuration, such as version output, remain usable without a config file.
