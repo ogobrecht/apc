@@ -154,3 +154,10 @@ Whenever APC successfully parses and validates a config, writing `apc.json` besi
 - If help successfully parses and validates the config, config loading writes `apc.json` before help is rendered.
 - If parsing fails while generating help, still show all built-in commands. Make clear that parsing failed and custom commands are therefore unknown and cannot be listed.
 - Commands that do not need project configuration, such as version output, remain usable without a config file.
+
+## Open decisions
+
+- Port and volume syntax: specify accepted mapping forms and validation rules. Define how service/client port declarations become pod-level published ports and how conflicts are handled. Distinguish named volumes from config-relative bind mounts; in particular, clarify whether `apex:/opt/oracle/apex` in the example is a named volume or the directory populated by `downloads.apex.extract_to`.
+- Names and validation: define allowed pod, service, client, and custom-command names, including collisions with the infra container, generated client instance suffixes, and Cobra-provided commands. Define the supported image-reference, environment, download-source, and SAN syntax sufficiently for deterministic validation. State whether validation checks filesystem existence or only syntax.
+- Exported JSON: specify the exact v1 structure, version field, normalization of ports/volumes/paths, defaults, omitted versus empty fields, and ordering requirements. Decide whether APC automatically mounts the export into containers or users configure that mount themselves, and specify file permissions because the export includes environment values.
+- Example correction required: `[clients.sqlcl]` is referenced as `client = "SQLcl"` in `[commands.sql]`. That example fails the specified case-sensitive reference validation; the reference should match the table key.
