@@ -112,7 +112,7 @@ key_path = "config/ords/ssl/key.key"
 
 [commands.sql]
 command = ["sql", "-S"]
-client = "SQLcl"
+client = "sqlcl"
 
 [commands.sqlplus]
 command = ["sqlplus", "-S"]
