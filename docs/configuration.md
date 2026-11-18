@@ -146,13 +146,16 @@ service = "db"
 
 Whenever APC successfully parses and validates a config, writing `apc.json` beside `apc.toml` is the final step of config loading. Only after this write does APC run the requested command. This includes help, which loads config to discover custom commands. Commands that do not need config do not need to write `apc.json`.
 
-- Include resolved/normalized service definitions, ports, environment, certificate paths, download targets, and custom commands.
+- For the first version, export the parsed TOML data as-is to JSON. Decode TOML with `github.com/pelletier/go-toml/v2` and serialize the resulting data with Go's standard-library `encoding/json`; `go-toml/v2` does not provide a JSON encoder.
+- Preserve the TOML field names, values, and structure, including `version = 1` as JSON `"version": 1`. Do not introduce a separate export version or metadata wrapper.
 - Represent named TOML sections as JSON objects keyed by their TOML table keys: `services`, `clients`, `downloads`, `certificates`, and `commands`. The object key is the entry identity; values do not need a duplicate `name` field.
+- Keep ports, volumes, and paths as configured strings, including relative paths. Do not normalize values, resolve paths, or insert runtime defaults into the export. Absent fields remain absent; explicitly empty arrays and tables remain empty JSON arrays and objects. Preserve array order; JSON object key order is not part of the contract.
+- Export environment values unchanged, without redaction or content-specific handling. Use ordinary generated-file permissions subject to the platform's normal file-creation rules; no special secret-specific permission policy is required. APC is for local development and easy prototyping, not production use.
 - On validation failure, leave an existing `apc.json` untouched; do not write stale or partial output.
 - Write to a temporary file and rename it atomically.
 - Treat it as generated output: ignore it in git and never edit by hand.
-- Keep its schema stable, backward-compatible, documented, and versioned alongside TOML.
-- Make it accessible to services, for example by mounting the config directory into the pod.
+- The initial export mirrors the TOML configuration schema. Refine the export format later based on practical use rather than defining a separate normalized schema now.
+- Developers may explicitly configure a volume mount for `apc.json` or its containing directory if containers need it. APC does not automatically mount the export.
 - Unit tests cover structure and atomic-write behavior.
 
 ## Help and configuration errors
@@ -165,4 +168,3 @@ Whenever APC successfully parses and validates a config, writing `apc.json` besi
 ## Open decisions
 
 - Names and validation: define allowed pod, service, client, and custom-command names, including collisions with the infra container, generated client instance suffixes, and Cobra-provided commands. Define the supported image-reference, environment, download-source, and SAN syntax sufficiently for deterministic validation. State whether validation checks filesystem existence or only syntax.
-- Exported JSON: specify the exact v1 structure, version field, normalization of ports/volumes/paths, defaults, omitted versus empty fields, and ordering requirements. Decide whether APC automatically mounts the export into containers or users configure that mount themselves, and specify file permissions because the export includes environment values.

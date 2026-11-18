@@ -2,7 +2,7 @@
 
 ## Architecture and technology
 
-- Go, Cobra, TOML via `github.com/pelletier/go-toml/v2` (or BurntSushi TOML if needed), standard-library JSON, Bubble Tea/Bubbles/Lipgloss for the TUI, and standard-library certificate primitives.
+- Go, Cobra, TOML specifically via `github.com/pelletier/go-toml/v2`, standard-library `encoding/json` for JSON serialization, Bubble Tea/Bubbles/Lipgloss for the TUI, and standard-library certificate primitives. Export the data parsed by `go-toml/v2` as-is, as specified in [configuration](configuration.md#apcjson).
 - Prefer standard-library capabilities before adding a dependency; choose maintained, permissively licensed dependencies.
 - Keep `cmd/apc/` to the entry point. The CLI and TUI are thin adapters over `internal/service/`.
 - Suggested packages: `internal/cli`, `internal/config/{discovery,validate,export}`, `internal/podman`, `internal/certs`, `internal/downloads`, `internal/commands`, `internal/model`, `internal/service`, and `internal/tui`.
@@ -41,7 +41,7 @@
 - Use one project/pod root CA and one signed leaf certificate per configured service, with SANs for `localhost`, the service name, and configured SANs.
 - Set the root certificate validity to 9999 days and leaf certificate validity to 9998 days.
 - Store project-managed CA material in the `certificates/` directory under the config directory, ignored by git. Name the root certificate `certificates/root-ca.crt` and its private key `certificates/root-ca.key`. The CA is for local development only, never production.
-- A certificate definition may set `cert_path` and `key_path` to choose the leaf certificate and private-key output paths. Resolve relative paths against the config directory. When omitted, use `certificates/leaf-<service>.crt` and `certificates/leaf-<service>.key` under the config directory. Expose resolved paths in `apc.json`.
+- A certificate definition may set `cert_path` and `key_path` to choose the leaf certificate and private-key output paths. Resolve relative paths against the config directory. When omitted, use `certificates/leaf-<service>.crt` and `certificates/leaf-<service>.key` under the config directory. Path resolution and defaults apply at runtime; `apc.json` preserves only the configured values as written.
 - Use restrictive key permissions (for example `0600`); never log or commit private keys, and never copy keys into container images.
 - Regenerate leaf certificates if desired SANs change.
 - `apc certs` first creates missing certificates and recreates leaf certificates when their configured SANs change. With `--install`, install the root CA into the OS trust store only after certificate generation succeeds. If generation fails, do not attempt installation; clearly report whether generation or installation failed.
