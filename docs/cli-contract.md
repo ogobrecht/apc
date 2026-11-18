@@ -23,6 +23,8 @@ This document is the single source of truth for the public command surface. Comm
 
 ## Reserved command names
 
+Custom-command names must match the entire pattern `^[a-z0-9_-]+$`, as defined in [configuration validation](configuration.md#validation-and-invariants).
+
 Custom commands must not use any APC top-level command name: `validate`, `start`, `stop`, `restart`, `remove`, `inspect`, `pull`, `logs`, `certs`, or `dashboard`. Cobra's `help` and `completion` are also reserved. Reject these names during configuration validation.
 
 ## Lifecycle rules

@@ -19,8 +19,8 @@
 
 ## Pod and container names
 
-- Prefix every container name with the pod name, replacing spaces in the pod name with `-`.
-- Name the infra container with the same prefix and `infra` suffix. For pod `pod name`, service `db` is `pod-name-db`, and infra is `pod-name-infra`.
+- Validate names using the patterns and reserved names in [configuration](configuration.md#validation-and-invariants). Prefix every container name with the validated pod name, preserving it as configured.
+- Name the infra container with the same prefix and `infra` suffix. For pod `pod-name`, service `db` is `pod-name-db`, and infra is `pod-name-infra`.
 - Client containers follow the same convention and get `_2`, `_3`, etc. for overlapping instances.
 
 ## Downloads and pull
