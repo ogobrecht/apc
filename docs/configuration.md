@@ -24,8 +24,8 @@ This table is the v1 field inventory. Named entries use TOML tables keyed by the
 | `services.<name>.image` | String | Yes | Container image reference. |
 | `services.<name>.command` | Array of strings | No | Executable and arguments, as shown in the example. |
 | `services.<name>.environment` | Array of `NAME=value` strings | No | Environment variables; values must not be logged. |
-| `services.<name>.ports` | Array of strings | No | Port mappings such as `8080:80`. |
-| `services.<name>.volumes` | Array of strings | No | Volume/bind mount specifications. |
+| `services.<name>.ports` | Array of strings | No | Podman port mappings using `[hostIP:][hostPort:]containerPort[/protocol]`, for example `127.0.0.1:8080:80`. Host ports must be unique across all services and clients. |
+| `services.<name>.volumes` | Array of strings | No | Volume/bind mount specifications. Sources starting with `/`, `.` or `..` are host paths; other sources are named volumes. Relative host paths resolve from the config directory. |
 | `[clients.<name>]` | Table | Optional | On-demand container definition; `<name>` is its unique, case-sensitive client name. Uses the same fields as a service unless otherwise specified. |
 | `clients.<name>.image` | String | Yes | Container image reference. |
 | `clients.<name>` other fields | Same as `services.<name>` | No | Service-like configuration. |
@@ -49,21 +49,25 @@ Example:
 version = 1
 
 [pod]
-name = "my-project"
+name = "apex-playground"
 
 [pod.labels]
-"com.example.project" = "my-app"
 "environment" = "development"
+"com.example.project" = "my-project"
 
 # Oracle AI Database Free: https://www.oracle.com/database/free/
 [services.db]
-environment = [ "ORACLE_PWD=oracle" ]
 ports = [ "1521:1521" ]
-volumes = [ "..:/workdir", "scripts/db/startup:/opt/oracle/scripts/startup" ]
+environment = [ "ORACLE_PWD=oracle" ]
+volumes = [
+    "oracle-free-data:/opt/oracle/oradata",
+    "..:/workdir",
+    "./scripts/db/startup:/opt/oracle/scripts/startup" ]
 image = "container-registry.oracle.com/database/free:latest"
 
 # Oracle REST Data Services (ORDS): https://www.oracle.com/database/technologies/appdev/rest.html
 [services.ords]
+ports = [ "8080:8080", "8443:8443" ]
 environment = [
     "DBHOST=localhost",
     "DBPORT=1521",
@@ -71,10 +75,10 @@ environment = [
     "ORACLE_PWD=oracle",
     "APEX_PWD=apex",
     "DEBUG=false",
-    "FORCE_SECURE=true"
-]
-ports = [ "8080:8080", "8443:8443" ]
-volumes = [ "config/ords:/etc/ords/config", "apex:/opt/oracle/apex" ]
+    "FORCE_SECURE=true" ]
+volumes = [
+    "./config/ords:/etc/ords/config",
+    "./apex:/opt/oracle/apex" ]
 image = "container-registry.oracle.com/database/ords:latest"
 
 # MailDev: https://github.com/maildev/maildev
@@ -90,7 +94,7 @@ image = "docker.io/glauth/glauth:latest"
 # Dex: https://github.com/dexidp/dex
 [services.dex]
 ports = [ "5556:5556" ]
-volumes = [ "config/dex/config.yaml:/etc/dex/config.yaml:Z" ]
+volumes = [ "./config/dex/config.yaml:/etc/dex/config.yaml:Z" ]
 image = "ghcr.io/dexidp/dex:latest"
 command = [ "dex", "serve", "/etc/dex/config.yaml" ]
 
@@ -125,6 +129,9 @@ service = "db"
 - TOML table keys provide unique names within each section. Names and references are case-sensitive. Service and client names must also be unique across both sections because they share the managed container-name namespace: both would otherwise produce the same `<pod-name>-<entry-name>` container name. Allowing them to share a key would require role-qualified container names, which are not part of the current naming convention.
 - Validate custom command targets; at most one target may be selected. A service target must exist in services; a client target must exist in clients. Custom command names must not collide with built-ins.
 - Validate port mappings, image references, volume paths, environment syntax, download sources, and certificate SANs before execution.
+- Host ports must be unique across all configured services and clients. Reject duplicate host ports during validation, before any Podman call.
+- Combine the port mappings from all configured services and clients and publish the combined list on the pod during pod creation.
+- Interpret volume sources starting with `/`, `.` or `..` as host paths and all other sources as named volumes. Resolve relative host paths against the config directory; preserve named-volume names. For example, `./apex:/opt/oracle/apex` binds the local `apex` directory, while `oracle-free-data:/opt/oracle/oradata` uses a named volume.
 - Do not silently ignore invalid config or mutate `apc.toml` unless a command is explicitly designed to do so.
 - Document fields, defaults, validation, and JSON representation. Keep the schema versioned.
 
@@ -157,7 +164,5 @@ Whenever APC successfully parses and validates a config, writing `apc.json` besi
 
 ## Open decisions
 
-- Port and volume syntax: specify accepted mapping forms and validation rules. Define how service/client port declarations become pod-level published ports and how conflicts are handled. Distinguish named volumes from config-relative bind mounts; in particular, clarify whether `apex:/opt/oracle/apex` in the example is a named volume or the directory populated by `downloads.apex.extract_to`.
 - Names and validation: define allowed pod, service, client, and custom-command names, including collisions with the infra container, generated client instance suffixes, and Cobra-provided commands. Define the supported image-reference, environment, download-source, and SAN syntax sufficiently for deterministic validation. State whether validation checks filesystem existence or only syntax.
 - Exported JSON: specify the exact v1 structure, version field, normalization of ports/volumes/paths, defaults, omitted versus empty fields, and ordering requirements. Decide whether APC automatically mounts the export into containers or users configure that mount themselves, and specify file permissions because the export includes environment values.
-- Example correction required: `[clients.sqlcl]` is referenced as `client = "SQLcl"` in `[commands.sql]`. That example fails the specified case-sensitive reference validation; the reference should match the table key.

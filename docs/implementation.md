@@ -12,6 +12,7 @@
 
 - Podman pods share a network namespace. Services communicate through `localhost:<port>`; do not introduce service-name networking or separate namespaces by default.
 - Publish ports only when the host or external tools need direct access.
+- Collect port mappings from all configured services and clients and publish the combined list on the pod during pod creation.
 - All Podman interaction belongs in `internal/podman/` and uses the Podman CLI via `exec.CommandContext`, with sensible timeouts.
 - Capture stdout, stderr, and exit status. Surface useful stderr and identify failed commands. Prefer machine-readable output where available.
 - Unit tests use fakes and never invoke Podman. Integration tests requiring Podman are clearly marked and skipped when unavailable.
