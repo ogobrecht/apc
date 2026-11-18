@@ -21,6 +21,10 @@ This document is the single source of truth for the public command surface. Comm
 
 `--config <path>` is a root persistent flag. It selects any specific `apc.toml`, overrides discovery, and lets developers manage different pods from any working directory. The directory containing that config is the config directory and is the working directory for custom commands; config-relative paths and project folders are also based there. Help and version remain usable without a project config.
 
+## Reserved command names
+
+Custom commands must not use any APC top-level command name: `validate`, `start`, `stop`, `restart`, `remove`, `inspect`, `pull`, `logs`, `certs`, or `dashboard`. Cobra's `help` and `completion` are also reserved. Reject these names during configuration validation.
+
 ## Lifecycle rules
 
 - `start` and `stop` accept zero or more service names. With no names, they operate on all configured services. Validate every supplied name before making Podman calls and report unknown names clearly.

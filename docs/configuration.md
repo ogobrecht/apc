@@ -18,15 +18,15 @@ This table is the v1 field inventory. Named entries use TOML tables keyed by the
 | --- | --- | --- | --- |
 | `version` | Integer | Yes | Must be `1`. |
 | `[pod]` | Table | Yes | Settings for the single project pod. |
-| `pod.name` | String | Yes | Pod name; used as the prefix for managed container names. |
+| `pod.name` | String | Yes | Pod name; used as the prefix for managed container names. Must not be `infra`. |
 | `pod.labels` | String-to-string map | No | Pod labels. |
-| `[services.<name>]` | Table | One or more | Long-lived service container definition; `<name>` is its unique, case-sensitive service name. |
+| `[services.<name>]` | Table | One or more | Long-lived service container definition; `<name>` is its unique, case-sensitive service name and must not be `infra`. |
 | `services.<name>.image` | String | Yes | Container image reference. |
 | `services.<name>.command` | Array of strings | No | Executable and arguments, as shown in the example. |
 | `services.<name>.environment` | Array of `NAME=value` strings | No | Environment variables; values must not be logged. |
 | `services.<name>.ports` | Array of strings | No | Podman port mappings using `[hostIP:][hostPort:]containerPort[/protocol]`, for example `127.0.0.1:8080:80`. Host ports must be unique across all services and clients. |
 | `services.<name>.volumes` | Array of strings | No | Volume/bind mount specifications. Sources starting with `/`, `.` or `..` are host paths; other sources are named volumes. Relative host paths resolve from the config directory. |
-| `[clients.<name>]` | Table | Optional | On-demand container definition; `<name>` is its unique, case-sensitive client name. Uses the same fields as a service unless otherwise specified. |
+| `[clients.<name>]` | Table | Optional | On-demand container definition; `<name>` is its unique, case-sensitive client name and must not be `infra`. Uses the same fields as a service unless otherwise specified. |
 | `clients.<name>.image` | String | Yes | Container image reference. |
 | `clients.<name>` other fields | Same as `services.<name>` | No | Service-like configuration. |
 | `[downloads.<name>]` | Table | Optional | Download definition; `<name>` is its unique download name. |
@@ -38,7 +38,7 @@ This table is the v1 field inventory. Named entries use TOML tables keyed by the
 | `certificates.<service-name>.san` | Array of strings | No; default includes `localhost` and service name | Additional subject alternative names. |
 | `certificates.<service-name>.cert_path` | String | No; defaults to `certificates/leaf-<service-name>.crt` | Leaf certificate output path, relative to the config directory when not absolute. |
 | `certificates.<service-name>.key_path` | String | No; defaults to `certificates/leaf-<service-name>.key` | Leaf private-key output path, relative to the config directory when not absolute. |
-| `[commands.<name>]` | Table | Optional | User-defined top-level `apc` command; `<name>` is the command name and must not collide with built-ins. |
+| `[commands.<name>]` | Table | Optional | User-defined top-level `apc` command; `<name>` must not be a [reserved command name](cli-contract.md#reserved-command-names). |
 | `commands.<name>.command` | Array of strings | Yes | Executable and arguments. |
 | `commands.<name>.service` | String | No | Run inside this configured service. Mutually exclusive with `client`. |
 | `commands.<name>.client` | String | No | Run using this configured client. Mutually exclusive with `service`. |
@@ -127,7 +127,8 @@ service = "db"
 
 - Validate TOML and schema before any Podman call. Reject unknown keys/fields with precise errors, including line information where available.
 - TOML table keys provide unique names within each section. Names and references are case-sensitive. Service and client names must also be unique across both sections because they share the managed container-name namespace: both would otherwise produce the same `<pod-name>-<entry-name>` container name. Allowing them to share a key would require role-qualified container names, which are not part of the current naming convention.
-- Validate custom command targets; at most one target may be selected. A service target must exist in services; a client target must exist in clients. Custom command names must not collide with built-ins.
+- Reserve `infra`: reject it as `pod.name`, a service name, or a client name. The infra container uses this suffix in the managed container naming convention.
+- Validate custom command targets; at most one target may be selected. A service target must exist in services; a client target must exist in clients. Reject custom command names matching any APC top-level command or Cobra's `help` and `completion`; see the [reserved command names](cli-contract.md#reserved-command-names).
 - Validate port mappings, image references, volume paths, environment syntax, download sources, and certificate SANs before execution.
 - Host ports must be unique across all configured services and clients. Reject duplicate host ports during validation, before any Podman call.
 - Combine the port mappings from all configured services and clients and publish the combined list on the pod during pod creation.
@@ -167,4 +168,4 @@ Whenever APC successfully parses and validates a config, writing `apc.json` besi
 
 ## Open decisions
 
-- Names and validation: define allowed pod, service, client, and custom-command names, including collisions with the infra container, generated client instance suffixes, and Cobra-provided commands. Define the supported image-reference, environment, download-source, and SAN syntax sufficiently for deterministic validation. State whether validation checks filesystem existence or only syntax.
+- Names and validation: beyond the reserved names defined above, define allowed pod, service, client, and custom-command syntax and handling of collisions with generated client instance suffixes. Define the supported image-reference, environment, download-source, and SAN syntax sufficiently for deterministic validation. State whether validation checks filesystem existence or only syntax.
