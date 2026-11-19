@@ -4,6 +4,8 @@
 
 `apc` (a pod cli / a playground commander / another podman compose) is a Go CLI for managing one Podman pod from an `apc.toml` project configuration. The central networking model is that services in a Podman pod share a network namespace and communicate through `localhost:<port>`.
 
+Do not use it for production - it is insecure by design and meant for local development and prototyping.
+
 ## Source of truth
 
 - The public command surface and its currently decided behavior are defined in [docs/cli-contract.md](docs/cli-contract.md).
