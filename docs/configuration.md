@@ -1,6 +1,6 @@
 # Configuration and exported JSON
 
-`apc.toml` is the human-readable, versioned project configuration. One file describes exactly one pod. Its containing directory is the config directory; relative download and certificate paths resolve from there.
+`apc.toml` is the human-readable, versioned project configuration. One file describes exactly one pod. Its containing directory is the config directory. Relative download destinations and certificate paths resolve from there.
 
 ## Discovery
 
@@ -8,7 +8,7 @@
 - If more than one candidate is found, fail with all found paths and ask the user to keep exactly one.
 - Do not recurse into subdirectories of those immediate subdirectories. Do not follow symlinks.
 - Root persistent `--config <path>` selects any specific file and overrides discovery, allowing management of different pods from any working directory.
-- The directory containing the selected `apc.toml` is the config directory, the working directory for custom commands, and the base for relative paths and project-managed folders.
+- The directory containing the selected `apc.toml` is the config directory, the working directory for custom commands, and the base for project-managed folders and config-relative paths.
 
 ## Schema version 1
 
@@ -21,16 +21,16 @@ This table is the v1 field inventory. Named entries use TOML tables keyed by the
 | `pod.name` | String | Yes | Pod name; used as the prefix for managed container names. Must match `^[a-z0-9_-]+$` and must not be `infra`. |
 | `pod.labels` | String-to-string map | No | Pod labels. |
 | `[services.<name>]` | Table | One or more | Long-lived service container definition; `<name>` is its unique, case-sensitive service name, must match `^[a-z_]+[a-z0-9_]*$`, and must not be `infra`. |
-| `services.<name>.image` | String | Yes | Container image reference. |
+| `services.<name>.image` | String | Yes | Container image reference interpreted by Podman. |
 | `services.<name>.command` | Array of strings | No | Executable and arguments, as shown in the example. |
-| `services.<name>.environment` | Array of `NAME=value` strings | No | Environment variables; values must not be logged. |
+| `services.<name>.environment` | Array of strings | No | Environment entries interpreted by Podman. The example uses `NAME=value`. Values must not be logged. |
 | `services.<name>.ports` | Array of strings | No | Podman port mappings using `[hostIP:][hostPort:]containerPort[/protocol]`, for example `127.0.0.1:8080:80`. Host ports must be unique across all services and clients. |
 | `services.<name>.volumes` | Array of strings | No | Volume/bind mount specifications. Sources starting with `/`, `.` or `..` are host paths; other sources are named volumes. Relative host paths resolve from the config directory. |
 | `[clients.<name>]` | Table | Optional | On-demand container definition; `<name>` is its unique, case-sensitive client name, must match `^[a-z_]+[a-z0-9_]*$`, and must not be `infra`. Uses the same fields as a service unless otherwise specified. |
-| `clients.<name>.image` | String | Yes | Container image reference. |
+| `clients.<name>.image` | String | Yes | Container image reference interpreted by Podman. |
 | `clients.<name>` other fields | Same as `services.<name>` | No | Service-like configuration. |
 | `[downloads.<name>]` | Table | Optional | Download definition; `<name>` is its unique download name. |
-| `downloads.<name>.source` | String | Yes | URL or local path; supported URL schemes are validated. |
+| `downloads.<name>.source` | String | Yes | URL or local path. Validate URL syntax and scheme. |
 | `downloads.<name>.target` | String | Yes | Download destination, resolved relative to the config directory. |
 | `downloads.<name>.extract_to` | String | No | Optional archive extraction destination, resolved relative to the config directory. |
 | `downloads.<name>.fetch_always` | Boolean | No; defaults to `false` | When `true`, fetch the source on every `apc pull`, replacing the existing download target. |
@@ -130,7 +130,10 @@ service = "db"
 - TOML table keys provide unique names within each section. Names and references are case-sensitive. Service and client names must also be unique across both sections because they share the managed container-name namespace: both would otherwise produce the same `<pod-name>-<entry-name>` container name. Allowing them to share a key would require role-qualified container names, which are not part of the current naming convention.
 - Reserve `infra`: reject it as `pod.name`, a service name, or a client name. The infra container uses this suffix in the managed container naming convention.
 - Validate custom command targets; at most one target may be selected. A service target must exist in services; a client target must exist in clients. Reject custom command names matching any APC top-level command or Cobra's `help` and `completion`; see the [reserved command names](cli-contract.md#reserved-command-names).
-- Validate port mappings, image references, volume paths, environment syntax, download sources, and certificate SANs before execution.
+- Validate port mappings and volume path syntax before execution.
+- For service and client images, require a string. For environment entries, require an array of strings. Pass the strings through as configured and let Podman interpret them.
+- Validate download URL syntax and supported schemes without contacting the remote host. Report reachability and HTTP errors when fetching the source.
+- Validate configured certificate SANs before execution using the syntax for each supported SAN type. See [Open decisions](#open-decisions) for the supported forms and the generated service-name SAN.
 - Host ports must be unique across all configured services and clients. Reject duplicate host ports during validation, before any Podman call.
 - Combine the port mappings from all configured services and clients and publish the combined list on the pod during pod creation.
 - Interpret volume sources starting with `/`, `.` or `..` as host paths and all other sources as named volumes. Resolve relative host paths against the config directory; preserve named-volume names. For example, `./apex:/opt/oracle/apex` binds the local `apex` directory, while `oracle-free-data:/opt/oracle/oradata` uses a named volume.
@@ -141,7 +144,7 @@ service = "db"
 
 - Services are long-lived containers managed by lifecycle commands.
 - Clients use service-like configuration but are not started as long-lived containers by `apc start`.
-- A custom command targeting a client creates a new container in the project pod for that invocation and removes it when the command ends, including failure. Never reuse or stop an already running client instance; use unique instance suffixes `-2`, `-3`, etc.
+- A custom command targeting a client creates a new container in the project pod for that invocation and removes it when the command ends, including failure. Use the first available name in the sequence `<pod-name>-<client-name>`, `<pod-name>-<client-name>-2`, `<pod-name>-<client-name>-3`, and so on. Existing containers keep their names and state. See [container naming](implementation.md#pod-and-container-names) for the runtime checks.
 - `apc pull` fetches images for both services and clients.
 
 ## `apc.json`
@@ -169,4 +172,8 @@ Whenever APC successfully parses and validates a config, writing `apc.json` besi
 
 ## Open decisions
 
-- Names and validation: define handling of collisions with generated client instance suffixes. Define the supported image-reference, environment, download-source, and SAN syntax sufficiently for deterministic validation. State whether validation checks filesystem existence or only syntax.
+- Download URL syntax. Choose supported schemes and how to distinguish URLs from local paths, including Windows drive paths. Define the components each supported scheme requires. For HTTP and HTTPS, an absolute URL with a hostname or IP address is the proposed minimum.
+- Local download source checks. Decide whether `apc validate` must verify that a local source exists or whether existence and readability are checked only when APC needs to fetch it. The latter allows an existing download target to be used after its source has been removed. Specify how relative source paths resolve in the [download contract](implementation.md#open-decisions).
+- Other filesystem checks. Decide whether configuration validation checks that host bind-mount sources exist. Define which checks apply to download targets, extraction destinations, and certificate outputs, which may be created later.
+- Certificate SAN types. Choose which forms APC accepts. Plain DNS hostnames (including `localhost`) and bare IPv4/IPv6 addresses are the proposed starting point. Decide whether to accept wildcard DNS names, a trailing DNS dot, or Unicode names converted to ASCII. See [RFC 5280, section 4.2.1.6](https://www.rfc-editor.org/rfc/rfc5280.html#section-4.2.1.6) and [RFC 9525, section 6.3](https://www.rfc-editor.org/rfc/rfc9525.html#section-6.3).
+- Generated service-name SAN. Service names such as `my_db` are valid config keys but contain characters outside the DNS hostname syntax. Decide whether to omit that automatic SAN for such services or require a valid DNS name for certificates associated with them.
