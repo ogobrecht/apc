@@ -42,12 +42,14 @@ Custom commands must not use any APC top-level command name: `validate`, `start`
 - Before starting or creating selected services, check the pod and all selected existing containers for ownership conflicts and configuration drift. If those checks fail, leave service states unchanged. Later operational failures may leave completed operations in place.
 - If a multi-service operation partially fails, leave completed operations in place, return failure, and report per-service results; do not automatically roll back.
 - `inspect` emits indented JSON. `--pod` selects pod-only inspection and takes precedence over service arguments.
+- Service inspection always emits a JSON array of Podman inspection objects, including for one service. Pod inspection emits one Podman inspection object; neither form adds an APC wrapper.
 - Starting checks for selected service images and project downloads and fetches only missing resources. It does not refresh existing downloads or force image pulls. See [implementation requirements](implementation.md) for details.
 - `logs` defaults to all services and accepts zero or more service names. `-f` and `--follow` stream new output.
+- For `inspect` and `logs`, if an explicitly selected service container is missing, identify all missing selections and fail before emitting results. For implicit all-service requests, skip missing containers and report them on stderr; fail if none exist.
 - Container names use the pod-name prefix convention in [implementation requirements](implementation.md).
 
 ## Open decisions
 
 - Lifecycle state handling: define the precise drift comparison and any remaining lifecycle edge cases.
-- Custom command invocation: define exact flag and `--` forwarding and how configured command arrays interact with client image entrypoints/default commands. Define stdin/TTY behavior, the meaning of the "normal `apc` environment conventions," working directories inside containers, and behavior when the target service/pod is absent.
-- Output and failure contracts: define the JSON shape for single/multiple container inspection and pod inspection, behavior for missing containers in `inspect`/`logs`, and exit status/diagnostic handling for help when config discovery, validation, or `apc.json` writing fails. Help must remain available without a valid project config.
+- Custom command invocation: define exact flag and `--` forwarding, the meaning of the "normal `apc` environment conventions," and working directories inside containers.
+- Output and failure contracts: define remaining cases such as missing pod inspection and failures after partial log or inspection output.

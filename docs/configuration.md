@@ -143,6 +143,7 @@ service = "db"
 - Combine the port mappings from all configured services and clients and publish the combined list on the pod during pod creation.
 - Interpret volume sources starting with `/`, `.` or `..` as host paths and all other sources as named volumes. Resolve relative host paths against the config directory and require every host bind-mount source to exist during validation. Preserve named-volume names. For example, `./apex:/opt/oracle/apex` binds the local `apex` directory, while `oracle-free-data:/opt/oracle/oradata` uses a named volume.
 - Check download targets and extraction destinations during the [download workflow](implementation.md#downloads-and-pull). Check for missing certificate outputs when [generating certificates](implementation.md#certificates).
+- Reject overlapping download targets, extraction destinations, certificate outputs, `.apc/`, `apc.toml`, and `apc.json`, including an extraction destination containing the config directory or another managed output. Compare resolved paths and account for symlinks before writing or deleting; precise cross-platform checks remain an open implementation decision.
 - Do not silently ignore invalid config or mutate `apc.toml` unless a command is explicitly designed to do so.
 - Document fields, defaults, validation, and JSON representation. Keep the schema versioned.
 
@@ -174,4 +175,5 @@ Whenever APC successfully parses and validates a config, writing `apc.json` besi
 - Help parses the config so it can include configured custom commands.
 - If help successfully parses and validates the config, config loading writes `apc.json` before help is rendered.
 - If parsing fails while generating help, still show all built-in commands. Make clear that parsing failed and custom commands are therefore unknown and cannot be listed.
+- If discovery, validation, or JSON export fails while generating help, show built-in commands, report the error on stderr and explain that custom commands cannot be listed; help exits successfully. Commands requiring configuration fail on the same errors.
 - Commands that do not need project configuration, such as version output, remain usable without a config file.

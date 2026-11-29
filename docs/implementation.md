@@ -35,13 +35,14 @@
 - Classify download sources according to the [configuration validation rules](configuration.md#validation-and-invariants). Resolve relative local source paths, targets, and extraction destinations against the config directory. When fetching a local source, open it before replacing the target and report missing or unreadable files as source errors.
 - Support HTTP and HTTPS downloads and local filesystem sources. Reject unsupported URL schemes.
 - By default, if a download's `target` already exists, skip fetching it. The developer can remove the target to fetch it again. With `fetch_always = true`, fetch it on every `apc pull` and replace the existing target.
+- Record successful download target creation in local state. An unrecognized existing target may be used as-is when fetching is skipped, but refuse to overwrite it without a matching ownership record, including when `fetch_always` is set.
 - Run extraction after a successful fetch, or retry an extraction that previously failed. If fetching is skipped because the target already exists and its extraction is recorded as successful, skip extraction.
 - When a download defines `extract_to`, extract the archive into that destination. If every archive entry is beneath the same single top-level directory and that directory name matches the destination directory name, strip that one wrapper directory during extraction so the destination does not contain a duplicated folder level. Otherwise preserve the archive's internal paths.
 - Support ZIP and gzip-compressed tar archives (`.tar.gz` and `.tgz`), detecting format from contents and rejecting unsupported or unrecognized archives. Accept regular files and directories only; reject traversal, absolute paths, symlinks, hard links, device files, and other special entries without replacing the previous successful extraction.
 - When `fetch_always = true` and `extract_to` is set, replace the existing extraction destination before extracting the newly fetched archive only when doing so is safe under the ownership rule below. Do not merge new archive contents into a stale extraction tree.
-- Only replace an extraction destination when it can safely be treated as managed output. Never recursively delete an arbitrary existing directory merely because `fetch_always` is set; refuse operations that could delete the config directory, its ancestors, or unrelated files. The mechanism for establishing safe ownership remains an open decision.
+- Only replace an extraction destination when it can safely be treated as managed output. Never recursively delete an arbitrary existing directory merely because `fetch_always` is set; refuse operations that could delete the config directory, its ancestors, or unrelated files.
 - Refuse to replace a pre-existing extraction destination without a reliable record that APC created and manages it for the same download. An absent or empty destination may be used on first extraction; reject a nonempty unrecognized destination with an actionable error.
-- Track successful extraction separately from the downloaded target. If extraction fails, a later `pull` or `start` retries it without necessarily fetching the archive again. The recording and recovery mechanism remains an open decision.
+- Track successful extraction separately from the downloaded target. If extraction fails, a later `pull` or `start` retries it without necessarily fetching the archive again.
 - Store extraction ownership and success records in the local project state area, keyed by download name and destination. Record success only after extraction completes. If state is missing, treat an existing nonempty destination as unrecognized and require user intervention.
 - Extract to a temporary sibling directory and replace the managed destination only after extraction succeeds, preserving the previous successful extraction when extraction fails. Record success only after replacement completes. Platform-specific replacement and interruption recovery remain open decisions.
 - Use a recoverable staging-and-backup sequence for replacement and persist enough state to detect and recover interruptions on the next run. Report recovery failures without deleting unrecognized content. If state is lost, an existing target archive does not establish ownership of a nonempty extraction destination; refuse to overwrite it and identify the blocked path.
@@ -75,6 +76,9 @@ The whole project is intended for local development and prototyping, not product
 - Configured custom commands are exposed as `apc <name>` and run from the config directory with the normal `apc` environment conventions.
 - Execute configured command arrays as literal arguments without implicit shell interpretation; append user-supplied arguments. Pass custom command flags through, using `--` where needed to distinguish APC flags. Users who need shell syntax explicitly configure a shell, for example `['sh', '-c', '...']`.
 - Without an execution target, run on the host. With a service target, run through Podman in that service. With a client target, create an ephemeral client container as specified in [configuration](configuration.md#services-and-clients).
+- Inherit stdin, stdout, and stderr. For container execution, pass stdin through and allocate a TTY only when the relevant input and output are terminals, preserving pipes and redirection.
+- Pass the configured client command and appended user arguments as the image command, preserving its entrypoint. Explicit entrypoint overrides are not in the current schema.
+- A service-targeted custom command fails if its service is not running. A client-targeted command fails if the project pod is absent or stopped. Neither implicitly starts or creates the pod or services; check the pod before fetching a missing client image.
 - Stream stdout/stderr and propagate the executed command's exit status.
 - Show configured commands in help and in the TUI where appropriate.
 
@@ -103,6 +107,6 @@ The whole project is intended for local development and prototyping, not product
 ## Open decisions
 
 - Resource ownership: define the project ID format and label names, exact state creation and corruption handling, and the container role labels and recognition checks.
-- Download/extraction contract: define detailed path and collision restrictions, ownership of download targets, and cross-platform interrupted replacement recovery.
+- Download/extraction contract: define detailed cross-platform path and symlink collision checks, target ownership checks, and interrupted replacement recovery.
 - Certificate recovery: define explicit CA recovery, safe ownership checks, key parameters, and supported OS trust stores and installation scope before implementation.
 - Runtime baseline: identify supported Podman versions and rootless modes, and verify and document Podman-machine setup and machine-accessible config-relative bind mounts on macOS and Windows.
