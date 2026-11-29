@@ -38,22 +38,6 @@ go test ./...
 
 For changes involving concurrency, networking, file handling, or Podman process execution, also run `go test -race ./...`. Do not disable or weaken tests to make a change pass. Do not claim behavior works without running relevant checks or stating what remains untested.
 
-## Suggested implementation order
-
-1. Initialize the Go module and repository layout.
-2. Add Cobra root command and `--version`.
-3. Implement config discovery and duplicate detection.
-4. Implement config validation and `apc validate`.
-5. Implement atomic `apc.json` export.
-6. Add a Podman executor interface and fake implementation.
-7. Implement pod inspection/listing support needed by the CLI and TUI.
-8. Implement pod lifecycle commands, with `start` creating the pod when needed.
-9. Implement pulls for images and downloads.
-10. Implement certificate generation and `apc certs`.
-11. Implement user-defined commands.
-12. Build the TUI with mock data, then connect it to the service layer.
-13. Add integration tests and CI.
-
 ## Agent skills
 
 ### Issue tracker
