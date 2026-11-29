@@ -21,6 +21,8 @@ This document is the single source of truth for the public command surface. Comm
 
 `--config <path>` is a root persistent flag. It selects any specific `apc.toml`, overrides discovery, and lets developers manage different pods from any working directory. The directory containing that config is the config directory and is the working directory for custom commands; config-relative paths and project folders are also based there. Help and version remain usable without a project config.
 
+For custom commands, APC recognizes root flags before the custom command name and passes every argument after the name literally to the command, including `--help` and `--`. Built-in commands retain Cobra flag behavior.
+
 ## Reserved command names
 
 Custom-command names must match the entire pattern `^[a-z0-9_-]+$`, as defined in [configuration validation](configuration.md#validation-and-invariants).
@@ -43,13 +45,13 @@ Custom commands must not use any APC top-level command name: `validate`, `start`
 - If a multi-service operation partially fails, leave completed operations in place, return failure, and report per-service results; do not automatically roll back.
 - `inspect` emits indented JSON. `--pod` selects pod-only inspection and takes precedence over service arguments.
 - Service inspection always emits a JSON array of Podman inspection objects, including for one service. Pod inspection emits one Podman inspection object; neither form adds an APC wrapper.
+- Pod inspection fails with a clear diagnostic if the pod is missing. Collect inspection results before writing JSON so an inspection failure does not emit a partial JSON document.
 - Starting checks for selected service images and project downloads and fetches only missing resources. It does not refresh existing downloads or force image pulls. See [implementation requirements](implementation.md) for details.
 - `logs` defaults to all services and accepts zero or more service names. `-f` and `--follow` stream new output.
 - For `inspect` and `logs`, if an explicitly selected service container is missing, identify all missing selections and fail before emitting results. For implicit all-service requests, skip missing containers and report them on stderr; fail if none exist.
+- If inspection or logging fails after starting, report the failed service on stderr and return a nonzero status. Logs already streamed may be partial.
 - Container names use the pod-name prefix convention in [implementation requirements](implementation.md).
 
 ## Open decisions
 
 - Lifecycle state handling: define the precise drift comparison and any remaining lifecycle edge cases.
-- Custom command invocation: define exact flag and `--` forwarding, the meaning of the "normal `apc` environment conventions," and working directories inside containers.
-- Output and failure contracts: define remaining cases such as missing pod inspection and failures after partial log or inspection output.

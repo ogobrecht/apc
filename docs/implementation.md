@@ -19,10 +19,10 @@
 
 ## Pod and container names
 
-- APC generates a random project ID stored in `.apc/` beside the config and creates project pods with the label `created_by=apc` and a separate project identity marker. Create local state when a command first needs persistent state, not during validation or help. Ignore `.apc/` in git. Moving a project with its state preserves its identity; a fresh checkout gets a different ID. Copies including `.apc/` share an identity; exclude it when creating an independent project.
+- APC generates a random 128-bit project ID encoded as lowercase hexadecimal and stores it in `.apc/` beside the config. Create project pods with the labels `managed_by=apc` and `apc.project_id=<project ID>`. Create local state when a command first needs persistent state, not during validation or help. Ignore `.apc/` in git. Moving a project with its state preserves its identity; a fresh checkout gets a different ID. Copies including `.apc/` share an identity; exclude it when creating an independent project.
 - `.apc/` contains local operational state. Generate the project ID independently of `apc.toml`; do not export it in `apc.json` or derive it solely from a path or pod name. Deleting state makes the directory a new project for identity purposes and does not authorize adoption of existing resources.
 - Refuse to manage a same-named pod without the APC label or with a different project identity; do not automatically adopt it, including when state was lost. Report missing or corrupt state when required to manage existing resources. If project identity is lost, explain that the user must remove the old pod directly with Podman before APC creates a new one; do not silently remove or adopt it.
-- Label APC-created containers with project identity and role. A container without matching ownership labels is unrecognized even if its name follows APC's convention. Refuse whole-pod restart or removal when the pod contains unrecognized containers, and identify the blocking containers.
+- Label APC-created containers with project identity and `apc.role`, distinguishing infra, service, and client containers. A service/client name label remains to be specified. A container without matching ownership labels is unrecognized even if its name follows APC's convention. Refuse whole-pod restart or removal when the pod contains unrecognized containers, and identify the blocking containers.
 - Refuse to modify or replace a container occupying a service's expected name without matching project and service ownership labels, whether inside or outside the project pod. Report the conflicting name.
 - Validate names using the patterns and reserved names in [configuration](configuration.md#validation-and-invariants). Prefix every container name with the validated pod name, preserving it as configured.
 - Name the infra container with the same prefix and `infra` suffix. For pod `pod-name`, service `db` is `pod-name-db`, and infra is `pod-name-infra`.
@@ -32,6 +32,7 @@
 ## Downloads and pull
 
 - `apc pull` fetches service and client images plus configured downloads. Invoke Podman image pulls with `--policy=always`, including images tagged `latest`. Report each image result; pull failures must fail the command. Pulling images does not recreate the pod or its containers; users are responsible for recreating the pod when they want it to use updated images.
+- Attempt every independent configured image and download even if another fails, report each result, and return nonzero if any fail. Extract a download only when its own prerequisites succeed. Pull each distinct image reference once per invocation and report the configured entries using it.
 - Classify download sources according to the [configuration validation rules](configuration.md#validation-and-invariants). Resolve relative local source paths, targets, and extraction destinations against the config directory. When fetching a local source, open it before replacing the target and report missing or unreadable files as source errors.
 - Support HTTP and HTTPS downloads and local filesystem sources. Reject unsupported URL schemes.
 - By default, if a download's `target` already exists, skip fetching it. The developer can remove the target to fetch it again. With `fetch_always = true`, fetch it on every `apc pull` and replace the existing target.
@@ -73,7 +74,7 @@ The whole project is intended for local development and prototyping, not product
 
 ## Custom commands
 
-- Configured custom commands are exposed as `apc <name>` and run from the config directory with the normal `apc` environment conventions.
+- Configured custom commands are exposed as `apc <name>`. Host commands run from the config directory and inherit APC's environment. Container commands use the target container or image's working directory and configured environment; APC adds no special environment variables.
 - Execute configured command arrays as literal arguments without implicit shell interpretation; append user-supplied arguments. Pass custom command flags through, using `--` where needed to distinguish APC flags. Users who need shell syntax explicitly configure a shell, for example `['sh', '-c', '...']`.
 - Without an execution target, run on the host. With a service target, run through Podman in that service. With a client target, create an ephemeral client container as specified in [configuration](configuration.md#services-and-clients).
 - Inherit stdin, stdout, and stderr. For container execution, pass stdin through and allocate a TTY only when the relevant input and output are terminals, preserving pipes and redirection.
@@ -106,7 +107,7 @@ The whole project is intended for local development and prototyping, not product
 
 ## Open decisions
 
-- Resource ownership: define the project ID format and label names, exact state creation and corruption handling, and the container role labels and recognition checks.
+- Resource ownership: define exact state creation and corruption handling, the service/client name label, and detailed container recognition checks.
 - Download/extraction contract: define detailed cross-platform path and symlink collision checks, target ownership checks, and interrupted replacement recovery.
 - Certificate recovery: define explicit CA recovery, safe ownership checks, key parameters, and supported OS trust stores and installation scope before implementation.
 - Runtime baseline: identify supported Podman versions and rootless modes, and verify and document Podman-machine setup and machine-accessible config-relative bind mounts on macOS and Windows.

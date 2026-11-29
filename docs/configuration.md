@@ -19,7 +19,7 @@ This table is the v1 field inventory. Named entries use TOML tables keyed by the
 | `version` | Integer | Yes | Must be `1`. |
 | `[pod]` | Table | Yes | Settings for the single project pod. |
 | `pod.name` | String | Yes | Pod name; used as the prefix for managed container names. Must match `^[a-z0-9_-]+$` and must not be `infra`. |
-| `pod.labels` | String-to-string map | No | Pod labels. `created_by` and the APC project-identity label are reserved. |
+| `pod.labels` | String-to-string map | No | Pod labels. `managed_by`, `apc.project_id`, and `apc.role` are reserved. |
 | `[services.<name>]` | Table | One or more | Long-lived service container definition. Its unique, case-sensitive name must match `^[a-z]+[a-z0-9]*$` and have at most 60 characters. The name `infra` is reserved. |
 | `services.<name>.image` | String | Yes | Container image reference interpreted by Podman. |
 | `services.<name>.command` | Array of strings | No | Executable and arguments, as shown in the example. |
@@ -131,7 +131,7 @@ service = "db"
 - Match the entire name. Pod and custom-command names must match `^[a-z0-9_-]+$`. Service and client names must match `^[a-z]+[a-z0-9]*$` and may have at most 60 characters.
 - TOML table keys provide unique names within each section. Names and references are case-sensitive. Service and client names must also be unique across both sections because they share the managed container-name namespace: both would otherwise produce the same `<pod-name>-<entry-name>` container name. Allowing them to share a key would require role-qualified container names, which are not part of the current naming convention.
 - Reserve `infra`: reject it as `pod.name`, a service name, or a client name. The infra container uses this suffix in the managed container naming convention.
-- Reject user-supplied `pod.labels.created_by` and the APC project-identity label; APC manages these ownership labels.
+- Reject user-supplied `pod.labels.managed_by`, `pod.labels."apc.project_id"`, and `pod.labels."apc.role"`; APC manages these ownership labels.
 - Validate custom command targets; at most one target may be selected. A service target must exist in services; a client target must exist in clients. Reject custom command names matching any APC top-level command or Cobra's `help` and `completion`; see the [reserved command names](cli-contract.md#reserved-command-names).
 - Each certificate entry must reference an existing service.
 - Validate port mappings and volume path syntax before execution.
