@@ -33,9 +33,11 @@
 
 - `apc pull` fetches service and client images plus configured downloads. Invoke Podman image pulls with `--policy=always`, including images tagged `latest`. Report each image result; pull failures must fail the command. Pulling images does not recreate the pod or its containers; users are responsible for recreating the pod when they want it to use updated images.
 - Classify download sources according to the [configuration validation rules](configuration.md#validation-and-invariants). Resolve relative local source paths, targets, and extraction destinations against the config directory. When fetching a local source, open it before replacing the target and report missing or unreadable files as source errors.
+- Support HTTP and HTTPS downloads and local filesystem sources. Reject unsupported URL schemes.
 - By default, if a download's `target` already exists, skip fetching it. The developer can remove the target to fetch it again. With `fetch_always = true`, fetch it on every `apc pull` and replace the existing target.
 - Run extraction after a successful fetch, or retry an extraction that previously failed. If fetching is skipped because the target already exists and its extraction is recorded as successful, skip extraction.
 - When a download defines `extract_to`, extract the archive into that destination. If every archive entry is beneath the same single top-level directory and that directory name matches the destination directory name, strip that one wrapper directory during extraction so the destination does not contain a duplicated folder level. Otherwise preserve the archive's internal paths.
+- Support ZIP and gzip-compressed tar archives (`.tar.gz` and `.tgz`), detecting format from contents and rejecting unsupported or unrecognized archives. Accept regular files and directories only; reject traversal, absolute paths, symlinks, hard links, device files, and other special entries without replacing the previous successful extraction.
 - When `fetch_always = true` and `extract_to` is set, replace the existing extraction destination before extracting the newly fetched archive only when doing so is safe under the ownership rule below. Do not merge new archive contents into a stale extraction tree.
 - Only replace an extraction destination when it can safely be treated as managed output. Never recursively delete an arbitrary existing directory merely because `fetch_always` is set; refuse operations that could delete the config directory, its ancestors, or unrelated files. The mechanism for establishing safe ownership remains an open decision.
 - Refuse to replace a pre-existing extraction destination without a reliable record that APC created and manages it for the same download. An absent or empty destination may be used on first extraction; reject a nonempty unrecognized destination with an actionable error.
@@ -55,7 +57,9 @@
 - `apc certs` creates the project CA even when no leaf certificates are configured; `apc certs --install` can install that CA.
 - If existing CA certificate and key material is incomplete, mismatched, or invalid, fail with an explanation instead of silently replacing the CA. Initial creation when no CA material exists remains allowed. An explicit recovery procedure remains an open decision.
 - Record prior CA generation in local state. If both CA files are missing but a prior CA is recorded, fail instead of creating a replacement. Generate an initial CA only when neither file exists and no prior CA is recorded.
-- Regenerate a configured leaf using the valid existing CA if its certificate or key is missing, expired, mismatched, or invalid, provided its outputs are safe to overwrite. Warn before replacing existing files. Refuse output paths that collide with the CA, another leaf, or unrelated project files. How to establish safe ownership of existing outputs remains an open decision.
+- Regenerate a configured leaf using the valid existing CA if its certificate or key is missing, expired, mismatched, or invalid, provided its outputs are safe to overwrite. Warn before replacing existing files. Refuse output paths that collide with the CA, another leaf, or unrelated project files.
+- Record certificate and key paths created by APC in `.apc/`. Refuse to overwrite an existing output without a matching ownership record, including default and custom leaf paths; report the path and suggest moving it aside or choosing another. If configured leaf paths change, create the leaf at the new paths subject to the same checks, leave old files untouched, and report their paths.
+- If CA files exist but local state is lost, refuse to use or replace them automatically and explain the problem. An explicit recovery workflow remains an open decision.
 - Set the root certificate validity to 9999 days and leaf certificate validity to 9998 days.
 - Store project-managed CA material in the `certificates/` directory under the config directory, ignored by git. Name the root certificate `certificates/root-ca.crt` and its private key `certificates/root-ca.key`. The CA is for local development only, never production.
 - A certificate definition may set `cert_path` and `key_path` to choose the leaf certificate and private-key output paths. Resolve relative paths against the config directory. When omitted, use `certificates/leaf-<service>.crt` and `certificates/leaf-<service>.key` under the config directory. Path resolution and defaults apply at runtime; `apc.json` preserves only the configured values as written.
@@ -79,7 +83,7 @@ The whole project is intended for local development and prototyping, not product
 - Be conservative with user workloads. Never remove unknown resources or resources the user did not explicitly request to remove.
 - Lifecycle commands act without confirmation. Remove only the pod or service containers explicitly selected by the user; never remove named volumes or unrelated resources.
 - Do not expose host sockets, privileged containers, or host filesystem writes by default.
-- Warn before overwriting existing downloads or certificates.
+- Warn before overwriting existing managed downloads or certificates, then continue without prompting, including in noninteractive use. Fail rather than prompt when ownership or safety cannot be established.
 - The dashboard is read-only; lifecycle operations are performed through the CLI commands.
 
 ## TUI
@@ -99,6 +103,6 @@ The whole project is intended for local development and prototyping, not product
 ## Open decisions
 
 - Resource ownership: define the project ID format and label names, exact state creation and corruption handling, and the container role labels and recognition checks.
-- Download/extraction contract: choose the URL schemes supported by the fetcher and the archive formats, and specify overwrite warnings and noninteractive behavior. Define recovery when fetching succeeds but extraction fails (a later pull skips extraction once the target exists). Define path/collision restrictions and extraction handling for traversal, symlinks, and destinations whose removal could delete project or unrelated files.
-- Certificate recovery: define recovery for missing/mismatched CA or leaf certificate/key pairs, expired/invalid material, and changed output paths. Select key parameters and supported OS trust stores/installation scope before implementing certificate generation or installation.
+- Download/extraction contract: define detailed path and collision restrictions, ownership of download targets, and cross-platform interrupted replacement recovery.
+- Certificate recovery: define explicit CA recovery, safe ownership checks, key parameters, and supported OS trust stores and installation scope before implementation.
 - Runtime baseline: identify supported Podman versions and rootless modes, and verify and document Podman-machine setup and machine-accessible config-relative bind mounts on macOS and Windows.

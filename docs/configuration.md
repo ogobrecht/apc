@@ -30,7 +30,7 @@ This table is the v1 field inventory. Named entries use TOML tables keyed by the
 | `clients.<name>.image` | String | Yes | Container image reference interpreted by Podman. |
 | `clients.<name>` other fields | Same as `services.<name>` | No | Service-like configuration. |
 | `[downloads.<name>]` | Table | Optional | Download definition; `<name>` is its unique download name. |
-| `downloads.<name>.source` | String | Yes | Absolute URL with a hostname or IP address, or a local path. Resolve relative paths from the config directory. |
+| `downloads.<name>.source` | String | Yes | HTTP or HTTPS URL with a hostname or IP address, or a local path. Resolve relative paths from the config directory. Reject unsupported URL schemes. |
 | `downloads.<name>.target` | String | Yes | Download destination, resolved relative to the config directory. |
 | `downloads.<name>.extract_to` | String | No | Optional archive extraction destination, resolved relative to the config directory. |
 | `downloads.<name>.fetch_always` | Boolean | No; defaults to `false` | When `true`, fetch the source on every `apc pull`, replacing the existing download target. |
@@ -136,9 +136,10 @@ service = "db"
 - Each certificate entry must reference an existing service.
 - Validate port mappings and volume path syntax before execution.
 - For service and client images, require a string. For environment entries, require an array of strings. Pass the strings through as configured and let Podman interpret them.
-- Treat a download source as a URL if it parses as an absolute URL with a hostname or IP address. Treat other values as local paths, including Windows drive paths such as `C:\downloads\file.zip`. Check local source existence and readability only when a fetch is needed. Report remote access errors during the fetch.
+- Accept HTTP and HTTPS URLs with a hostname or IP address and local paths, including Windows drive paths such as `C:\downloads\file.zip`. Reject unsupported URL schemes rather than treating them as local paths. Check local source existence and readability only when a fetch is needed. Report remote access errors during the fetch.
 - Validate configured certificate SANs before execution. Accept DNS hostnames such as `localhost` and `ords.localhost`, and bare IPv4 or IPv6 addresses such as `127.0.0.1` and `::1`. A DNS hostname consists of one or more dot-separated labels. Each label has 1–63 ASCII letters, digits, or hyphens and starts and ends with a letter or digit. The full hostname can be up to 253 characters. Store IP addresses as IP SANs and hostnames as DNS SANs. [X.509 SAN rules](https://www.rfc-editor.org/rfc/rfc5280.html#section-4.2.1.6) · [DNS length limits](https://www.rfc-editor.org/rfc/rfc1035.html#section-3.1)
 - Host ports must be unique across all configured services and clients. Reject duplicate host ports during validation, before any Podman call.
+- Do not reject duplicate container ports solely on that basis: services and clients share the pod network namespace, and actual bind conflicts depend on running workloads. Report runtime bind failures clearly.
 - Combine the port mappings from all configured services and clients and publish the combined list on the pod during pod creation.
 - Interpret volume sources starting with `/`, `.` or `..` as host paths and all other sources as named volumes. Resolve relative host paths against the config directory and require every host bind-mount source to exist during validation. Preserve named-volume names. For example, `./apex:/opt/oracle/apex` binds the local `apex` directory, while `oracle-free-data:/opt/oracle/oradata` uses a named volume.
 - Check download targets and extraction destinations during the [download workflow](implementation.md#downloads-and-pull). Check for missing certificate outputs when [generating certificates](implementation.md#certificates).
