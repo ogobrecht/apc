@@ -21,6 +21,8 @@ This document is the single source of truth for the public command surface. Comm
 
 `--config <path>` is a root persistent flag. It selects any specific `apc.toml`, overrides discovery, and lets developers manage different pods from any working directory. The directory containing that config is the config directory and is the working directory for custom commands; config-relative paths and project folders are also based there. Help and version remain usable without a project config.
 
+`apc --version` does not discover or load project configuration or local state, even when they are invalid or corrupt.
+
 For custom commands, APC recognizes root flags before the custom command name and passes every argument after the name literally to the command, including `--help` and `--`. Built-in commands retain Cobra flag behavior.
 
 ## Reserved command names
@@ -42,6 +44,7 @@ Custom commands must not use any APC top-level command name: `validate`, `start`
 - Whole-pod `restart` and `remove` refuse to proceed while an APC-created ephemeral client is running, and identify the client. See [resource ownership](implementation.md#pod-and-container-names).
 - When an existing pod or service container differs from the current configuration, `start` reports the drift and refuses to change that resource rather than silently recreating it. Tell the user explicit removal and recreation are needed. The precise comparison and its timing remain open decisions.
 - Compare effective APC-managed settings, including pod ports and configured labels, and service image reference, command, environment, and mounts; ignore unrelated runtime metadata. A newer image under the same reference alone does not trigger recreation.
+- A changed configured image reference is drift even if the old and new references currently resolve to the same image.
 - Before starting or creating selected services, check the pod and all selected existing containers for ownership conflicts and configuration drift. If those checks fail, leave service states unchanged. Later operational failures may leave completed operations in place.
 - If a multi-service operation partially fails, leave completed operations in place, return failure, and report per-service results; do not automatically roll back.
 - `inspect` emits indented JSON. `--pod` selects pod-only inspection and takes precedence over service arguments.

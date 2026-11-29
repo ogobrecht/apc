@@ -23,6 +23,7 @@
 - `.apc/` contains local operational state. Generate the project ID independently of `apc.toml`; do not export it in `apc.json` or derive it solely from a path or pod name. Deleting state makes the directory a new project for identity purposes and does not authorize adoption of existing resources.
 - Refuse to manage a same-named pod without the APC label or with a different project identity; do not automatically adopt it, including when state was lost. Report missing or corrupt state when required to manage existing resources. If project identity is lost, explain that the user must remove the old pod directly with Podman before APC creates a new one; do not silently remove or adopt it.
 - If state exists but cannot be read or parsed, operations requiring it fail and report the state file and error; do not rewrite it, generate a new identity, or discard records automatically. Help and validation remain usable.
+- Write state atomically and serialize concurrent updates from APC processes. Preserve the last valid state on a failed or interrupted update; fail rather than proceed unsafely if the lock cannot be obtained.
 - Label APC-created service and client containers with `managed_by=apc`, `apc.project_id`, `apc.role`, and `apc.name=<configured-name>`. Recognize the infra container by the infra-container ID Podman reports for the verified project pod, rather than requiring APC container labels on it; fail whole-pod operations safely if it cannot be reliably identified. Any other container without matching ownership labels is unrecognized even if its name follows APC's convention. Refuse whole-pod restart or removal when the pod contains unrecognized containers, and identify the blocking containers.
 - A correctly labeled container remains project-managed when its service is removed from the config. Whole-pod operations include it; named service commands accept only names in the current config.
 - Refuse whole-pod restart or removal while an APC-created ephemeral client is running, and identify it so its invocation can finish. An inactive, correctly labeled leftover client may be included in whole-pod removal.
@@ -31,6 +32,7 @@
 - Name the infra container with the same prefix and `infra` suffix. For pod `pod-name`, service `db` is `pod-name-db`, and infra is `pod-name-infra`.
 - Before creating a client container, check whether its base name exists in Podman. Check all existing containers on the selected Podman backend, including stopped containers and containers outside the project pod. If the base name is occupied, check `-2`, `-3`, and subsequent suffixes in order until a candidate is free. Increment only the generated suffix; for client `sqlcl2`, the first fallback is `<pod-name>-sqlcl2-2`.
 - If Podman reports a name conflict at creation time, continue checking from the next candidate. Propagate other lookup or creation errors. Keep cleanup scoped to the container created for the invocation.
+- Retain this retry even when state updates are locked, since other processes can change Podman's container namespace independently.
 
 ## Downloads and pull
 
@@ -49,6 +51,7 @@
 - Refuse to replace a pre-existing extraction destination without a reliable record that APC created and manages it for the same download. An absent or empty destination may be used on first extraction; reject a nonempty unrecognized destination with an actionable error.
 - Before replacing a pre-existing empty extraction directory, verify that it is empty and safe, then record the intended ownership and replacement operation for interruption recovery. Never claim a nonempty unrecognized directory.
 - Track successful extraction separately from the downloaded target. If extraction fails, a later `pull` or `start` retries it without necessarily fetching the archive again.
+- On explicit `pull`, `fetch_always` fetches again before retrying a failed extraction. `start` retries the existing archive without refreshing it.
 - Store extraction ownership and success records in the local project state area, keyed by download name and destination. Record success only after extraction completes. If state is missing, treat an existing nonempty destination as unrecognized and require user intervention.
 - Extract to a temporary sibling directory and replace the managed destination only after extraction succeeds, preserving the previous successful extraction when extraction fails. Record success only after replacement completes. Platform-specific replacement and interruption recovery remain open decisions.
 - Use a recoverable staging-and-backup sequence for replacement and persist enough state to detect and recover interruptions on the next run. Report recovery failures without deleting unrecognized content. If state is lost, an existing target archive does not establish ownership of a nonempty extraction destination; refuse to overwrite it and identify the blocked path.
@@ -60,7 +63,7 @@
 
 ## Certificates
 
-- Use one project/pod root CA and one signed leaf certificate for each service explicitly listed in `[certificates]`, with SANs for `localhost`, the service name, and configured SANs. An omitted certificates section requests no leaf certificates.
+- Use one project/pod root CA and one signed leaf certificate for each service explicitly listed in `[certificates]`, with SANs for `localhost`, `127.0.0.1`, `::1`, the service name, and configured SANs. An omitted certificates section requests no leaf certificates.
 - `apc certs` creates the project CA even when no leaf certificates are configured; `apc certs --install` can install that CA.
 - If existing CA certificate and key material is incomplete, mismatched, or invalid, fail with an explanation instead of silently replacing the CA. Initial creation when no CA material exists remains allowed. An explicit recovery procedure remains an open decision.
 - Record prior CA generation in local state. If both CA files are missing but a prior CA is recorded, fail instead of creating a replacement. Generate an initial CA only when neither file exists and no prior CA is recorded.
@@ -70,12 +73,18 @@
 - For the first release, CA recovery is manual. Explain which old CA files must be moved aside before a new CA can be created; do not automatically remove or replace them or alter the trust store. Once the user has deliberately handled old material, generating and installing a new CA are explicit actions.
 - To retire or recover a lost CA, the user must move aside any remaining CA files and explicitly remove its ownership record from `.apc/` before generating a replacement. Never clear the record automatically. Document the exact state location and steps once the state format is chosen.
 - Set the root certificate validity to 9999 days and leaf certificate validity to 9998 days.
+- Keep these long validity periods to minimize local-development maintenance. Verify browser acceptance of the actual generated certificates on supported combinations; do not assume public-CA lifetime rules apply to a locally trusted CA.
+- Use ECDSA P-256 keys for CA and leaf certificates, subject to compatibility verification across supported tools and trust stores.
 - Store project-managed CA material in the `certificates/` directory under the config directory, ignored by git. Name the root certificate `certificates/root-ca.crt` and its private key `certificates/root-ca.key`. The CA is for local development only, never production.
 - A certificate definition may set `cert_path` and `key_path` to choose the leaf certificate and private-key output paths. Resolve relative paths against the config directory. When omitted, use `certificates/leaf-<service>.crt` and `certificates/leaf-<service>.key` under the config directory. Path resolution and defaults apply at runtime; `apc.json` preserves only the configured values as written.
 - Use restrictive key permissions (for example `0600`); never log or commit private keys, and never copy keys into container images.
 - Regenerate leaf certificates if desired SANs change.
 - `apc certs` first creates missing certificates and recreates leaf certificates when their configured SANs change. With `--install`, install the root CA into the OS trust store only after certificate generation succeeds. If generation fails, do not attempt installation; clearly report whether generation or installation failed.
 - Follow the mkcert design for platform trust-store integration, using Go standard-library crypto primitives where possible.
+- The first release targets warning-free HTTPS in current Safari, Chrome, Edge, and Firefox on their supported desktop platforms when the CA is installed in the relevant trust stores, the service serves the generated certificate, and the URL matches its SANs. Test trust-store installation and browser acceptance for supported combinations. Clearly report any required browser trust store that cannot be configured; do not claim its installation succeeded.
+- If a supported browser rejects the specified long-lived certificates, treat that conflict as an unresolved release blocker; do not silently shorten their lifetime.
+- Configure certificate mounts and service-specific HTTPS through the project configuration and service image. Do not guess how an image enables HTTPS. Document an example mounting the generated files and configuring a service to use them.
+- Prefer current-user trust installation where supported. Where a required store needs elevated privileges, clearly request or explain them. Report each trust store and scope changed. If any required installation fails, report each result and exit with failure while leaving successful installations in place; provide recovery guidance.
 
 The whole project is intended for local development and prototyping, not production use.
 

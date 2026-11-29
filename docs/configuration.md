@@ -35,7 +35,7 @@ This table is the v1 field inventory. Named entries use TOML tables keyed by the
 | `downloads.<name>.extract_to` | String | No | Optional archive extraction destination, resolved relative to the config directory. |
 | `downloads.<name>.fetch_always` | Boolean | No; defaults to `false` | When `true`, fetch the source on every `apc pull`, replacing the existing download target. |
 | `[certificates.<service-name>]` | Table | Optional | Leaf certificate definition keyed by an existing service name; only services with an entry receive a leaf certificate. See [implementation requirements](implementation.md#certificates). |
-| `certificates.<service-name>.san` | Array of strings | No; default includes `localhost` and service name | Additional subject alternative names. Use plain DNS hostnames or bare IPv4 or IPv6 addresses. |
+| `certificates.<service-name>.san` | Array of strings | No; default includes `localhost`, `127.0.0.1`, `::1`, and service name | Additional subject alternative names. Use plain DNS hostnames or bare IPv4 or IPv6 addresses. |
 | `certificates.<service-name>.cert_path` | String | No; defaults to `certificates/leaf-<service-name>.crt` | Leaf certificate output path, relative to the config directory when not absolute. |
 | `certificates.<service-name>.key_path` | String | No; defaults to `certificates/leaf-<service-name>.key` | Leaf private-key output path, relative to the config directory when not absolute. |
 | `[commands.<name>]` | Table | Optional | User-defined top-level `apc` command; `<name>` must match `^[a-z0-9_-]+$` and must not be a [reserved command name](cli-contract.md#reserved-command-names). |
