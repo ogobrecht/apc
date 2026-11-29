@@ -34,7 +34,7 @@ This table is the v1 field inventory. Named entries use TOML tables keyed by the
 | `downloads.<name>.target` | String | Yes | Download destination, resolved relative to the config directory. |
 | `downloads.<name>.extract_to` | String | No | Optional archive extraction destination, resolved relative to the config directory. |
 | `downloads.<name>.fetch_always` | Boolean | No; defaults to `false` | When `true`, fetch the source on every `apc pull`, replacing the existing download target. |
-| `[certificates.<service-name>]` | Table | Optional | Leaf certificate definition keyed by its associated service name; see [implementation requirements](implementation.md#certificates). |
+| `[certificates.<service-name>]` | Table | Optional | Leaf certificate definition keyed by an existing service name; only services with an entry receive a leaf certificate. See [implementation requirements](implementation.md#certificates). |
 | `certificates.<service-name>.san` | Array of strings | No; default includes `localhost` and service name | Additional subject alternative names. Use plain DNS hostnames or bare IPv4 or IPv6 addresses. |
 | `certificates.<service-name>.cert_path` | String | No; defaults to `certificates/leaf-<service-name>.crt` | Leaf certificate output path, relative to the config directory when not absolute. |
 | `certificates.<service-name>.key_path` | String | No; defaults to `certificates/leaf-<service-name>.key` | Leaf private-key output path, relative to the config directory when not absolute. |
@@ -132,6 +132,7 @@ service = "db"
 - TOML table keys provide unique names within each section. Names and references are case-sensitive. Service and client names must also be unique across both sections because they share the managed container-name namespace: both would otherwise produce the same `<pod-name>-<entry-name>` container name. Allowing them to share a key would require role-qualified container names, which are not part of the current naming convention.
 - Reserve `infra`: reject it as `pod.name`, a service name, or a client name. The infra container uses this suffix in the managed container naming convention.
 - Validate custom command targets; at most one target may be selected. A service target must exist in services; a client target must exist in clients. Reject custom command names matching any APC top-level command or Cobra's `help` and `completion`; see the [reserved command names](cli-contract.md#reserved-command-names).
+- Each certificate entry must reference an existing service.
 - Validate port mappings and volume path syntax before execution.
 - For service and client images, require a string. For environment entries, require an array of strings. Pass the strings through as configured and let Podman interpret them.
 - Treat a download source as a URL if it parses as an absolute URL with a hostname or IP address. Treat other values as local paths, including Windows drive paths such as `C:\downloads\file.zip`. Check local source existence and readability only when a fetch is needed. Report remote access errors during the fetch.

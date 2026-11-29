@@ -31,16 +31,15 @@ Custom commands must not use any APC top-level command name: `validate`, `start`
 
 - `start` and `stop` accept zero or more service names. With no names, they operate on all configured services. Validate every supplied name before making Podman calls and report unknown names clearly.
 - `start` implicitly creates the project pod if it does not exist.
-- `restart` with no service names restarts the whole pod; with names, it restarts those services. Service dependency ordering is outside the config model.
-- `remove` with no names removes the pod; with names, it removes only the selected service containers. It does not remove named volumes; developers can manage those directly with Podman. No confirmation is required.
+- `restart` with no service names restarts the whole pod; with names, it restarts those services. Whole-pod restart refuses to proceed if the pod contains unrecognized containers. Service dependency ordering is outside the config model.
+- `remove` with no names removes the pod; with names, it removes only the selected service containers. Whole-pod removal refuses to proceed if the pod contains unrecognized containers. It does not remove named volumes; developers can manage those directly with Podman. No confirmation is required.
 - `inspect` emits indented JSON. `--pod` selects pod-only inspection and takes precedence over service arguments.
-- Starting checks for required images and downloads and invokes the same pull behavior as `pull` when resources are missing. See [implementation requirements](implementation.md) for details.
+- Starting checks for selected service images and project downloads and fetches only missing resources. It does not refresh existing downloads or force image pulls. See [implementation requirements](implementation.md) for details.
 - `logs` defaults to all services and accepts zero or more service names. `-f` and `--follow` stream new output.
 - Container names use the pod-name prefix convention in [implementation requirements](implementation.md).
 
 ## Open decisions
 
 - Lifecycle state handling: define results when a pod or selected service container is missing, stopped, or already running, including whether named `restart` creates missing containers. Define how `start` handles existing containers or pod settings that differ from the config, and whether failures leave successfully completed operations in place.
-- Start prerequisites: for `start <service>`, decide whether to check/fetch resources for the selected services or the whole project, and whether a missing resource invokes all of `pull` (including `fetch_always` downloads and forced image pulls) or only fetches missing resources.
-- Custom command invocation: define whether user arguments are appended, how flags and `--` are forwarded, whether commands use literal argv or shell interpretation, and how configured command arrays interact with client image entrypoints/default commands. Define stdin/TTY behavior, the meaning of the "normal `apc` environment conventions," working directories inside containers, and behavior when the target service/pod is absent.
+- Custom command invocation: define exact flag and `--` forwarding and how configured command arrays interact with client image entrypoints/default commands. Define stdin/TTY behavior, the meaning of the "normal `apc` environment conventions," working directories inside containers, and behavior when the target service/pod is absent.
 - Output and failure contracts: define the JSON shape for single/multiple container inspection and pod inspection, behavior for missing containers in `inspect`/`logs`, and exit status/diagnostic handling for help when config discovery, validation, or `apc.json` writing fails. Help must remain available without a valid project config.

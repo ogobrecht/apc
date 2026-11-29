@@ -6,7 +6,7 @@
 - Prefer standard-library capabilities before adding a dependency; choose maintained, permissively licensed dependencies.
 - Keep `cmd/apc/` to the entry point. The CLI and TUI are thin adapters over `internal/service/`.
 - Suggested packages: `internal/cli`, `internal/config/{discovery,validate,export}`, `internal/podman`, `internal/certs`, `internal/downloads`, `internal/commands`, `internal/model`, `internal/service`, and `internal/tui`.
-- Keep platform-specific paths, permissions, process handling, and certificate trust-store behavior behind small, testable abstractions. Primary platforms are Linux, macOS, and Windows.
+- Keep platform-specific paths, permissions, process handling, and certificate trust-store behavior behind small, testable abstractions. Linux, macOS, and Windows support is required for the first release.
 
 ## Podman and networking
 
@@ -19,6 +19,8 @@
 
 ## Pod and container names
 
+- APC creates project pods with the label `created_by=apc`. Refuse to manage a same-named pod without this label; do not automatically adopt it. Additional project identification remains an open decision.
+- Refuse whole-pod restart or removal when the pod contains unrecognized containers, and identify the blocking containers. How to recognize managed containers remains an open decision.
 - Validate names using the patterns and reserved names in [configuration](configuration.md#validation-and-invariants). Prefix every container name with the validated pod name, preserving it as configured.
 - Name the infra container with the same prefix and `infra` suffix. For pod `pod-name`, service `db` is `pod-name-db`, and infra is `pod-name-infra`.
 - Before creating a client container, check whether its base name exists in Podman. Check all existing containers on the selected Podman backend, including stopped containers and containers outside the project pod. If the base name is occupied, check `-2`, `-3`, and subsequent suffixes in order until a candidate is free. Increment only the generated suffix; for client `sqlcl2`, the first fallback is `<pod-name>-sqlcl2-2`.
@@ -31,16 +33,17 @@
 - By default, if a download's `target` already exists, skip fetching it. The developer can remove the target to fetch it again. With `fetch_always = true`, fetch it on every `apc pull` and replace the existing target.
 - Run extraction only after a successful fetch: when the download target was missing, or when `fetch_always = true`. If fetching is skipped because the target already exists, skip extraction too.
 - When a download defines `extract_to`, extract the archive into that destination. If every archive entry is beneath the same single top-level directory and that directory name matches the destination directory name, strip that one wrapper directory during extraction so the destination does not contain a duplicated folder level. Otherwise preserve the archive's internal paths.
-- When `fetch_always = true` and `extract_to` is set, remove the existing extraction destination before extracting the newly fetched archive. Do not merge new archive contents into a stale extraction tree.
+- When `fetch_always = true` and `extract_to` is set, replace the existing extraction destination before extracting the newly fetched archive only when doing so is safe under the ownership rule below. Do not merge new archive contents into a stale extraction tree.
+- Only replace an extraction destination when it can safely be treated as managed output. Never recursively delete an arbitrary existing directory merely because `fetch_always` is set; refuse operations that could delete the config directory, its ancestors, or unrelated files. The mechanism for establishing safe ownership remains an open decision.
 - Create any missing parent directories for the target before writing it. Create the extraction destination and its parents as needed when extraction runs, including after removing a previous extraction destination.
 - Write downloaded files atomically so a failed fetch does not leave a partial download target.
 - Support resumable downloads or safe retries; show progress for long downloads.
 - Never execute downloaded files automatically.
-- Before starting, check required service/client images and downloads; use the pull flow for missing resources and stop clearly on failure.
+- Before starting, check selected service images and all project downloads; fetch only missing resources and stop clearly on failure. Do not force image pulls or refresh existing downloads, including those marked `fetch_always`. A full start checks all service images. Fetch a missing client image when its custom command is invoked.
 
 ## Certificates
 
-- Use one project/pod root CA and one signed leaf certificate per configured service, with SANs for `localhost`, the service name, and configured SANs.
+- Use one project/pod root CA and one signed leaf certificate for each service explicitly listed in `[certificates]`, with SANs for `localhost`, the service name, and configured SANs. An omitted certificates section requests no leaf certificates.
 - Set the root certificate validity to 9999 days and leaf certificate validity to 9998 days.
 - Store project-managed CA material in the `certificates/` directory under the config directory, ignored by git. Name the root certificate `certificates/root-ca.crt` and its private key `certificates/root-ca.key`. The CA is for local development only, never production.
 - A certificate definition may set `cert_path` and `key_path` to choose the leaf certificate and private-key output paths. Resolve relative paths against the config directory. When omitted, use `certificates/leaf-<service>.crt` and `certificates/leaf-<service>.key` under the config directory. Path resolution and defaults apply at runtime; `apc.json` preserves only the configured values as written.
@@ -54,6 +57,7 @@ The whole project is intended for local development and prototyping, not product
 ## Custom commands
 
 - Configured custom commands are exposed as `apc <name>` and run from the config directory with the normal `apc` environment conventions.
+- Execute configured command arrays as literal arguments without implicit shell interpretation; append user-supplied arguments. Pass custom command flags through, using `--` where needed to distinguish APC flags.
 - Without an execution target, run on the host. With a service target, run through Podman in that service. With a client target, create an ephemeral client container as specified in [configuration](configuration.md#services-and-clients).
 - Stream stdout/stderr and propagate the executed command's exit status.
 - Show configured commands in help and in the TUI where appropriate.
@@ -82,7 +86,7 @@ The whole project is intended for local development and prototyping, not product
 
 ## Open decisions
 
-- Resource ownership: define how APC identifies resources it owns and handles pre-existing pods/containers with matching names. Resolve how whole-pod `restart`/`remove` treats unrecognized containers in the project pod while honoring the rule against affecting unrelated resources.
+- Resource ownership: define how an APC-labeled pod is identified with a particular project, how managed containers are recognized, and how to handle existing containers with matching names. Define how the reserved ownership label interacts with user-supplied pod labels.
 - Download/extraction contract: choose the URL schemes supported by the fetcher and the archive formats, and specify overwrite warnings and noninteractive behavior. Define recovery when fetching succeeds but extraction fails (a later pull skips extraction once the target exists). Define path/collision restrictions and extraction handling for traversal, symlinks, and destinations whose removal could delete project or unrelated files.
-- Certificate scope and recovery: clarify whether leaves are generated for every service or only entries in `[certificates]`, and require certificate keys to reference existing services if that is intended. Define recovery for missing/mismatched CA or leaf certificate/key pairs, expired/invalid material, and changed output paths. Select key parameters and supported OS trust stores/installation scope before implementing certificate generation or installation.
+- Certificate recovery: define CA creation when no leaves are configured and recovery for missing/mismatched CA or leaf certificate/key pairs, expired/invalid material, and changed output paths. Select key parameters and supported OS trust stores/installation scope before implementing certificate generation or installation.
 - Runtime baseline: identify supported Podman versions and local/remote/rootless modes, including how config-relative bind mounts work with Podman machines on macOS and Windows.
