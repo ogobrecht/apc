@@ -6,7 +6,7 @@
 - Prefer standard-library capabilities before adding a dependency; choose maintained, permissively licensed dependencies.
 - Keep `cmd/apc/` to the entry point. The CLI and TUI are thin adapters over `internal/service/`.
 - Suggested packages: `internal/cli`, `internal/config/{discovery,validate,export}`, `internal/podman`, `internal/certs`, `internal/downloads`, `internal/commands`, `internal/model`, `internal/service`, and `internal/tui`.
-- Keep platform-specific paths, permissions, process handling, and certificate trust-store behavior behind small, testable abstractions. Linux, macOS, and Windows support is required for the first release, including Podman machines on macOS and Windows.
+- Keep platform-specific paths, permissions, process handling, and certificate trust-store behavior behind small, testable abstractions. Linux, macOS, and Windows support is required for the first release, including default Podman machines on macOS and Windows. Support the active local Podman connection; arbitrary remote connections are outside the initial support scope. Bind mounts must work for documented, machine-accessible host paths on all three platforms.
 
 ## Podman and networking
 
@@ -20,6 +20,7 @@
 ## Pod and container names
 
 - APC generates a random project ID stored in `.apc/` beside the config and creates project pods with the label `created_by=apc` and a separate project identity marker. Create local state when a command first needs persistent state, not during validation or help. Ignore `.apc/` in git. Moving a project with its state preserves its identity; a fresh checkout gets a different ID. Copies including `.apc/` share an identity; exclude it when creating an independent project.
+- `.apc/` contains local operational state. Generate the project ID independently of `apc.toml`; do not export it in `apc.json` or derive it solely from a path or pod name. Deleting state makes the directory a new project for identity purposes and does not authorize adoption of existing resources.
 - Refuse to manage a same-named pod without the APC label or with a different project identity; do not automatically adopt it, including when state was lost. Report missing or corrupt state when required to manage existing resources. If project identity is lost, explain that the user must remove the old pod directly with Podman before APC creates a new one; do not silently remove or adopt it.
 - Label APC-created containers with project identity and role. A container without matching ownership labels is unrecognized even if its name follows APC's convention. Refuse whole-pod restart or removal when the pod contains unrecognized containers, and identify the blocking containers.
 - Refuse to modify or replace a container occupying a service's expected name without matching project and service ownership labels, whether inside or outside the project pod. Report the conflicting name.
@@ -41,6 +42,7 @@
 - Track successful extraction separately from the downloaded target. If extraction fails, a later `pull` or `start` retries it without necessarily fetching the archive again. The recording and recovery mechanism remains an open decision.
 - Store extraction ownership and success records in the local project state area, keyed by download name and destination. Record success only after extraction completes. If state is missing, treat an existing nonempty destination as unrecognized and require user intervention.
 - Extract to a temporary sibling directory and replace the managed destination only after extraction succeeds, preserving the previous successful extraction when extraction fails. Record success only after replacement completes. Platform-specific replacement and interruption recovery remain open decisions.
+- Use a recoverable staging-and-backup sequence for replacement and persist enough state to detect and recover interruptions on the next run. Report recovery failures without deleting unrecognized content. If state is lost, an existing target archive does not establish ownership of a nonempty extraction destination; refuse to overwrite it and identify the blocked path.
 - Create any missing parent directories for the target before writing it. Create the extraction destination and its parents as needed when extraction runs, including after removing a previous extraction destination.
 - Write downloaded files atomically so a failed fetch does not leave a partial download target.
 - Support resumable downloads or safe retries; show progress for long downloads.
@@ -52,6 +54,8 @@
 - Use one project/pod root CA and one signed leaf certificate for each service explicitly listed in `[certificates]`, with SANs for `localhost`, the service name, and configured SANs. An omitted certificates section requests no leaf certificates.
 - `apc certs` creates the project CA even when no leaf certificates are configured; `apc certs --install` can install that CA.
 - If existing CA certificate and key material is incomplete, mismatched, or invalid, fail with an explanation instead of silently replacing the CA. Initial creation when no CA material exists remains allowed. An explicit recovery procedure remains an open decision.
+- Record prior CA generation in local state. If both CA files are missing but a prior CA is recorded, fail instead of creating a replacement. Generate an initial CA only when neither file exists and no prior CA is recorded.
+- Regenerate a configured leaf using the valid existing CA if its certificate or key is missing, expired, mismatched, or invalid, provided its outputs are safe to overwrite. Warn before replacing existing files. Refuse output paths that collide with the CA, another leaf, or unrelated project files. How to establish safe ownership of existing outputs remains an open decision.
 - Set the root certificate validity to 9999 days and leaf certificate validity to 9998 days.
 - Store project-managed CA material in the `certificates/` directory under the config directory, ignored by git. Name the root certificate `certificates/root-ca.crt` and its private key `certificates/root-ca.key`. The CA is for local development only, never production.
 - A certificate definition may set `cert_path` and `key_path` to choose the leaf certificate and private-key output paths. Resolve relative paths against the config directory. When omitted, use `certificates/leaf-<service>.crt` and `certificates/leaf-<service>.key` under the config directory. Path resolution and defaults apply at runtime; `apc.json` preserves only the configured values as written.
@@ -97,4 +101,4 @@ The whole project is intended for local development and prototyping, not product
 - Resource ownership: define the project ID format and label names, exact state creation and corruption handling, and the container role labels and recognition checks.
 - Download/extraction contract: choose the URL schemes supported by the fetcher and the archive formats, and specify overwrite warnings and noninteractive behavior. Define recovery when fetching succeeds but extraction fails (a later pull skips extraction once the target exists). Define path/collision restrictions and extraction handling for traversal, symlinks, and destinations whose removal could delete project or unrelated files.
 - Certificate recovery: define recovery for missing/mismatched CA or leaf certificate/key pairs, expired/invalid material, and changed output paths. Select key parameters and supported OS trust stores/installation scope before implementing certificate generation or installation.
-- Runtime baseline: identify supported Podman versions and local/remote/rootless modes, including how config-relative bind mounts work with Podman machines on macOS and Windows.
+- Runtime baseline: identify supported Podman versions and rootless modes, and verify and document Podman-machine setup and machine-accessible config-relative bind mounts on macOS and Windows.
