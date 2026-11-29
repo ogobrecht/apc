@@ -24,6 +24,8 @@
 - Refuse to manage a same-named pod without the APC label or with a different project identity; do not automatically adopt it, including when state was lost. Report missing or corrupt state when required to manage existing resources. If project identity is lost, explain that the user must remove the old pod directly with Podman before APC creates a new one; do not silently remove or adopt it.
 - If state exists but cannot be read or parsed, operations requiring it fail and report the state file and error; do not rewrite it, generate a new identity, or discard records automatically. Help and validation remain usable.
 - Write state atomically and serialize concurrent updates from APC processes. Preserve the last valid state on a failed or interrupted update; fail rather than proceed unsafely if the lock cannot be obtained.
+- Store the project ID and ownership records in a versioned internal JSON file at `.apc/state.json`. Hold the local state lock for the full certificate generation and download/extraction replacement operations, not only the state-file write.
+- Wait for a held project state lock with a bounded timeout and cancellable context, including `Ctrl+C`; report a timeout and never break a lock merely because an operation is slow. Reject newer state versions that APC does not understand, leave the state untouched, and explain that a newer APC version may be needed.
 - Label APC-created service and client containers with `managed_by=apc`, `apc.project_id`, `apc.role`, and `apc.name=<configured-name>`. Recognize the infra container by the infra-container ID Podman reports for the verified project pod, rather than requiring APC container labels on it; fail whole-pod operations safely if it cannot be reliably identified. Any other container without matching ownership labels is unrecognized even if its name follows APC's convention. Refuse whole-pod restart or removal when the pod contains unrecognized containers, and identify the blocking containers.
 - A correctly labeled container remains project-managed when its service is removed from the config. Whole-pod operations include it; named service commands accept only names in the current config.
 - Refuse whole-pod restart or removal while an APC-created ephemeral client is running, and identify it so its invocation can finish. An inactive, correctly labeled leftover client may be included in whole-pod removal.
@@ -79,13 +81,14 @@
 - A certificate definition may set `cert_path` and `key_path` to choose the leaf certificate and private-key output paths. Resolve relative paths against the config directory. When omitted, use `certificates/leaf-<service>.crt` and `certificates/leaf-<service>.key` under the config directory. Path resolution and defaults apply at runtime; `apc.json` preserves only the configured values as written.
 - Use restrictive key permissions (for example `0600`); never log or commit private keys, and never copy keys into container images.
 - Regenerate leaf certificates if desired SANs change.
-- `apc certs` first creates missing certificates and recreates leaf certificates when their configured SANs change. With `--install`, install the root CA into the OS trust store only after certificate generation succeeds. If generation fails, do not attempt installation; clearly report whether generation or installation failed.
+- `apc certs` first creates missing certificates and recreates leaf certificates when their configured SANs change. With `--install`, install the root CA into required system and browser trust stores only after certificate generation succeeds. If generation fails, do not attempt installation; clearly report whether generation or installation failed.
 - Follow the mkcert design for platform trust-store integration, using Go standard-library crypto primitives where possible.
 - The first release targets warning-free HTTPS in current Safari, Chrome, Edge, and Firefox on their supported desktop platforms when the CA is installed in the relevant trust stores, the service serves the generated certificate, and the URL matches its SANs. Test trust-store installation and browser acceptance for supported combinations. Clearly report any required browser trust store that cannot be configured; do not claim its installation succeeded.
 - If a supported browser rejects the specified long-lived certificates, treat that conflict as an unresolved release blocker; do not silently shorten their lifetime.
 - Configure certificate mounts and service-specific HTTPS through the project configuration and service image. Do not guess how an image enables HTTPS. Document an example mounting the generated files and configuring a service to use them.
 - Report leaf files created or changed and remind the user that affected running services may need a reload or restart. Do not automatically restart services.
 - Prefer current-user trust installation where supported. Where a required store needs elevated privileges, clearly request or explain them. Report each trust store and scope changed. If any required installation fails, report each result and exit with failure while leaving successful installations in place; provide recovery guidance.
+- Configure required trust stores for browsers detected on the machine; do not fail solely because a supported browser is absent. Report configured stores, undetected browsers, and detected stores that failed. Document rerunning installation after adding a browser.
 - `--install` acts on the machine where APC runs. Installing trust on other devices is a documented manual task: copy only the CA certificate, never the CA private key, and install it in the device's relevant trust store.
 
 The whole project is intended for local development and prototyping, not production use.
@@ -122,10 +125,11 @@ The whole project is intended for local development and prototyping, not product
 - Keep unit tests fast and hermetic: no network, Docker, root, or Podman daemon requirement. Cover invalid TOML, duplicate config files, missing Podman, failed downloads, certificate failures, and malformed Podman output.
 - Mark integration tests and skip when Podman is unavailable. Use small fixtures. Add tests for every behavior change; for bug fixes, first add a failing regression test.
 - README updates are required for user-visible command, flag, schema, or behavior changes. Add docs/examples for nontrivial workflows, especially OIDC and localhost. Document every config field and corresponding JSON representation.
+- Project templates and examples must ignore `.apc/`, `apc.json`, and project CA private keys. Never commit private keys in examples.
 
 ## Open decisions
 
-- Resource ownership: define detailed container recognition checks and the exact manual recovery procedure once the state format is chosen.
+- Resource ownership: define detailed container recognition checks and the exact manual CA recovery procedure once the state format is implemented.
 - Download/extraction contract: define detailed cross-platform path and symlink collision checks, target ownership checks, and interrupted replacement recovery.
-- Certificate recovery: define explicit CA recovery, safe ownership checks, key parameters, and supported OS trust stores and installation scope before implementation.
+- Certificate recovery and trust: detail the manual CA recovery procedure and safe ownership checks; verify P-256 compatibility and identify the exact trust-store mechanisms and scopes on supported platforms.
 - Runtime baseline: determine the minimum Podman version through feature and platform compatibility testing; verify and document Podman-machine setup and machine-accessible config-relative bind mounts on macOS and Windows.
