@@ -53,3 +53,17 @@ For changes involving concurrency, networking, file handling, or Podman process 
 11. Implement user-defined commands.
 12. Build the TUI with mock data, then connect it to the service layer.
 13. Add integration tests and CI.
+
+## Agent skills
+
+### Issue tracker
+
+Track issues in GitHub Issues. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Use the default triage labels. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Use a single-context domain layout. See `docs/agents/domain.md`.
