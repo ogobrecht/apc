@@ -84,7 +84,9 @@
 - The first release targets warning-free HTTPS in current Safari, Chrome, Edge, and Firefox on their supported desktop platforms when the CA is installed in the relevant trust stores, the service serves the generated certificate, and the URL matches its SANs. Test trust-store installation and browser acceptance for supported combinations. Clearly report any required browser trust store that cannot be configured; do not claim its installation succeeded.
 - If a supported browser rejects the specified long-lived certificates, treat that conflict as an unresolved release blocker; do not silently shorten their lifetime.
 - Configure certificate mounts and service-specific HTTPS through the project configuration and service image. Do not guess how an image enables HTTPS. Document an example mounting the generated files and configuring a service to use them.
+- Report leaf files created or changed and remind the user that affected running services may need a reload or restart. Do not automatically restart services.
 - Prefer current-user trust installation where supported. Where a required store needs elevated privileges, clearly request or explain them. Report each trust store and scope changed. If any required installation fails, report each result and exit with failure while leaving successful installations in place; provide recovery guidance.
+- `--install` acts on the machine where APC runs. Installing trust on other devices is a documented manual task: copy only the CA certificate, never the CA private key, and install it in the device's relevant trust store.
 
 The whole project is intended for local development and prototyping, not production use.
 

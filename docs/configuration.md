@@ -45,7 +45,7 @@ This table is the v1 field inventory. Named entries use TOML tables keyed by the
 
 Example:
 
-Create the host bind-mount sources before using this configuration, including `./apex`, which also serves as the extraction destination.
+Create the required host bind-mount sources before starting the affected containers. `apc pull` can create `./apex`, which is also the extraction destination, before the containers are started.
 
 ```toml
 version = 1
@@ -141,7 +141,7 @@ service = "db"
 - Host ports must be unique across all configured services and clients. Reject duplicate host ports during validation, before any Podman call.
 - Do not reject duplicate container ports solely on that basis: services and clients share the pod network namespace, and actual bind conflicts depend on running workloads. Report runtime bind failures clearly.
 - Combine the port mappings from all configured services and clients and publish the combined list on the pod during pod creation.
-- Interpret volume sources starting with `/`, `.` or `..` as host paths and all other sources as named volumes. Resolve relative host paths against the config directory and require every host bind-mount source to exist during validation. Preserve named-volume names. For example, `./apex:/opt/oracle/apex` binds the local `apex` directory, while `oracle-free-data:/opt/oracle/oradata` uses a named volume.
+- Interpret volume sources starting with `/`, `.` or `..` as host paths and all other sources as named volumes. Resolve relative host paths against the config directory and validate mount syntax during config validation. Before creating or running an affected container, check that its host bind-mount sources exist and fail clearly if they do not. `validate`, `certs`, and `pull` do not require those sources to exist. Preserve named-volume names. For example, `./apex:/opt/oracle/apex` binds the local `apex` directory, while `oracle-free-data:/opt/oracle/oradata` uses a named volume.
 - Check download targets and extraction destinations during the [download workflow](implementation.md#downloads-and-pull). Check for missing certificate outputs when [generating certificates](implementation.md#certificates).
 - Reject overlapping download targets, extraction destinations, certificate outputs, `.apc/`, `apc.toml`, and `apc.json`, including an extraction destination containing the config directory or another managed output. Compare resolved paths and account for symlinks before writing or deleting; precise cross-platform checks remain an open implementation decision.
 - Do not silently ignore invalid config or mutate `apc.toml` unless a command is explicitly designed to do so.
