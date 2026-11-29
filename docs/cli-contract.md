@@ -35,7 +35,9 @@ Custom commands must not use any APC top-level command name: `validate`, `start`
 - `restart` with no service names restarts the whole pod; with names, it restarts those services. Whole-pod restart refuses to proceed if the pod contains unrecognized containers. Service dependency ordering is outside the config model.
 - `remove` with no names removes the pod; with names, it removes only the selected service containers. Whole-pod removal refuses to proceed if the pod contains unrecognized containers. It does not remove named volumes; developers can manage those directly with Podman. No confirmation is required.
 - Named `restart` requires every selected container to exist; named `remove` treats a missing selected container as a successful no-op. Check all selected-container preconditions before making changes.
-- When an existing pod or service container differs from the current configuration, `start` reports the drift and refuses to change that resource rather than silently recreating it. Tell the user explicit removal and recreation are needed. The settings compared remain an open decision.
+- Named `restart` starts an existing stopped container. If the pod is absent, `stop` and whole-pod `remove` succeed as no-ops, while whole-pod `restart` fails and directs the user to `start`.
+- When an existing pod or service container differs from the current configuration, `start` reports the drift and refuses to change that resource rather than silently recreating it. Tell the user explicit removal and recreation are needed. The precise comparison and its timing remain open decisions.
+- Compare effective APC-managed settings, including pod ports and configured labels, and service image reference, command, environment, and mounts; ignore unrelated runtime metadata. A newer image under the same reference alone does not trigger recreation.
 - If a multi-service operation partially fails, leave completed operations in place, return failure, and report per-service results; do not automatically roll back.
 - `inspect` emits indented JSON. `--pod` selects pod-only inspection and takes precedence over service arguments.
 - Starting checks for selected service images and project downloads and fetches only missing resources. It does not refresh existing downloads or force image pulls. See [implementation requirements](implementation.md) for details.
@@ -44,6 +46,6 @@ Custom commands must not use any APC top-level command name: `validate`, `start`
 
 ## Open decisions
 
-- Lifecycle state handling: define whole-pod behavior when the pod is missing or stopped and the details of named restart for stopped containers. Define which settings constitute configuration drift and when drift is checked.
+- Lifecycle state handling: define whole-pod restart behavior when the pod is stopped, and the precise drift comparison and when drift is checked.
 - Custom command invocation: define exact flag and `--` forwarding and how configured command arrays interact with client image entrypoints/default commands. Define stdin/TTY behavior, the meaning of the "normal `apc` environment conventions," working directories inside containers, and behavior when the target service/pod is absent.
 - Output and failure contracts: define the JSON shape for single/multiple container inspection and pod inspection, behavior for missing containers in `inspect`/`logs`, and exit status/diagnostic handling for help when config discovery, validation, or `apc.json` writing fails. Help must remain available without a valid project config.
