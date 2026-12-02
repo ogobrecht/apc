@@ -1,0 +1,11 @@
+{
+    "MD013": false,
+    "MD033": {
+        "allowed_elements": [
+            "recent-commits",
+            "promise",
+            "issues-json",
+            "plan"
+        ]
+    }
+}

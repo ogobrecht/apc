@@ -32,5 +32,8 @@ go.work.sum
 .idea/
 .vscode/
 
+# Node modules
+node_modules
+
 # Local workdir for arbitrary stuff
 workdir

@@ -1,0 +1,12 @@
+{
+  "compilerOptions": {
+    "module": "NodeNext",
+    "noEmit": true,
+    "types": [
+      "node"
+    ]
+  },
+  "include": [
+    ".sandcastle/**/*.mts"
+  ]
+}
