@@ -171,7 +171,7 @@ The whole project is intended for local development and prototyping, not product
 
 ## Open decisions
 
-- Verify the cross-platform mechanisms for configuration file alias detection and atomic JSON publication, including replacement of an existing export.
+- Verify the cross-platform mechanisms for configuration file alias detection and atomic JSON publication. See the [config filesystem probe results](experiments/config-filesystem.md#observations) and [remaining gaps](experiments/config-filesystem.md#remaining-gaps), including Windows replacement and behavior on shared volumes.
 - Verify cross-platform state publication and process locking, including file aliases, cancellation, timeout, and lock release after process exit.
 - Resource ownership: define detailed container recognition checks and the exact manual CA recovery procedure once the state format is implemented.
 - Determine how to share the lifecycle lock between local copies that have the same project identity, which Podman mutations accept verified IDs on supported platforms, and what guarantees Podman provides when direct changes race with whole-pod operations.
