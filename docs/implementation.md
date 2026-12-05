@@ -43,12 +43,21 @@ Config validation detects overlapping outputs. Certificate and download workflow
 - Label APC-created service and client containers with `managed_by=apc`, `apc.project_id`, `apc.role`, and `apc.name=<configured-name>`. Recognize the infra container by the infra-container ID Podman reports for the verified project pod, rather than requiring APC container labels on it; fail whole-pod operations safely if it cannot be reliably identified. Any other container without matching ownership labels is unrecognized even if its name follows APC's convention. Refuse whole-pod restart or removal when the pod contains unrecognized containers, and identify the blocking containers.
 - A correctly labeled container remains project-managed when its service is removed from the config. Whole-pod operations include it; named service commands accept only names in the current config.
 - Refuse whole-pod restart or removal while an APC-created ephemeral client is running, and identify it so its invocation can finish. An inactive, correctly labeled leftover client may be included in whole-pod removal.
-- Refuse to modify or replace a container occupying a service's expected name without matching project and service ownership labels, whether inside or outside the project pod. Report the conflicting name.
+- Treat a container occupying a service's expected name as a conflict if its project or service ownership labels do not match or if membership in the verified project pod cannot be established. Report the conflicting name before changing any selected service. Apply the CLI contract's no-op rules when the pod or selected container is absent.
 - Validate names using the patterns and reserved names in [configuration](configuration.md#validation-and-invariants). Prefix every container name with the validated pod name, preserving it as configured.
 - Name the infra container with the same prefix and `infra` suffix. For pod `pod-name`, service `db` is `pod-name-db`, and infra is `pod-name-infra`.
 - Before creating a client container, check whether its base name exists in Podman. Check all existing containers on the selected Podman backend, including stopped containers and containers outside the project pod. If the base name is occupied, check `-2`, `-3`, and subsequent suffixes in order until a candidate is free. Increment only the generated suffix; for client `sqlcl2`, the first fallback is `<pod-name>-sqlcl2-2`.
 - If Podman reports a name conflict at creation time, continue checking from the next candidate. Propagate other lookup or creation errors. Keep cleanup scoped to the container created for the invocation.
 - Retain this retry even when state updates are locked, since other processes can change Podman's container namespace independently.
+
+## Lifecycle coordination
+
+- Keep ownership classification, lifecycle preflight, operation sequencing, and per-service results together in the project pod lifecycle module in `internal/service`. The Podman adapter in `internal/podman` supplies inspection observations and executes Podman operations.
+- Normalize inspection representations only where compatibility testing establishes their equivalence for APC-managed settings. When a managed setting cannot be verified, fail `start` and identify the setting without printing sensitive values. Follow the [CLI drift rules](cli-contract.md#lifecycle-rules) for image references and check order.
+- Use a dedicated per-project lifecycle lock across APC processes. Hold it from before lifecycle preflight through the final mutation. If an operation needs both locks, acquire the lifecycle lock first and the project state lock second. This lets `start` fetch and extract missing downloads under the existing project state lock.
+- A client-targeted custom command takes the same lifecycle lock before checking the project pod. Release it once the client is running or its launch has ended. Whole-pod operations take the lock before checking for running clients.
+- Use the verified resource ID for Podman mutations wherever the operation supports it. If that ID disappears, report the failure and preserve completed work. Never fall back to mutating a replacement by name.
+- Immediately before whole-pod restart or removal, recheck membership and client state for the verified pod. Apply the infra, unrecognized-container, and running-client checks again. Verify what guarantees Podman provides when direct changes race with the final check.
 
 ## Downloads and pull
 
@@ -137,6 +146,7 @@ The whole project is intended for local development and prototyping, not product
 
 - Use Go `testing`; table-driven tests for validation, parsing, discovery, formatting, and CLI flags.
 - Keep unit tests fast and hermetic: no network, Docker, root, or Podman daemon requirement. Cover invalid TOML, duplicate config files, missing Podman, failed downloads, certificate failures, and malformed Podman output.
+- Exercise the project pod lifecycle module with a fake Podman adapter. Verify that a conflict or drift on the last selected service, or a required bind mount still missing after downloads finish, leaves all selected service states unchanged. Verify that a later mutation failure preserves completed work and reports per-service results. Cover concurrent `start` and `remove` for the same project, a client launching during whole-pod removal, and a replacement container taking a verified container's name.
 - Mark integration tests and skip when Podman is unavailable. Use small fixtures. Add tests for every behavior change; for bug fixes, first add a failing regression test.
 - README updates are required for user-visible command, flag, schema, or behavior changes. Add docs/examples for nontrivial workflows, especially OIDC and localhost. Document every config field and corresponding JSON representation.
 - Project templates and examples must ignore `.apc/`, `apc.json`, and project CA private keys. Never commit private keys in examples.
@@ -144,6 +154,7 @@ The whole project is intended for local development and prototyping, not product
 ## Open decisions
 
 - Resource ownership: define detailed container recognition checks and the exact manual CA recovery procedure once the state format is implemented.
+- Determine how to share the lifecycle lock between local copies that have the same project identity, which Podman mutations accept verified IDs on supported platforms, and what guarantees Podman provides when direct changes race with whole-pod operations.
 - Download/extraction contract: define detailed cross-platform path and symlink collision checks, target ownership checks, and interrupted replacement recovery.
 - Certificate recovery and trust: detail the manual CA recovery procedure and safe ownership checks; verify P-256 compatibility and identify the exact trust-store mechanisms and scopes on supported platforms.
 - Runtime baseline: determine the minimum Podman version through feature and platform compatibility testing; verify and document Podman-machine setup and machine-accessible config-relative bind mounts on macOS and Windows.

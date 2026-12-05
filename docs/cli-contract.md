@@ -39,16 +39,18 @@ Custom commands must not use any APC top-level command name: `validate`, `start`
 - `restart` with no service names restarts the whole pod; with names, it restarts those services. Whole-pod restart refuses to proceed if the pod contains unrecognized containers. Service dependency ordering is outside the config model.
 - `remove` with no names removes the pod; with names, it removes only the selected service containers. Whole-pod removal refuses to proceed if the pod contains unrecognized containers. It does not remove named volumes; developers can manage those directly with Podman. No confirmation is required.
 - Named `restart` requires every selected container to exist; named `remove` treats a missing selected container as a successful no-op. Check all selected-container preconditions before making changes.
+- Before operating on a named service container, verify that it has matching project and service ownership labels and belongs to the verified project pod. If a container occupies the expected name but fails either check, report the conflict before changing any selected service.
 - Named `restart` starts an existing stopped container. If the pod is absent, `stop` and whole-pod `remove` succeed as no-ops, while whole-pod `restart` fails and directs the user to `start`.
 - Whole-pod `restart` starts an existing stopped pod after ownership and unrecognized-container checks.
-- Whole-pod `restart` and `remove` refuse to proceed while an APC-created ephemeral client is running, and identify the client. See [resource ownership](implementation.md#pod-and-container-names).
-- When an existing pod or service container differs from the current configuration, `start` reports the drift and refuses to change that resource rather than silently recreating it. Tell the user explicit removal and recreation are needed. The precise comparison and its timing remain open decisions.
+- Before checking for running clients, whole-pod `restart` and `remove` wait for an in-progress APC client launch for the project to reach the running state or end. If an APC-created ephemeral client is running, refuse to proceed and identify the client. See [lifecycle coordination](implementation.md#lifecycle-coordination).
+- When an existing pod or selected service container differs from the current configuration, `start` reports the drift and tells the user that explicit removal and recreation are needed.
 - Compare effective APC-managed settings, including pod ports and configured labels, and service image reference, command, environment, and mounts; ignore unrelated runtime metadata. A newer image under the same reference alone does not trigger recreation.
 - A changed configured image reference is drift even if the old and new references currently resolve to the same image.
 - If Podman inspection cannot reliably verify an APC-managed setting, refuse to change the existing resource and explain which setting could not be verified. Resolve representation differences through compatibility testing.
 - Drift diagnostics must not print configured or existing environment values. Avoid exposing credentials in command arguments or mount details; identify the affected setting without logging secrets.
-- Before starting or creating selected services, check the pod and all selected existing containers for ownership conflicts and configuration drift. If those checks fail, leave service states unchanged. Later operational failures may leave completed operations in place.
+- Before fetching prerequisites or changing service state, `start` checks the pod and every selected existing service container for ownership conflicts and configuration drift. This includes already-running services, which succeed as no-ops after passing these checks. If any check fails, leave all selected service states unchanged.
 - After fetching missing downloads, check host mount sources for every selected service needing container creation or startup before changing any selected service state. This allows downloads to create required mount sources.
+- APC serializes concurrent lifecycle operations for the same project from preflight through the final mutation. If a verified container disappears after preflight, report the failure for the affected service and leave any container that takes its name untouched.
 - If a multi-service operation partially fails, leave completed operations in place, return failure, and report per-service results; do not automatically roll back.
 - `inspect` emits indented JSON. `--pod` selects pod-only inspection and takes precedence over service arguments.
 - Service inspection always emits a JSON array of Podman inspection objects, including for one service. Pod inspection emits one Podman inspection object; neither form adds an APC wrapper.
@@ -61,4 +63,4 @@ Custom commands must not use any APC top-level command name: `validate`, `start`
 
 ## Open decisions
 
-- Lifecycle state handling: define the precise drift comparison and any remaining lifecycle edge cases.
+- Determine which Podman inspection representations are equivalent for drift comparison on supported versions and platforms.
