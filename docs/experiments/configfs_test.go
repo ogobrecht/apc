@@ -49,26 +49,31 @@ func TestExplicitConfigSymlinks(t *testing.T) {
 
 func TestSourceExportIdentity(t *testing.T) {
 	const config = "version = 1\n"
-	for _, name := range []string{"same path", "symlink", "hard link", "distinct files with equal bytes", "absent export"} {
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		sourceName  string
+		link        func(string, string) error
+		createCopy  bool
+		wantSame    bool
+		wantMissing bool
+	}{
+		{name: "same path", sourceName: "apc.json", wantSame: true},
+		{name: "symlink", sourceName: "apc.toml", link: os.Symlink, wantSame: true},
+		{name: "hard link", sourceName: "apc.toml", link: os.Link, wantSame: true},
+		{name: "distinct files with equal bytes", sourceName: "apc.toml", createCopy: true},
+		{name: "absent export", sourceName: "apc.toml", wantMissing: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			source := filepath.Join(dir, "apc.toml")
+			source := filepath.Join(dir, tc.sourceName)
 			export := filepath.Join(dir, "apc.json")
-			switch name {
-			case "same path":
-				source = export
-			}
 			writeFixture(t, source, config)
-			switch name {
-			case "symlink":
-				if err := os.Symlink(source, export); err != nil {
-					t.Skipf("symlink creation unavailable: %v", err)
+			if tc.link != nil {
+				if err := tc.link(source, export); err != nil {
+					t.Skipf("%s creation unavailable: %v", tc.name, err)
 				}
-			case "hard link":
-				if err := os.Link(source, export); err != nil {
-					t.Skipf("hard link creation unavailable: %v", err)
-				}
-			case "distinct files with equal bytes":
+			}
+			if tc.createCopy {
 				writeFixture(t, export, config)
 			}
 
@@ -82,7 +87,7 @@ func TestSourceExportIdentity(t *testing.T) {
 				t.Fatal(err)
 			}
 			exportInfo, err := os.Stat(export)
-			if name == "absent export" {
+			if tc.wantMissing {
 				if !errors.Is(err, os.ErrNotExist) {
 					t.Fatalf("missing export: got %v, want os.ErrNotExist", err)
 				}
@@ -91,31 +96,38 @@ func TestSourceExportIdentity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			wantSame := name != "distinct files with equal bytes"
-			if got := os.SameFile(sourceInfo, exportInfo); got != wantSame {
-				t.Fatalf("os.SameFile = %t, want %t", got, wantSame)
+			if got := os.SameFile(sourceInfo, exportInfo); got != tc.wantSame {
+				t.Fatalf("os.SameFile = %t, want %t", got, tc.wantSame)
 			}
-			t.Logf("os.SameFile = %t", wantSame)
+			t.Logf("os.SameFile = %t", tc.wantSame)
 		})
 	}
 }
 
 func TestExportReplacement(t *testing.T) {
-	dir := t.TempDir()
-	export := filepath.Join(dir, "apc.json")
-	for _, step := range []struct{ name, document string }{
-		{"absent export", "{\"version\":1}\n"},
-		{"existing export", "{\"version\":1,\"commands\":{}}\n"},
+	const previous = "{\"version\":1,\"services\":{}}\n"
+	const document = "{\"version\":1}\n"
+	for _, tc := range []struct {
+		name     string
+		existing bool
+	}{
+		{name: "absent export"},
+		{name: "existing export", existing: true},
 	} {
-		t.Run(step.name, func(t *testing.T) {
-			if err := publish(export, step.document); err != nil {
+		t.Run(tc.name, func(t *testing.T) {
+			export := filepath.Join(t.TempDir(), "apc.json")
+			if tc.existing {
+				writeFixture(t, export, previous)
+			}
+			if err := publish(export, document); err != nil {
 				t.Fatal(err)
 			}
-			checkExport(t, export, step.document)
+			checkExport(t, export, document)
 		})
 	}
 	t.Run("failed replacement", func(t *testing.T) {
-		const previous = "{\"version\":1,\"services\":{}}\n"
+		dir := t.TempDir()
+		export := filepath.Join(dir, "apc.json")
 		writeFixture(t, export, previous)
 		// A directory cannot replace a regular file. This forces the actual
 		// rename syscall to fail with the existing export still in place.
@@ -143,6 +155,7 @@ func TestConcurrentExportPublishers(t *testing.T) {
 	documents := make(map[string]bool)
 	documents[original] = true
 	start := make(chan struct{})
+	continuePublishing := make(chan struct{})
 	results := make(chan error, publishers)
 	for id := range publishers {
 		document := fmt.Sprintf("{\"publisher\":%d,\"payload\":%q}\n", id, strings.Repeat(string(rune('a'+id)), 64<<10))
@@ -154,6 +167,10 @@ func TestConcurrentExportPublishers(t *testing.T) {
 					results <- fmt.Errorf("publisher %d, attempt %d: %w", id, attempt+1, err)
 					return
 				}
+				if attempt == 0 {
+					// Keep publishers active until the reader has sampled a replacement.
+					<-continuePublishing
+				}
 			}
 			results <- nil
 		}()
@@ -161,6 +178,7 @@ func TestConcurrentExportPublishers(t *testing.T) {
 
 	var readErr error
 	var reads, originalReads, publishedReads int
+	publishersReleased := false
 	close(start)
 	for finished := 0; finished < publishers; {
 		select {
@@ -183,12 +201,19 @@ func TestConcurrentExportPublishers(t *testing.T) {
 				default:
 					publishedReads++
 				}
+				if !publishersReleased && (readErr != nil || publishedReads > 0) {
+					close(continuePublishing)
+					publishersReleased = true
+				}
 			}
 		}
 	}
 	t.Logf("%d reads during publication (%d original, %d complete replacements)", reads, originalReads, publishedReads)
 	if readErr != nil {
 		t.Errorf("reader observed a publication failure: %v", readErr)
+	}
+	if publishedReads == 0 {
+		t.Error("reader did not observe a replacement during publication")
 	}
 	final, err := os.ReadFile(export)
 	if err != nil {

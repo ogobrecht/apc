@@ -19,15 +19,15 @@ To run on a Linux arm64 host without Go, cross-compile with `GOOS=linux GOARCH=a
 
 Each run resolves an explicit path through a file symlink and a directory symlink. It compares metadata from the opened source against the export path for direct identity, symlink and hard-link aliases, distinct files with identical bytes, and an absent export. It also publishes into an absent and an existing destination, then forces a failed rename by trying to replace a regular export with a directory.
 
-Four publisher goroutines each make 50 replacements while a reader repeatedly opens `apc.json`. The reader compares the bytes against the original and the four known replacement documents. The probe checks the final export against the four replacements. Concurrent return order does not establish rename order, so the probe cannot identify which publisher performed the last rename.
+Four publisher goroutines each make 50 replacements while a reader repeatedly opens `apc.json`. The reader compares the bytes against the original and the four known replacement documents. After each publisher's first successful rename, it waits until the reader samples a replacement before continuing. The probe checks the final export against the four replacements. Concurrent return order does not establish rename order, so the probe cannot identify which publisher performed the last rename.
 
 All five runs passed on each combination below with Go 1.27.4. On all three filesystems, the source and export matched through both types of link, and the equal-content files had distinct identities. Both explicit symlinks resolved to the real source. Publication succeeded with the export absent and present. The forced rename returned `ENOTDIR` and the previous export survived byte for byte.
 
 | System | Filesystem used for temporary projects | Concurrent publication |
 | --- | --- | --- |
-| macOS 26.7.3 (25G342), arm64 | Local APFS data volume | 1,000 successful renames. All 6,270 reads matched a complete original or replacement. |
-| Fedora CoreOS 41.20250215.3.0, Linux 6.12.13, arm64 | XFS under `/var/tmp` in the Podman VM | 1,000 successful renames. Every read matched a complete original or replacement. |
-| Same Fedora CoreOS VM | tmpfs at `/tmp` | 1,000 successful renames. All 527 reads matched a complete original or replacement. |
+| macOS 26.7.3 (25G342), arm64 | Local APFS data volume | 1,000 successful renames. All 3,020 reads matched a complete original or replacement. |
+| Fedora CoreOS 41.20250215.3.0, Linux 6.12.13, arm64 | XFS under `/var/tmp` in the Podman VM | 1,000 successful renames. All 1,653 reads matched a complete original or replacement. |
+| Same Fedora CoreOS VM | tmpfs at `/tmp` | 1,000 successful renames. All 578 reads matched a complete original or replacement. |
 
 ## Proposed Go mechanism
 
