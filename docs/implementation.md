@@ -4,9 +4,23 @@
 
 - Go, Cobra, TOML specifically via `github.com/pelletier/go-toml/v2`, standard-library `encoding/json` for JSON serialization, Bubble Tea/Bubbles/Lipgloss for the TUI, and standard-library certificate primitives. Export the data parsed by `go-toml/v2` as-is, as specified in [configuration](configuration.md#apcjson).
 - Prefer standard-library capabilities before adding a dependency; choose maintained, permissively licensed dependencies.
-- Keep `cmd/apc/` to the entry point. The CLI and TUI are thin adapters over `internal/service/`.
-- Suggested packages: `internal/cli`, `internal/config/{discovery,validate,export}`, `internal/podman`, `internal/certs`, `internal/downloads`, `internal/commands`, `internal/model`, `internal/service`, and `internal/tui`.
+- Keep `cmd/apc/` to the entry point.
 - Keep platform-specific paths, permissions, process handling, and certificate trust-store behavior behind small, testable abstractions. Linux, macOS, and Windows support is required for the first release, including default Podman machines on macOS and Windows. Support rootless Podman on Linux; rootful Podman is outside the initial support guarantee. Use the selected local connection without silently switching modes; arbitrary remote connections are outside the initial support scope. Bind mounts must work for documented, machine-accessible host paths on all three platforms.
+
+### Suggested packages
+
+| Package | Responsibility |
+| --- | --- |
+| `internal/cli` | Thin Cobra adapter over `service`. Register built-in and custom commands, handle arguments and flags, and render results. |
+| `internal/tui` | Thin Bubble Tea adapter over `service` for the dashboard. |
+| `internal/config` | Keep discovery, parsing, validation, and export in one package with separate files. Use one loading entry point that validates before writing `apc.json` from the original parsed TOML data. Keep configuration types here. |
+| `internal/service` | Coordinate lifecycle operations, ownership and drift checks, dashboard queries, and custom command execution. Keep operation results here and start custom command orchestration in `commands.go`. |
+| `internal/podman` | Own all Podman CLI interaction and Podman inspection types. |
+| `internal/projectstate` | Own `.apc/state.json`, project identity, ownership records, version checks, atomic writes, and cancellable locking. Let callers hold the lock across a full certificate generation or download and extraction replacement operation. |
+| `internal/certs` | Manage certificate generation, replacement, and trust-store installation. Keep platform-specific trust-store adapters and certificate recovery here. |
+| `internal/downloads` | Manage fetching, archive extraction, managed output replacement, and interruption recovery. |
+
+Config validation detects overlapping outputs. Certificate and download workflows recheck path safety before replacing outputs. Extract a small internal package when these workflows have a concrete path operation to share.
 
 ## Podman and networking
 
