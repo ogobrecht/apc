@@ -152,7 +152,7 @@ service = "db"
 
 - Services are long-lived containers managed by lifecycle commands.
 - Clients use service-like configuration but are not started as long-lived containers by `apc start`.
-- A custom command targeting a client creates a new container in the project pod for that invocation and removes it when the command ends, including failure. Use the first available name in the sequence `<pod-name>-<client-name>`, `<pod-name>-<client-name>-2`, `<pod-name>-<client-name>-3`, and so on. Existing containers keep their names and state. See [container naming](implementation.md#pod-and-container-names) for the runtime checks.
+- A custom command targeting a client creates a new container in the verified project pod for that invocation. Use the first available name in the sequence `<pod-name>-<client-name>`, `<pod-name>-<client-name>-2`, `<pod-name>-<client-name>-3`, and so on. APC attempts to remove the container created for the invocation when it ends, including failure or cancellation. See [Client invocation](implementation.md#client-invocation) for launch and cleanup behavior.
 - `apc pull` fetches images for both services and clients.
 
 ## `apc.json`

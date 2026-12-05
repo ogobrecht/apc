@@ -25,6 +25,9 @@ A configured long-lived workload in the **project pod**.
 **Client**:
 A configured on-demand workload that runs in the **project pod** for a custom command invocation.
 
+**Client invocation**:
+One execution of a custom command targeting a **Client**, with a temporary container dedicated to that execution.
+
 **Unrecognized container**:
 A container in the **project pod** that APC cannot identify as belonging to the project.
 
