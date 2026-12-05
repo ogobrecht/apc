@@ -33,7 +33,7 @@ This table is the v1 field inventory. Named entries use TOML tables keyed by the
 | `downloads.<name>.source` | String | Yes | HTTP or HTTPS URL with a hostname or IP address, or a local path. Resolve relative paths from the config directory. Reject unsupported URL schemes. |
 | `downloads.<name>.target` | String | Yes | Download destination, resolved relative to the config directory. |
 | `downloads.<name>.extract_to` | String | No | Optional archive extraction destination, resolved relative to the config directory. |
-| `downloads.<name>.fetch_always` | Boolean | No; defaults to `false` | When `true`, fetch the source on every `apc pull`, replacing the existing download target. |
+| `downloads.<name>.fetch_always` | Boolean | No; defaults to `false` | When `true`, fetch the source on every `apc pull` if the target is missing or can be safely replaced under the [download ownership rules](implementation.md#downloads-and-pull). |
 | `[certificates.<service-name>]` | Table | Optional | Leaf certificate definition keyed by an existing service name; only services with an entry receive a leaf certificate. See [implementation requirements](implementation.md#certificates). |
 | `certificates.<service-name>.san` | Array of strings | No; default includes `localhost`, `127.0.0.1`, `::1`, and service name | Additional subject alternative names. Use plain DNS hostnames or bare IPv4 or IPv6 addresses. |
 | `certificates.<service-name>.cert_path` | String | No; defaults to `certificates/leaf-<service-name>.crt` | Leaf certificate output path, relative to the config directory when not absolute. |

@@ -15,3 +15,6 @@ A configured on-demand workload that runs in the **project pod** for a custom co
 
 **Unrecognized container**:
 A container in the **project pod** that APC cannot identify as belonging to the project.
+
+**Download**:
+A named project configuration entry that identifies a source, a local target, and optionally a directory for the extracted archive contents.
