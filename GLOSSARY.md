@@ -4,6 +4,18 @@ APC describes and manages a project pod and its configured workloads for local d
 
 ## Language
 
+**Project configuration**:
+The TOML document that describes one **project pod**, its workloads, and its project resources.
+
+**Config directory**:
+The directory containing the resolved **project configuration** file and the base for its relative paths.
+
+**Project identity**:
+The identifier APC uses to recognize a project's managed resources across invocations and directory moves.
+
+**Project state**:
+The local record of a **project identity**, ownership of managed outputs, and operations that may need recovery.
+
 **Project pod**:
 The pod associated with a single APC project.
 

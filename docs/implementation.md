@@ -11,16 +11,18 @@
 
 | Package | Responsibility |
 | --- | --- |
-| `internal/cli` | Thin Cobra adapter over `service`. Register built-in and custom commands, handle arguments and flags, and render results. |
+| `internal/cli` | Thin Cobra adapter over `service`. Register built-in and custom commands, handle arguments and flags, and render results. Handle help fallback and supply the reserved command names for configuration validation. |
 | `internal/tui` | Thin Bubble Tea adapter over `service` for the dashboard. |
-| `internal/config` | Keep discovery, parsing, validation, and export in one package with separate files. Use one loading entry point that validates before writing `apc.json` from the original parsed TOML data. Keep configuration types here. |
+| `internal/config` | Keep discovery, parsing, validation, and export behind one loading entry point and keep configuration types here. The loader owns the original parsed TOML and returns validated runtime configuration only after publishing `apc.json`. |
 | `internal/service` | Coordinate lifecycle operations, ownership and drift checks, dashboard queries, and custom command execution. Keep operation results here and start custom command orchestration in `commands.go`. |
 | `internal/podman` | Own all Podman CLI interaction and Podman inspection types. |
-| `internal/projectstate` | Own `.apc/state.json`, project identity, ownership records, version checks, atomic writes, and cancellable locking. Let callers hold the lock across a full certificate generation or download and extraction replacement operation. |
+| `internal/projectstate` | Own project identity, state validation, atomic publication, and cancellable locking. See [project state](#project-state). |
 | `internal/certs` | Manage certificate generation, replacement, and trust-store installation. Keep platform-specific trust-store adapters and certificate recovery here. |
 | `internal/downloads` | Manage fetching, archive extraction, managed output replacement, and interruption recovery. |
 
 Config validation detects overlapping outputs. Certificate and download workflows recheck path safety before replacing outputs. Extract a small internal package when these workflows have a concrete path operation to share.
+
+Use the Cobra adapter's built-in command inventory for registration and for the reserved names supplied to the configuration loader. Include Cobra's `help` and `completion` in that inventory so configuration validation can enforce the same names without depending on Cobra.
 
 ## Podman and networking
 
@@ -31,15 +33,21 @@ Config validation detects overlapping outputs. Certificate and download workflow
 - Capture stdout, stderr, and exit status. Surface useful stderr and identify failed commands. Prefer machine-readable output where available.
 - Unit tests use fakes and never invoke Podman. Integration tests requiring Podman are clearly marked and skipped when unavailable.
 
+## Project state
+
+- Store project identity, ownership records, and recovery records in the versioned internal JSON file `.apc/state.json` in the config directory. Ignore `.apc/` in git. The project state module owns identity, state validation, locking, and publication. Download and certificate workflows own the meaning of their records and the recovery of their outputs.
+- Reading state never initializes it. Report missing state separately from unreadable or corrupt state. Initialize only when the caller determines it needs persistent state and can proceed without adopting existing resources. Help and validation do not initialize state.
+- Generate a random 128-bit project ID encoded as lowercase hexadecimal. Generate it independently of the project configuration and keep it out of `apc.json`. Moving a project with its state preserves its identity. Copies that include `.apc/` share the copied identity but have independent state files. A fresh checkout or independent copy without state receives a new ID at initialization. Losing state gives APC no authority to adopt existing resources.
+- Validate required fields, including the project ID, for supported state versions before returning records. If the file exists but cannot be read, parsed, or validated, fail operations that require state and identify the file and error. For an unsupported version, report the version and preserve the file. Explain that a newer APC may be needed for future versions. Use only explicit, tested migrations and preserve identity and ownership records. Help and validation remain usable.
+- Serialize competing writers to the same state file, including access through alternate paths. Under the state lock, re-read and validate the latest state before deciding whether to initialize or update it. Concurrent initialization yields one persisted project ID. Read-only callers can read the last complete published snapshot during an update. Decisions that authorize changes use state read under the locks required for the operation.
+- Hold the state lock across full certificate generation and download or extraction replacement operations. Workflows can publish intermediate recovery records and later record completion under the same lock. If the operation fails after an intermediate publication, keep the published record for recovery.
+- Publish state atomically. After a failed or interrupted write, use the last complete published state, including any recovery records it contains. Temporary files do not establish that an update was published.
+- Bound the wait for the state lock and allow cancellation, including `Ctrl+C`. A waiter that is cancelled or times out reports the failure and exits the guarded operation before changing managed resources. A live owner retains the lock until release. An interrupted owner's lock becomes available when its process exits.
+
 ## Pod and container names
 
-- APC generates a random 128-bit project ID encoded as lowercase hexadecimal and stores it in `.apc/` beside the config. Create project pods with the labels `managed_by=apc` and `apc.project_id=<project ID>`. Create local state when a command first needs persistent state, not during validation or help. Ignore `.apc/` in git. Moving a project with its state preserves its identity; a fresh checkout gets a different ID. Copies including `.apc/` share an identity; exclude it when creating an independent project.
-- `.apc/` contains local operational state. Generate the project ID independently of `apc.toml`; do not export it in `apc.json` or derive it solely from a path or pod name. Deleting state makes the directory a new project for identity purposes and does not authorize adoption of existing resources.
+- Create project pods with the labels `managed_by=apc` and `apc.project_id=<project ID>`. Obtain the ID according to the [project state rules](#project-state).
 - Refuse to manage a same-named pod without the APC label or with a different project identity; do not automatically adopt it, including when state was lost. Report missing or corrupt state when required to manage existing resources. If project identity is lost, explain that the user must remove the old pod directly with Podman before APC creates a new one; do not silently remove or adopt it.
-- If state exists but cannot be read or parsed, operations requiring it fail and report the state file and error; do not rewrite it, generate a new identity, or discard records automatically. Help and validation remain usable.
-- Write state atomically and serialize concurrent updates from APC processes. Preserve the last valid state on a failed or interrupted update; fail rather than proceed unsafely if the lock cannot be obtained.
-- Store the project ID and ownership records in a versioned internal JSON file at `.apc/state.json`. Hold the local state lock for the full certificate generation and download/extraction replacement operations, not only the state-file write.
-- Wait for a held project state lock with a bounded timeout and cancellable context, including `Ctrl+C`; report a timeout and never break a lock merely because an operation is slow. Reject newer state versions that APC does not understand, leave the state untouched, and explain that a newer APC version may be needed.
 - Label APC-created service and client containers with `managed_by=apc`, `apc.project_id`, `apc.role`, and `apc.name=<configured-name>`. Recognize the infra container by the infra-container ID Podman reports for the verified project pod, rather than requiring APC container labels on it; fail whole-pod operations safely if it cannot be reliably identified. Any other container without matching ownership labels is unrecognized even if its name follows APC's convention. Refuse whole-pod restart or removal when the pod contains unrecognized containers, and identify the blocking containers.
 - A correctly labeled container remains project-managed when its service is removed from the config. Whole-pod operations include it; named service commands accept only names in the current config.
 - Refuse whole-pod restart or removal while an APC-created ephemeral client is running, and identify it so its invocation can finish. An inactive, correctly labeled leftover client may be included in whole-pod removal.
@@ -145,6 +153,8 @@ The whole project is intended for local development and prototyping, not product
 
 - Use Go `testing`; table-driven tests for validation, parsing, discovery, formatting, and CLI flags.
 - Keep unit tests fast and hermetic: no network, Docker, root, or Podman daemon requirement. Cover invalid TOML, duplicate config files, missing Podman, failed downloads, certificate failures, and malformed Podman output.
+- Exercise the configuration loader through its loading entry point with temporary project directories. Cover multiple discovery candidates, explicit symlink resolution, collisions with the selected source, and preservation of relative paths and explicit empty fields in the export. Verify that validation and export failures preserve a previous export, the last successful concurrent publication leaves complete JSON, and invalid environment entries are reported without echoing their values. At the Cobra adapter, verify reserved-name rejection, built-in help fallback, failure before execution for config-dependent commands, and version output that bypasses configuration and state.
+- Exercise the project state module with temporary project directories and competing processes. Verify one project ID after concurrent initialization, preservation of earlier updates by later writers, complete snapshots for read-only callers, and unchanged bytes for malformed or unsupported state. Interrupt a write before and after publication and verify that the last published recovery records remain available. Cover cancellation and timeout while waiting, lock availability after owner exit, and contention through alternate paths to the same state file.
 - Exercise the project pod lifecycle module with a fake Podman adapter. Verify that a conflict or drift on the last selected service, or a required bind mount still missing after downloads finish, leaves all selected service states unchanged. Verify that a later mutation failure preserves completed work and reports per-service results. Cover concurrent `start` and `remove` for the same project, a client launching during whole-pod removal, and a replacement container taking a verified container's name.
 - Exercise the download module with temporary project directories and local archive fixtures. Cover extracting an unowned archive without taking ownership, rejecting overwrites after a download is renamed, retrying extraction from a refreshed archive without another fetch on `start`, and recreating a missing destination. Simulate interruptions before and after archive and extraction publication, and verify that recovery preserves unexpected content and refuses paths that can no longer be verified.
 - Mark integration tests and skip when Podman is unavailable. Use small fixtures. Add tests for every behavior change; for bug fixes, first add a failing regression test.
@@ -153,6 +163,8 @@ The whole project is intended for local development and prototyping, not product
 
 ## Open decisions
 
+- Verify the cross-platform mechanisms for configuration file alias detection and atomic JSON publication, including replacement of an existing export.
+- Verify cross-platform state publication and process locking, including file aliases, cancellation, timeout, and lock release after process exit.
 - Resource ownership: define detailed container recognition checks and the exact manual CA recovery procedure once the state format is implemented.
 - Determine how to share the lifecycle lock between local copies that have the same project identity, which Podman mutations accept verified IDs on supported platforms, and what guarantees Podman provides when direct changes race with whole-pod operations.
 - Determine the cross-platform path and symlink checks and the filesystem and state mechanisms for verifying archive and extraction publication during interrupted replacement recovery.

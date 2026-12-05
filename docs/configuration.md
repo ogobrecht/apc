@@ -1,14 +1,14 @@
 # Configuration and exported JSON
 
-`apc.toml` is the human-readable, versioned project configuration. One file describes exactly one pod. Its containing directory is the config directory. Relative download and certificate paths resolve from there.
+`apc.toml` is the default filename for the human-readable, versioned project configuration. One file describes exactly one pod. The config directory contains the resolved configuration file and is the base for relative download and certificate paths.
 
 ## Discovery
 
 - Search only the current working directory and its immediate (top-level) subdirectories for `apc.toml`.
-- If more than one candidate is found, fail with all found paths and ask the user to keep exactly one.
-- Do not recurse into subdirectories of those immediate subdirectories. Do not follow symlinks.
-- Root persistent `--config <path>` selects any specific file and overrides discovery, allowing management of different pods from any working directory.
-- The directory containing the selected `apc.toml` is the config directory, the working directory for custom commands, and the base for project-managed folders and config-relative paths.
+- If more than one candidate is found, fail with all found paths before loading any candidate and ask the user to keep exactly one.
+- Automatic discovery skips symlinks and stops at immediate subdirectories.
+- Root persistent `--config <path>` selects a specific file and overrides discovery. If the explicit path contains a symlink, resolve it to the actual file.
+- Use the resolved file's directory for `apc.json`, custom command execution, project-managed folders, and config-relative paths.
 
 ## Schema version 1
 
@@ -128,6 +128,7 @@ service = "db"
 ## Validation and invariants
 
 - Validate TOML and schema before any Podman call. Reject unknown keys/fields with precise errors, including line information where available.
+- Identify the failing configuration stage and file when available, with the field or line where it can be determined. Omit raw TOML excerpts and sensitive values from diagnostics.
 - Match the entire name. Pod and custom-command names must match `^[a-z0-9_-]+$`. Service and client names must match `^[a-z]+[a-z0-9]*$` and may have at most 60 characters.
 - TOML table keys provide unique names within each section. Names and references are case-sensitive. Service and client names must also be unique across both sections because they share the managed container-name namespace: both would otherwise produce the same `<pod-name>-<entry-name>` container name. Allowing them to share a key would require role-qualified container names, which are not part of the current naming convention.
 - Reserve `infra`: reject it as `pod.name`, a service name, or a client name. The infra container uses this suffix in the managed container naming convention.
@@ -143,8 +144,8 @@ service = "db"
 - Combine the port mappings from all configured services and clients and publish the combined list on the pod during pod creation.
 - Interpret volume sources starting with `/`, `.` or `..` as host paths and all other sources as named volumes. Resolve relative host paths against the config directory and validate mount syntax during config validation. Before creating or running an affected container, check that its host bind-mount sources exist and fail clearly if they do not. `validate`, `certs`, and `pull` do not require those sources to exist. Preserve named-volume names. For example, `./apex:/opt/oracle/apex` binds the local `apex` directory, while `oracle-free-data:/opt/oracle/oradata` uses a named volume.
 - Check download targets and extraction destinations during the [download workflow](implementation.md#downloads-and-pull). Check for missing certificate outputs when [generating certificates](implementation.md#certificates).
-- Reject overlapping download targets, extraction destinations, certificate outputs, `.apc/`, `apc.toml`, and `apc.json`, including an extraction destination containing the config directory or another managed output. Compare resolved paths and account for symlinks before writing or deleting; precise cross-platform checks remain an open implementation decision.
-- Do not silently ignore invalid config or mutate `apc.toml` unless a command is explicitly designed to do so.
+- Reject overlapping download targets, extraction destinations, certificate outputs, `.apc/`, `apc.toml`, `apc.json`, and the actual selected configuration file when it has a different name. This includes an extraction destination containing the config directory or another managed output. Compare resolved paths and account for aliases before writing or deleting.
+- Do not silently ignore invalid config or mutate the selected configuration file unless a command is explicitly designed to do so.
 - Document fields, defaults, validation, and JSON representation. Keep the schema versioned.
 
 ## Services and clients
@@ -156,15 +157,15 @@ service = "db"
 
 ## `apc.json`
 
-Whenever APC successfully parses and validates a config, writing `apc.json` beside `apc.toml` is the final step of config loading. Only after this write does APC run the requested command. This includes help, which loads config to discover custom commands. Commands that do not need config do not need to write `apc.json`.
+Read the selected configuration once for each load. Validate and export from the same snapshot. Publishing `apc.json` in the config directory is the final step before the loader returns validated runtime configuration. Help uses the same loader to discover custom commands.
 
 - For the first version, export the parsed TOML data as-is to JSON. Decode TOML with `github.com/pelletier/go-toml/v2` and serialize the resulting data with Go's standard-library `encoding/json`; `go-toml/v2` does not provide a JSON encoder.
 - Preserve the TOML field names, values, and structure, including `version = 1` as JSON `"version": 1`. Do not introduce a separate export version or metadata wrapper.
 - Represent named TOML sections as JSON objects keyed by their TOML table keys: `services`, `clients`, `downloads`, `certificates`, and `commands`. The object key is the entry identity; values do not need a duplicate `name` field.
 - Keep ports, volumes, and paths as configured strings, including relative paths. Do not normalize values, resolve paths, or insert runtime defaults into the export. Absent fields remain absent; explicitly empty arrays and tables remain empty JSON arrays and objects. Preserve array order; JSON object key order is not part of the contract.
 - Export environment values unchanged, without redaction or content-specific handling. Use ordinary generated-file permissions subject to the platform's normal file-creation rules; no special secret-specific permission policy is required. APC is for local development and easy prototyping, not production use.
-- On validation failure, leave an existing `apc.json` untouched; do not write stale or partial output.
-- Write to a temporary file and rename it atomically.
+- Reject the load before writing if the export destination refers to the same file as the selected source, including through a file alias.
+- Write to a temporary file and publish it atomically. Preserve an existing export if validation or publication fails. When loads publish concurrently, the last successful publication determines the complete JSON document on disk.
 - Treat it as generated output: ignore it in git and never edit by hand.
 - The initial export mirrors the TOML configuration schema. Refine the export format later based on practical use rather than defining a separate normalized schema now.
 - Developers may explicitly configure a volume mount for `apc.json` or its containing directory if containers need it. APC does not automatically mount the export.
@@ -172,8 +173,6 @@ Whenever APC successfully parses and validates a config, writing `apc.json` besi
 
 ## Help and configuration errors
 
-- Help parses the config so it can include configured custom commands.
-- If help successfully parses and validates the config, config loading writes `apc.json` before help is rendered.
-- If parsing fails while generating help, still show all built-in commands. Make clear that parsing failed and custom commands are therefore unknown and cannot be listed.
-- If discovery, validation, or JSON export fails while generating help, show built-in commands, report the error on stderr and explain that custom commands cannot be listed; help exits successfully. Commands requiring configuration fail on the same errors.
-- Commands that do not need project configuration, such as version output, remain usable without a config file.
+- When loading succeeds, help includes configured custom commands after `apc.json` is published.
+- If discovery, reading, parsing, validation, or JSON export fails, help still shows all built-in commands and exits successfully. Report the error on stderr and explain that custom commands cannot be listed. Commands requiring configuration fail without running on the same errors.
+- Version output bypasses configuration loading and local state.
