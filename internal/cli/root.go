@@ -2,6 +2,9 @@ package cli
 
 import (
 	"errors"
+	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/ogobrecht/apc/internal/config"
 	"github.com/spf13/cobra"
@@ -14,30 +17,56 @@ func NewRootCommand(version string) *cobra.Command {
 		Short:   "Manage a Podman pod for local development",
 		Version: version,
 		Args:    cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			return cmd.Help()
 		},
 	}
-	var path string
-	root.PersistentFlags().StringVar(&path, "config", "", "Select a project configuration file")
 	validate := &cobra.Command{
 		Use:   "validate",
 		Short: "Validate project configuration and publish apc.json",
 		Args:  cobra.NoArgs,
 	}
-	// Reserve the full contract, including commands scheduled for later issues.
-	reserved := []string{
-		validate.Name(), "start", "stop", "restart", "remove", "inspect",
-		"pull", "logs", "certs", "dashboard", "help", "completion",
+	projectOptions := config.Options{
+		// Reserve the full contract, including commands scheduled for later issues.
+		ReservedCommands: []string{
+			validate.Name(), "start", "stop", "restart", "remove", "inspect",
+			"pull", "logs", "certs", "dashboard", "help", "completion",
+		},
 	}
-	validate.RunE = func(cmd *cobra.Command, args []string) error {
-		cmd.SilenceUsage = true
-		if path == "" && cmd.Flags().Changed("config") {
-			return errors.New("--config requires a file path")
+	root.PersistentFlags().StringVar(&projectOptions.Path, "config", "", "Select a project configuration file")
+	loadProject := func(cmd *cobra.Command) (*config.Project, error) {
+		if projectOptions.Path == "" && root.PersistentFlags().Changed("config") {
+			return nil, errors.New("--config requires a file path")
 		}
-		_, err := config.Load(cmd.Context(), config.Options{Path: path, ReservedCommands: reserved})
+		return config.Load(cmd.Context(), projectOptions)
+	}
+	validate.RunE = func(cmd *cobra.Command, _ []string) error {
+		cmd.SilenceUsage = true
+		_, err := loadProject(cmd)
 		return err
 	}
 	root.AddCommand(validate)
+
+	defaultHelp := root.HelpFunc()
+	root.SetHelpFunc(func(cmd *cobra.Command, args []string) {
+		defaultHelp(cmd, args)
+		// Cobra also uses this handler for subcommands that inherit root help.
+		if cmd != root {
+			return
+		}
+		project, err := loadProject(cmd)
+		if err != nil {
+			cmd.PrintErrf("Cannot list configured custom commands: %v\n", err)
+			return
+		}
+		if len(project.Commands) == 0 {
+			return
+		}
+		out := cmd.OutOrStdout()
+		fmt.Fprint(out, "\nConfigured Commands:\n")
+		for _, name := range slices.Sorted(maps.Keys(project.Commands)) {
+			fmt.Fprintln(out, "  "+name)
+		}
+	})
 	return root
 }
