@@ -23,6 +23,7 @@ trap 'printf "Failed on line %s\n" "$LINENO" >&2' ERR
 
 podman_cmd=("$@" --remote=false --root "$backend/store" --runroot "$backend/run"
     --tmpdir "$backend/tmp" --storage-driver=vfs --events-backend=file)
+cli_timeout=(timeout --foreground --kill-after=2s 12s)
 pod_flags=(--network=none --share-parent=false)
 container_flags=(--pull=never)
 if [[ ${APC_PROBE_SANDBOX:-0} == 1 ]]; then
@@ -34,11 +35,11 @@ if [[ ${APC_PROBE_SANDBOX:-0} == 1 ]]; then
 fi
 
 podman() {
-    timeout --foreground --kill-after=2s 12s "${podman_cmd[@]}" "$@"
+    "${cli_timeout[@]}" "${podman_cmd[@]}" "$@"
 }
 
 expect() {
-    local expected=$1 status=0
+    local expected_status=$1 status=0
     shift
     printf '+'
     printf ' %q' "$@"
@@ -47,7 +48,7 @@ expect() {
     cat "$backend/stdout"
     cat "$backend/stderr" >&2
     printf 'Exit %s\n' "$status"
-    [[ $status == "$expected" ]]
+    [[ $status == "$expected_status" ]]
 }
 
 info=$(podman info --format json)
@@ -86,14 +87,26 @@ inspect_client() {
         {Id, State: (.State | {Status, Running, StartedAt, FinishedAt, ExitCode, Error})}'
 }
 
+check_container_absent() {
+    local id=$1
+    expect 0 podman container ls --all --quiet --no-trunc --filter "id=^${id}$"
+    [[ ! -s $backend/stdout ]]
+}
+
 cleanup_client() {
     local id=$1 name=$2
     inspect_client "$id" "$name" >/dev/null
     # Podman bounds the stop grace period. The independent CLI deadline also bounds the call.
     expect 0 podman container rm --force --time 1 --filter "id=^${id}$"
     [[ $(cat "$backend/stdout") == "$id" ]]
-    expect 0 podman container ls --all --quiet --no-trunc --filter "id=^${id}$"
-    [[ ! -s $backend/stdout ]]
+    check_container_absent "$id"
+}
+
+check_failed_launch_state() {
+    local before=$1 after=$2
+    jq -e --slurpfile before "$before" '
+        .State | .Running == false and .StartedAt == $before[0].State.StartedAt
+    ' "$after" >/dev/null
 }
 
 echo '=== Occupied candidate outside the project pod ==='
@@ -157,12 +170,11 @@ cleanup_client "$id" "$name"
 echo '=== Attached start fails before the workload executes ==='
 name=apc-client-invalid-command
 id=$(podman create "${client_flags[@]}" --name "$name" "$image" /busybox-does-not-exist)
-inspect_client "$id" "$name" >"$backend/invalid-before.json"
+unstarted_state=$backend/invalid-before.json
+inspect_client "$id" "$name" >"$unstarted_state"
 expect 125 podman start --attach --interactive "$id" </dev/null
 inspect_client "$id" "$name" | tee "$backend/invalid-after.json"
-jq -e --slurpfile before "$backend/invalid-before.json" '
-    .State | .Running == false and .StartedAt == $before[0].State.StartedAt
-' "$backend/invalid-after.json" >/dev/null
+check_failed_launch_state "$unstarted_state" "$backend/invalid-after.json"
 cleanup_client "$id" "$name"
 
 echo '=== Attached run fails after publishing the CID ==='
@@ -172,9 +184,7 @@ expect 127 podman run "${client_flags[@]}" --name "$name" --cidfile "$backend/in
 [[ ! -s $backend/stdout ]]
 id=$(cat "$backend/invalid.cid")
 inspect_client "$id" "$name" | tee "$backend/run-invalid.json"
-jq -e --slurpfile before "$backend/invalid-before.json" '
-    .State | .Running == false and .StartedAt == $before[0].State.StartedAt
-' "$backend/run-invalid.json" >/dev/null
+check_failed_launch_state "$unstarted_state" "$backend/run-invalid.json"
 cleanup_client "$id" "$name"
 
 echo '=== Attached run with automatic removal ==='
@@ -184,8 +194,7 @@ expect 19 podman run "${client_flags[@]}" --rm --name "$name" --cidfile "$backen
 [[ $(cat "$backend/stdout") == 'auto removal' ]]
 auto_id=$(cat "$backend/auto.cid")
 [[ $auto_id =~ ^[0-9a-f]{64}$ ]]
-expect 0 podman container ls --all --quiet --no-trunc --filter "id=^${auto_id}$"
-[[ ! -s $backend/stdout ]]
+check_container_absent "$auto_id"
 
 echo '=== Attached terminal, immediate exit, and merged streams ==='
 name=apc-client-terminal
@@ -196,7 +205,7 @@ id=$(podman create "${client_flags[@]}" --tty --name "$name" "$image" \
     printf "terminal stderr\n" >&2
     exit 23')
 printf -v terminal_command '%q ' "${podman_cmd[@]}" start --attach --interactive "$id"
-expect 23 env SHELL=/bin/bash timeout --foreground --kill-after=2s 12s \
+expect 23 env SHELL=/bin/bash "${cli_timeout[@]}" \
     script --quiet --flush --return --command "$terminal_command" /dev/null < <(printf 'tty input\n')
 grep -aq 'terminal stdout:tty input' "$backend/stdout"
 grep -aq 'terminal stderr' "$backend/stdout"
@@ -245,12 +254,12 @@ for signal in TERM KILL; do
     cleanup_client "$id" "$name"
     # A missing ID and a new container using that ID as its literal name.
     replacement=$(podman create "${client_flags[@]}" --name "$id" "$image" /busybox true)
-    before=$(inspect_client "$replacement" "$id")
+    replacement_before=$(inspect_client "$replacement" "$id")
     expect 0 podman container rm --force --time 1 --filter "id=^${id}$"
     [[ ! -s $backend/stdout ]]
     expect 0 podman start --attach --interactive --filter "id=^${id}$" </dev/null
     [[ ! -s $backend/stdout ]]
-    [[ $(inspect_client "$replacement" "$id") == "$before" ]]
+    [[ $(inspect_client "$replacement" "$id") == "$replacement_before" ]]
 done
 
 # Delete only resources from the checked private store. The known untouched
