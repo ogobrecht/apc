@@ -36,8 +36,9 @@ fields and records whether each inspection command returned an object or an
 array. It remaps generated IDs and digests consistently, replaces temporary
 paths and the volume storage prefix, sorts set-like lists for repeatability,
 and keeps only the synthetic environment entries. The retained
-`Config.CreateCommand` starts at the CLI's `create` subcommand and excludes
-global arguments. The fixtures contain no project data. Diagnostics derived
+`Config.CreateCommand` starts at the first literal `create` argument. In the
+documented invocation, this is the subcommand and the preceding global
+arguments are dropped. The fixtures contain no project data. Diagnostics derived
 from inspection should name the affected setting, following the CLI contract's
 restrictions on environment, command, and mount values.
 
