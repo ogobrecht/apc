@@ -37,3 +37,7 @@ node_modules
 
 # Local workdir for arbitrary stuff
 workdir
+
+# Generated project configuration
+apc.json
+.apc-json-*
