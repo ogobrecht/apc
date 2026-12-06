@@ -10,8 +10,11 @@ go run ./cmd/apc
 ```
 
 `--version` prints the APC version without reading project configuration or
-state. Running APC without arguments prints help. Both commands work without
-Podman.
+state. Bare `apc` and `apc --help` list built-in commands and show configured
+custom commands after loading the project and publishing `apc.json`. Use
+`apc --config path/to/project.toml --help` to select a project explicitly.
+If loading or publication fails, APC still prints built-in help and explains
+the problem on stderr. Help and version work without Podman.
 
 Run `apc validate` from a project directory to check its `apc.toml` and
 publish `apc.json` beside it. APC also searches immediate subdirectories.
