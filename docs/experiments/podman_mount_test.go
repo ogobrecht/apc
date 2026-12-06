@@ -91,8 +91,14 @@ volumes = ["./child data:/probe/child:ro", "../sibling data:/probe/sibling:ro", 
 		if _, err := exec.LookPath("podman"); err != nil {
 			t.Fatal(err)
 		}
+		if _, err := runMountProbe(t, workingDir, "--version"); err != nil {
+			t.Fatalf("could not obtain the Podman client version: %v", err)
+		}
 		if _, err := runMountProbe(t, workingDir, "version"); err != nil {
-			t.Fatal("could not obtain Podman versions")
+			t.Fatalf("could not obtain versions for the selected backend: %v", err)
+		}
+		if _, err := runMountProbe(t, workingDir, "image", "inspect", "--format", "{{.Id}} {{.Digest}}", image); err != nil {
+			t.Fatalf("could not identify the local probe image: %v", err)
 		}
 		for i, name := range names[:2] {
 			t.Run(name, func(t *testing.T) {
