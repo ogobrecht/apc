@@ -1,0 +1,68 @@
+package cli_test
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/ogobrecht/apc/internal/cli"
+)
+
+func TestValidateCommand(t *testing.T) {
+	const config = "version = 1\n[pod]\nname = 'demo'\n[services.web]\nimage = 'example/web'\n"
+	for _, tt := range []struct {
+		name      string
+		args      []string
+		explicit  bool
+		suffix    string
+		wantError string
+	}{
+		{name: "discover", args: []string{"validate"}},
+		{name: "explicit before command", args: []string{"--config", "project.toml", "validate"}, explicit: true},
+		{name: "explicit after command", args: []string{"validate", "--config", "project.toml"}, explicit: true},
+		{name: "reserved command", args: []string{"validate"}, suffix: "[commands.dashboard]\ncommand = ['echo']\n", wantError: "commands.dashboard"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			configPath := "apc.toml"
+			if tt.explicit {
+				configPath = "project.toml"
+				// Explicit selection must bypass the malformed discovery candidate.
+				if err := os.WriteFile("apc.toml", []byte("[unterminated"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(configPath, []byte(config+tt.suffix), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			var stderr bytes.Buffer
+			cmd := cli.NewRootCommand("dev")
+			cmd.SetArgs(tt.args)
+			cmd.SetOut(&bytes.Buffer{})
+			cmd.SetErr(&stderr)
+			err := cmd.Execute()
+			_, exportErr := os.Stat("apc.json")
+			if tt.wantError != "" {
+				if err == nil || !strings.Contains(stderr.String(), tt.wantError) {
+					t.Fatalf("got error %v and stderr %q, want %q", err, &stderr, tt.wantError)
+				}
+				if !errors.Is(exportErr, os.ErrNotExist) {
+					t.Fatalf("expected apc.json to be absent, got %v", exportErr)
+				}
+			} else {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if exportErr != nil {
+					t.Fatalf("expected apc.json to exist, got %v", exportErr)
+				}
+			}
+			if _, err := os.Stat(".apc"); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("unexpected project state status: %v", err)
+			}
+		})
+	}
+}

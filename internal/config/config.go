@@ -1,0 +1,285 @@
+// Package config loads APC project configuration and publishes its JSON export.
+package config
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/pelletier/go-toml/v2"
+)
+
+const configName = "apc.toml"
+const exportName = "apc.json"
+
+// Options selects a project and supplies the CLI's reserved command names.
+type Options struct {
+	Directory        string // Base directory for discovery and relative explicit paths. Defaults to the working directory.
+	Path             string // Explicit configuration path. An empty path enables discovery.
+	ReservedCommands []string
+}
+
+// Project is a validated project configuration with runtime paths and defaults.
+type Project struct {
+	Path         string                 `toml:"-"`
+	Directory    string                 `toml:"-"`
+	Version      int64                  `toml:"version" required:"true"`
+	Pod          Pod                    `toml:"pod" required:"true"`
+	Services     map[string]Container   `toml:"services" required:"true"`
+	Clients      map[string]Container   `toml:"clients"`
+	Downloads    map[string]Download    `toml:"downloads"`
+	Certificates map[string]Certificate `toml:"certificates"`
+	Commands     map[string]Command     `toml:"commands"`
+}
+
+// Pod defines the project's Podman pod.
+type Pod struct {
+	Name   string            `toml:"name" required:"true"`
+	Labels map[string]string `toml:"labels"`
+}
+
+// Container defines a long-lived service or an on-demand client.
+type Container struct {
+	Image       string   `toml:"image" required:"true"`
+	Command     []string `toml:"command"`
+	Environment []string `toml:"environment"`
+	Ports       []string `toml:"ports"`
+	Volumes     []string `toml:"volumes"`
+}
+
+// Download defines a remote or local source and its managed destinations.
+type Download struct {
+	Source      string  `toml:"source" required:"true"`
+	Target      string  `toml:"target" required:"true"`
+	ExtractTo   *string `toml:"extract_to"`
+	FetchAlways bool    `toml:"fetch_always"`
+}
+
+// Certificate defines leaf certificate settings for a service.
+type Certificate struct {
+	SAN      []string `toml:"san"`
+	CertPath *string  `toml:"cert_path"`
+	KeyPath  *string  `toml:"key_path"`
+}
+
+// Command defines a custom command and its optional container target.
+type Command struct {
+	Command []string `toml:"command" required:"true"`
+	Service *string  `toml:"service"`
+	Client  *string  `toml:"client"`
+}
+
+// Load reads one TOML snapshot and returns the validated project after publishing apc.json.
+func Load(ctx context.Context, options Options) (*Project, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	path, err := selectConfig(options.Directory, options.Path)
+	if err != nil {
+		return nil, fmt.Errorf("discover configuration: %w", err)
+	}
+
+	data, source, err := readConfig(path)
+	if err != nil {
+		return nil, fmt.Errorf("read configuration %q: %w", path, err)
+	}
+	var raw map[string]any
+	if err := toml.Unmarshal(data, &raw); err != nil {
+		return nil, fmt.Errorf("parse configuration %q: %w", path, decodeDiagnostic(err, "invalid TOML"))
+	}
+
+	project := &Project{Path: path, Directory: filepath.Dir(path)}
+	decoder := toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields()
+	if err := decoder.Decode(project); err != nil {
+		return nil, fmt.Errorf("validate configuration %q: %w", path, decodeDiagnostic(err, "value has the wrong type or shape"))
+	}
+	if err := checkFields(raw, reflect.TypeFor[Project](), ""); err != nil {
+		return nil, fmt.Errorf("validate configuration %q: %w", path, err)
+	}
+
+	export := filepath.Join(project.Directory, exportName)
+	// Report a source alias before checking overlaps between managed paths.
+	if err := checkExportAlias(export, source); err != nil {
+		return nil, fmt.Errorf("publish %q for configuration %q: %w", export, path, err)
+	}
+	if err := project.validate(options.ReservedCommands); err != nil {
+		return nil, fmt.Errorf("validate configuration %q: %w", path, err)
+	}
+	if err := publishJSON(ctx, export, raw, source, os.Rename); err != nil {
+		return nil, fmt.Errorf("publish %q for configuration %q: %w", export, path, err)
+	}
+	return project, nil
+}
+
+func selectConfig(dir, explicit string) (string, error) {
+	if filepath.IsAbs(explicit) {
+		return resolveConfig(explicit)
+	}
+	base, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	if explicit != "" {
+		// Keep any ".." after a symlink for EvalSymlinks to interpret.
+		return resolveConfig(base + string(filepath.Separator) + explicit)
+	}
+	return discoverConfig(base)
+}
+
+func discoverConfig(base string) (string, error) {
+	entries, err := os.ReadDir(base)
+	if err != nil {
+		return "", err
+	}
+	var candidates []string
+	for _, entry := range entries {
+		switch {
+		case entry.Name() == configName && entry.Type().IsRegular():
+			candidates = append(candidates, filepath.Join(base, configName))
+		case entry.IsDir():
+			path := filepath.Join(base, entry.Name(), configName)
+			info, err := os.Lstat(path)
+			switch {
+			case err == nil && info.Mode().IsRegular():
+				candidates = append(candidates, path)
+			case err != nil && !errors.Is(err, os.ErrNotExist):
+				return "", err
+			}
+		}
+	}
+	switch len(candidates) {
+	case 0:
+		return "", fmt.Errorf("no %s found in %q or its immediate subdirectories", configName, base)
+	case 1:
+		return resolveConfig(candidates[0])
+	default:
+		slices.Sort(candidates)
+		for i, path := range candidates {
+			candidates[i] = strconv.Quote(path)
+		}
+		return "", fmt.Errorf("found multiple %s files; keep exactly one or use --config: %s", configName, strings.Join(candidates, ", "))
+	}
+}
+
+func resolveConfig(path string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", fmt.Errorf("resolve %q: %w", path, err)
+	}
+	return resolved, nil
+}
+
+func readConfig(path string) ([]byte, os.FileInfo, error) {
+	// Check before opening to avoid blocking on an existing FIFO, then check
+	// the opened file for the identity used by the export alias checks.
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, nil, errors.New("expected a regular file")
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer file.Close()
+	info, err = file.Stat()
+	if err != nil {
+		return nil, nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, nil, errors.New("expected a regular file")
+	}
+	data, err := io.ReadAll(file)
+	return data, info, err
+}
+
+// decodeDiagnostic keeps field names and positions without including source values.
+func decodeDiagnostic(err error, message string) error {
+	var unknown *toml.StrictMissingError
+	if errors.As(err, &unknown) {
+		diagnostics := make([]error, 0, len(unknown.Errors))
+		for _, field := range unknown.Errors {
+			line, column := field.Position()
+			diagnostics = append(diagnostics, fmt.Errorf("unknown field %s at line %d, column %d", keyPath(field.Key()), line, column))
+		}
+		return errors.Join(diagnostics...)
+	}
+	var decode *toml.DecodeError
+	if errors.As(err, &decode) {
+		line, column := decode.Position()
+		if key := keyPath(decode.Key()); key != "" {
+			return fmt.Errorf("%s: %s at line %d, column %d", key, message, line, column)
+		}
+		return fmt.Errorf("%s at line %d, column %d", message, line, column)
+	}
+	return errors.New(message)
+}
+
+// The TOML decoder matches struct fields case-insensitively and does not
+// enforce required fields. Check both against the original keys.
+func checkFields(raw any, schema reflect.Type, path string) error {
+	table, ok := raw.(map[string]any)
+	if !ok {
+		return nil // The typed decoder checks value types.
+	}
+	switch schema.Kind() {
+	case reflect.Map:
+		for _, key := range sortedKeys(table) {
+			if err := checkFields(table[key], schema.Elem(), childPath(path, key)); err != nil {
+				return err
+			}
+		}
+	case reflect.Struct:
+		fields := make(map[string]reflect.StructField)
+		for field := range schema.Fields() {
+			key := field.Tag.Get("toml")
+			if key != "-" {
+				fields[key] = field
+			}
+		}
+		for _, key := range sortedKeys(table) {
+			next := childPath(path, key)
+			field, ok := fields[key]
+			if !ok {
+				return fmt.Errorf("%s: unknown field", next)
+			}
+			if err := checkFields(table[key], field.Type, next); err != nil {
+				return err
+			}
+		}
+		for _, key := range sortedKeys(fields) {
+			if _, present := table[key]; !present && fields[key].Tag.Get("required") == "true" {
+				return fmt.Errorf("%s: required field missing", childPath(path, key))
+			}
+		}
+	}
+	return nil
+}
+
+func childPath(parent, key string) string {
+	if !fieldName.MatchString(key) {
+		key = strconv.Quote(key)
+	}
+	if parent == "" {
+		return key
+	}
+	return parent + "." + key
+}
+
+func keyPath(keys []string) string {
+	var path string
+	for _, key := range keys {
+		path = childPath(path, key)
+	}
+	return path
+}
