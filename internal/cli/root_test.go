@@ -2,8 +2,10 @@ package cli_test
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -11,11 +13,20 @@ import (
 )
 
 func TestRootCommand(t *testing.T) {
+	const project = "version = 1\n[pod]\nname = 'demo'\n[services.web]\nimage = 'example/web'\n"
+	const custom = project + "[commands.greet]\ncommand = ['echo', 'hello']\n"
+	const customHeading = "Configured Commands:"
+	const customHelpError = "Cannot list configured custom commands:"
+	builtInHelp := []string{"Usage:", "apc [flags]", "Available Commands:", "  completion ", "  help ", "  validate ", "--config", "--version"}
 	tests := []struct {
-		name       string
-		args       []string
-		files      map[string]string
-		wantOutput []string
+		name            string
+		args            []string
+		files           map[string]string
+		wantOutput      []string
+		wantRootHelp    bool
+		wantCommandList string
+		wantStderr      string
+		wantExport      string
 	}{
 		{
 			name: "version with malformed config and corrupt state",
@@ -27,9 +38,85 @@ func TestRootCommand(t *testing.T) {
 			wantOutput: []string{"apc version dev\n"},
 		},
 		{
-			name:       "bare command prints help",
-			args:       []string{},
-			wantOutput: []string{"Usage:", "apc [flags]", "--version"},
+			name:       "version leaves valid config unpublished",
+			args:       []string{"--version", "--config", "apc.toml"},
+			files:      map[string]string{"apc.toml": custom},
+			wantOutput: []string{"apc version dev\n"},
+		},
+		{
+			name: "bare command lists discovered custom commands",
+			args: []string{},
+			files: map[string]string{
+				"apc.toml": custom + "[commands.another]\ncommand = ['echo']\n",
+			},
+			wantRootHelp:    true,
+			wantCommandList: "\n  another\n  greet\n",
+			wantExport:      "apc.json",
+		},
+		{
+			name: "root help selects explicit configuration",
+			args: []string{"--help", "--config", "selected/project.toml"},
+			files: map[string]string{
+				"apc.toml":              project + "[commands.discovered]\ncommand = ['echo']\n",
+				"selected/project.toml": custom,
+			},
+			wantRootHelp:    true,
+			wantCommandList: "\n  greet\n",
+			wantExport:      "selected/apc.json",
+		},
+		{
+			name:         "root help with no custom commands",
+			args:         []string{"--help"},
+			files:        map[string]string{"apc.toml": project},
+			wantExport:   "apc.json",
+			wantRootHelp: true,
+		},
+		{
+			name:         "discovery failure",
+			args:         []string{},
+			wantStderr:   "no apc.toml found",
+			wantRootHelp: true,
+		},
+		{
+			name:         "read failure",
+			args:         []string{"--config", "directory", "--help"},
+			files:        map[string]string{"directory/keep": ""},
+			wantStderr:   "expected a regular file",
+			wantRootHelp: true,
+		},
+		{
+			name:         "parse failure",
+			args:         []string{"--help"},
+			files:        map[string]string{"apc.toml": "[unterminated"},
+			wantStderr:   "invalid TOML",
+			wantRootHelp: true,
+		},
+		{
+			name:         "validation failure",
+			args:         []string{"--help"},
+			files:        map[string]string{"apc.toml": custom + "[commands.dashboard]\ncommand = ['echo']\n"},
+			wantStderr:   "commands.dashboard",
+			wantRootHelp: true,
+		},
+		{
+			name:         "export failure",
+			args:         []string{"--help"},
+			files:        map[string]string{"apc.toml": custom, "apc.json/keep": ""},
+			wantStderr:   "publish ",
+			wantRootHelp: true,
+		},
+		{
+			name:         "empty explicit path",
+			args:         []string{"--help", "--config="},
+			files:        map[string]string{"apc.toml": custom},
+			wantStderr:   "--config requires a file path",
+			wantRootHelp: true,
+		},
+		{
+			name:       "subcommand help bypasses loading",
+			args:       []string{"validate", "--help"},
+			files:      map[string]string{"apc.toml": custom},
+			wantOutput: []string{"Usage:", "apc validate"},
 		},
 	}
 
@@ -54,13 +141,45 @@ func TestRootCommand(t *testing.T) {
 			if err := cmd.Execute(); err != nil {
 				t.Fatal(err)
 			}
-			for _, want := range tt.wantOutput {
-				if got := stdout.String(); !strings.Contains(got, want) {
-					t.Errorf("stdout = %q, want it to contain %q", got, want)
+			output := stdout.String()
+			wantOutput := tt.wantOutput
+			if tt.wantRootHelp {
+				wantOutput = slices.Concat(builtInHelp, wantOutput)
+			}
+			for _, want := range wantOutput {
+				if !strings.Contains(output, want) {
+					t.Errorf("stdout = %q, want it to contain %q", output, want)
 				}
 			}
-			if stderr.Len() != 0 {
-				t.Errorf("unexpected stderr: %s", &stderr)
+			_, commandList, hasCommandList := strings.Cut(output, customHeading)
+			if hasCommandList != (tt.wantCommandList != "") || commandList != tt.wantCommandList {
+				t.Errorf("stdout = %q, want configured command list %q", output, tt.wantCommandList)
+			}
+
+			diagnostic := stderr.String()
+			if tt.wantStderr != "" {
+				if !strings.Contains(diagnostic, customHelpError) || !strings.Contains(diagnostic, tt.wantStderr) {
+					t.Errorf("stderr = %q, want an explanation containing %q and %q", diagnostic, customHelpError, tt.wantStderr)
+				}
+			} else if diagnostic != "" {
+				t.Errorf("unexpected stderr: %s", diagnostic)
+			}
+			if tt.wantExport != "" {
+				info, err := os.Stat(tt.wantExport)
+				if err != nil || !info.Mode().IsRegular() {
+					t.Errorf("expected published regular file %s, got %v (%v)", tt.wantExport, info, err)
+				}
+			}
+			if tt.wantExport != "apc.json" {
+				info, err := os.Stat("apc.json")
+				_, exportBlocked := tt.files["apc.json/keep"]
+				if exportBlocked {
+					if err != nil || !info.IsDir() {
+						t.Errorf("expected export directory to remain, got %v (%v)", info, err)
+					}
+				} else if !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("unexpected default export status: %v", err)
+				}
 			}
 		})
 	}
