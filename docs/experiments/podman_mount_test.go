@@ -26,7 +26,9 @@ func TestConfigRelativePodmanMounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	projectDir := filepath.Join(root, "project with spaces")
-	workingDir := filepath.Join(root, "caller")
+	// Give the caller and the project different parents so a caller-relative
+	// resolution also fails for the ../ bind.
+	workingDir := filepath.Join(root, "invocation", "caller")
 	childSource := filepath.Join(projectDir, "child data")
 	parentSource := filepath.Join(root, "sibling data")
 	marker := rand.Text()
@@ -53,7 +55,7 @@ volumes = ["./child data:/probe/child:ro", "../sibling data:/probe/sibling:ro", 
 
 	project, err := config.Load(t.Context(), config.Options{
 		Directory: workingDir,
-		Path:      filepath.Join("..", filepath.Base(projectDir), "apc.toml"),
+		Path:      filepath.Join("..", "..", filepath.Base(projectDir), "apc.toml"),
 	})
 	if err != nil {
 		t.Fatal(err)
