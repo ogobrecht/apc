@@ -17,38 +17,40 @@ func NewRootCommand(version string) *cobra.Command {
 		Short:   "Manage a Podman pod for local development",
 		Version: version,
 		Args:    cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			return cmd.Help()
 		},
 	}
-	var path string
-	root.PersistentFlags().StringVar(&path, "config", "", "Select a project configuration file")
 	validate := &cobra.Command{
 		Use:   "validate",
 		Short: "Validate project configuration and publish apc.json",
 		Args:  cobra.NoArgs,
 	}
-	// Reserve the full contract, including commands scheduled for later issues.
-	reserved := []string{
-		validate.Name(), "start", "stop", "restart", "remove", "inspect",
-		"pull", "logs", "certs", "dashboard", "help", "completion",
+	projectOptions := config.Options{
+		// Reserve the full contract, including commands scheduled for later issues.
+		ReservedCommands: []string{
+			validate.Name(), "start", "stop", "restart", "remove", "inspect",
+			"pull", "logs", "certs", "dashboard", "help", "completion",
+		},
 	}
+	root.PersistentFlags().StringVar(&projectOptions.Path, "config", "", "Select a project configuration file")
 	loadProject := func(cmd *cobra.Command) (*config.Project, error) {
-		if path == "" && root.PersistentFlags().Changed("config") {
+		if projectOptions.Path == "" && root.PersistentFlags().Changed("config") {
 			return nil, errors.New("--config requires a file path")
 		}
-		return config.Load(cmd.Context(), config.Options{Path: path, ReservedCommands: reserved})
+		return config.Load(cmd.Context(), projectOptions)
 	}
-	validate.RunE = func(cmd *cobra.Command, args []string) error {
+	validate.RunE = func(cmd *cobra.Command, _ []string) error {
 		cmd.SilenceUsage = true
 		_, err := loadProject(cmd)
 		return err
 	}
 	root.AddCommand(validate)
 
-	builtInHelp := root.HelpFunc()
+	defaultHelp := root.HelpFunc()
 	root.SetHelpFunc(func(cmd *cobra.Command, args []string) {
-		builtInHelp(cmd, args)
+		defaultHelp(cmd, args)
+		// Cobra also uses this handler for subcommands that inherit root help.
 		if cmd != root {
 			return
 		}
