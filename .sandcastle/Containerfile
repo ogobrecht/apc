@@ -1,0 +1,68 @@
+# .sandcastle/Containerfile
+FROM docker.io/library/node:24-bookworm-slim
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        curl \
+        git \
+        openssh-client \
+        ripgrep \
+        jq \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN npm install -g @openai/codex
+
+# Install GitHub CLI
+RUN curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+        | dd of=/usr/share/keyrings/githubcli-archive-keyring.gpg \
+    && chmod go+r /usr/share/keyrings/githubcli-archive-keyring.gpg \
+    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
+        | tee /etc/apt/sources.list.d/github-cli.list > /dev/null \
+    && apt-get update \
+    && apt-get install -y gh \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install Go
+ARG GO_VERSION=1.27.4
+RUN ARCH="$(dpkg --print-architecture)" \
+    && case "$ARCH" in \
+        amd64) GO_ARCH=amd64 ;; \
+        arm64) GO_ARCH=arm64 ;; \
+        *) echo "Unsupported architecture: $ARCH" && exit 1 ;; \
+    esac \
+    && curl -fsSLo /tmp/go.tar.gz \
+        "https://go.dev/dl/go${GO_VERSION}.linux-${GO_ARCH}.tar.gz" \
+    && rm -rf /usr/local/go \
+    && tar -C /usr/local -xzf /tmp/go.tar.gz \
+    && rm /tmp/go.tar.gz \
+    && ln -s /usr/local/go/bin/go /usr/local/bin/go \
+    && ln -s /usr/local/go/bin/gofmt /usr/local/bin/gofmt
+
+# Install Zig
+ARG ZIG_VERSION=0.17.1
+RUN ARCH="$(dpkg --print-architecture)" \
+  && case "$ARCH" in \
+    amd64) ZIG_ARCH=x86_64 ;; \
+    arm64) ZIG_ARCH=aarch64 ;; \
+    *) echo "Unsupported architecture: $ARCH" && exit 1 ;; \
+  esac \
+  && curl -fsSLo /tmp/zig.tar.xz \
+      "https://ziglang.org/download/${ZIG_VERSION}/zig-${ZIG_ARCH}-linux-${ZIG_VERSION}.tar.xz" \
+  && mkdir -p /opt/zig \
+  && tar -C /opt/zig --strip-components=1 -xJf /tmp/zig.tar.xz \
+  && rm /tmp/zig.tar.xz \
+  && ln -s /opt/zig/zig /usr/local/bin/zig
+
+# Reuse the built-in node user: UID 1000, GID 1000
+RUN usermod --login agent --move-home --home /home/agent node \
+    && groupmod --new-name agent node \
+    && mkdir -p /home/agent/.codex \
+    && chown -R agent:agent /home/agent
+
+USER agent
+WORKDIR /home/agent
+
+CMD ["sleep", "infinity"]

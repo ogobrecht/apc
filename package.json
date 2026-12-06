@@ -7,6 +7,7 @@
     "zod": "^4.6.7"
   },
   "scripts": {
+    "build-image": "npx sandcastle podman build-image",
     "sandcastle": "npx tsx .sandcastle/main.mts"
   }
 }

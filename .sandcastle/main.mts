@@ -1,9 +1,9 @@
 // Parallel Planner with Review — four-phase orchestration loop
 //
 // This template drives a multi-phase workflow:
-//   Phase 1 (Plan):             An opus agent analyzes open issues, builds a
-//                               dependency graph, and outputs a <plan> JSON
-//                               listing unblocked issues with branch names.
+//   Phase 1 (Plan):             An high reasoning agent analyzes open issues,
+//                               builds a dependency graph, and outputs a <plan>
+//                               JSON listing unblocked issues with branch names.
 //   Phase 2 (Execute + Review): For each issue, a sandbox is created via
 //                               createSandbox(). The implementer runs first
 //                               (100 iterations). If the branch is then ahead
@@ -25,7 +25,7 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import * as sandcastle from "@ai-hero/sandcastle";
-import { seatbelt } from "@ai-hero/sandcastle/sandboxes/seatbelt";
+import { podman } from "@ai-hero/sandcastle/sandboxes/podman";
 import { z } from "zod";
 
 // The planner emits its plan as JSON inside <plan> tags; Output.object extracts
@@ -62,7 +62,7 @@ const isAheadOfHead = async (branch: string): Promise<boolean> => {
 
 // Maximum number of plan→execute→merge cycles before stopping.
 // Raise this if your backlog is large; lower it for a quick smoke-test run.
-const MAX_ITERATIONS = 10;
+const MAX_ITERATIONS = 1;
 
 // Install hooks only for worktree phases (execute + review). Planner and
 // merger bind-mount the real checkout (no branch), so an `npm install`
@@ -95,13 +95,21 @@ for (let iteration = 1; iteration <= MAX_ITERATIONS; iteration++) {
     // It outputs a <plan> JSON block — Output.object parses and validates it.
     // -------------------------------------------------------------------------
     const plan = await sandcastle.run({
-        sandbox: seatbelt(),
+        sandbox: podman({
+            mounts: [
+                {
+                    hostPath: "~/.codex/auth.json",
+                    sandboxPath: "/home/agent/.codex/auth.json",
+                    readonly: false
+                }
+            ]
+        }),
         name: "planner",
         // One iteration is enough: the planner just needs to read and reason,
         // not write code. (Structured output requires maxIterations: 1.)
         maxIterations: 1,
-        // Opus for planning: dependency analysis benefits from deeper reasoning.
-        agent: sandcastle.codex("gpt-5.4"),
+        // For planning: dependency analysis benefits from deeper reasoning.
+        agent: sandcastle.codex("gpt-6.2-sol", { effort: "high" }),
         promptFile: "./.sandcastle/plan-prompt.md",
         // Extract and validate the <plan> JSON into a typed object. Throws
         // StructuredOutputError if the tag is missing, the JSON is malformed, or
@@ -139,7 +147,15 @@ for (let iteration = 1; iteration <= MAX_ITERATIONS; iteration++) {
         issues.map(async (issue) => {
             const sandbox = await sandcastle.createSandbox({
                 branch: issue.branch,
-                sandbox: seatbelt(),
+                sandbox: podman({
+                    mounts: [
+                        {
+                            hostPath: "~/.codex/auth.json",
+                            sandboxPath: "/home/agent/.codex/auth.json",
+                            readonly: false
+                        }
+                    ]
+                }),
                 hooks: installHooks,
                 copyToWorktree
             });
@@ -149,7 +165,7 @@ for (let iteration = 1; iteration <= MAX_ITERATIONS; iteration++) {
                 const implement = await sandbox.run({
                     name: "implementer",
                     maxIterations: 100,
-                    agent: sandcastle.codex("gpt-5.4"),
+                    agent: sandcastle.codex("gpt-6.2-sol", { effort: "medium" }),
                     promptFile: "./.sandcastle/implement-prompt.md",
                     promptArgs: {
                         TASK_ID: issue.id,
@@ -166,7 +182,7 @@ for (let iteration = 1; iteration <= MAX_ITERATIONS; iteration++) {
                     const review = await sandbox.run({
                         name: "reviewer",
                         maxIterations: 1,
-                        agent: sandcastle.codex("gpt-5.4"),
+                        agent: sandcastle.codex("gpt-6.2-sol", { effort: "medium" }),
                         promptFile: "./.sandcastle/review-prompt.md",
                         promptArgs: {
                             BRANCH: issue.branch
@@ -233,10 +249,18 @@ for (let iteration = 1; iteration <= MAX_ITERATIONS; iteration++) {
     // uses to know which branches to merge and which issues to close.
     // -------------------------------------------------------------------------
     await sandcastle.run({
-        sandbox: seatbelt(),
+        sandbox: podman({
+            mounts: [
+                {
+                    hostPath: "~/.codex/auth.json",
+                    sandboxPath: "/home/agent/.codex/auth.json",
+                    readonly: false
+                }
+            ]
+        }),
         name: "merger",
         maxIterations: 1,
-        agent: sandcastle.codex("gpt-5.4"),
+        agent: sandcastle.codex("gpt-6.2-sol", { effort: "medium" }),
         promptFile: "./.sandcastle/merge-prompt.md",
         promptArgs: {
             // A markdown list of branch names, one per line.
