@@ -24,7 +24,7 @@ if [[ ${APC_PROBE_SANDBOX:-0} == 1 ]]; then
     container_flags+=(--uts=host)
 fi
 
-p() {
+run_podman() {
     "${podman_cmd[@]}" "$@"
 }
 
@@ -34,7 +34,7 @@ expect() {
     printf '+ podman'
     printf ' %q' "$@"
     printf '\n'
-    p "$@" >"$backend/stdout" 2>"$backend/stderr" || status=$?
+    run_podman "$@" >"$backend/stdout" 2>"$backend/stderr" || status=$?
     cat "$backend/stdout" "$backend/stderr"
     printf 'Exit %s\n' "$status"
     if [[ $expected == failure ]]; then
@@ -44,12 +44,12 @@ expect() {
     fi
 }
 
-info=$(p info --format json)
+info=$(run_podman info --format json)
 jq -e --arg backend "$backend" '
     .host.serviceIsRemote == false and .host.security.rootless == true and
     .store.graphRoot == ($backend + "/store") and .store.runRoot == ($backend + "/run")
 ' <<< "$info" >/dev/null
-p version
+run_podman version
 jq '{rootless: .host.security.rootless, kernel: .host.kernel,
     distribution: .host.distribution, runtime: .host.ociRuntime.version,
     network: .host.networkBackend, store: .store.graphDriverName}' <<< "$info"
@@ -57,27 +57,31 @@ mkdir "$backend/rootfs"
 cp "$busybox" "$backend/rootfs/busybox"
 tar --owner=0 --group=0 -cf "$backend/rootfs.tar" -C "$backend/rootfs" busybox
 image=localhost/apc-mutation-probe
-p import --quiet --change 'CMD ["/busybox", "sleep", "300"]' "$backend/rootfs.tar" "$image"
+run_podman import --quiet --change 'CMD ["/busybox", "sleep", "300"]' "$backend/rootfs.tar" "$image"
 
 project_id=0123456789abcdef0123456789abcdef
 ownership=(--label managed_by=apc --label "apc.project_id=$project_id")
 create_pod() {
     local name=$1
-    p pod create --name "$name" "${pod_flags[@]}" "${ownership[@]}"
+    run_podman pod create --name "$name" "${pod_flags[@]}" "${ownership[@]}"
 }
 create_container() {
     local name=$1
     shift
-    p create "${container_flags[@]}" --name "$name" "$@" "$image"
+    run_podman create "${container_flags[@]}" --name "$name" "$@" "$image"
 }
 create_service() {
-    create_container "$1" --pod "$2" "${ownership[@]}" --label apc.role=service --label apc.name=service
+    local name=$1 pod_id=$2
+    create_container "$name" --pod "$pod_id" "${ownership[@]}" \
+        --label apc.role=service --label apc.name=service
 }
 container_field() {
-    p container inspect --format "{{.$2}}" "$1"
+    local container=$1 field=$2
+    run_podman container inspect --format "{{.$field}}" "$container"
 }
 verify_service() {
-    p container inspect "$1" | jq -er --arg name "$1" --arg pod "$2" --arg project "$project_id" '
+    local name=$1 pod_id=$2
+    run_podman container inspect "$name" | jq -er --arg name "$name" --arg pod "$pod_id" --arg project "$project_id" '
         .[0] | select(.Name == $name and .Pod == $pod and
         .Config.Labels.managed_by == "apc" and .Config.Labels["apc.project_id"] == $project and
         .Config.Labels["apc.role"] == "service" and .Config.Labels["apc.name"] == "service") |
@@ -87,11 +91,29 @@ preflight_pod() {
     # Verify the original pod ID, infra membership, and exactly the expected member IDs.
     local id=$1
     shift
-    p pod inspect "$id" | jq -e --arg id "$id" --arg project "$project_id" --args '
+    run_podman pod inspect "$id" | jq -e --arg id "$id" --arg project "$project_id" --args '
         .Id == $id and (.Id | test("^[0-9a-f]{64}$")) and
         .Labels.managed_by == "apc" and .Labels["apc.project_id"] == $project and
         (([.InfraContainerID] + $ARGS.positional | sort) == ([.Containers[].Id] | sort))
     ' "$@" >/dev/null
+}
+
+check_missing_service() {
+    local service_id=$1 action
+    for action in start stop restart; do
+        expect 125 container "$action" "$service_id"
+    done
+    expect 1 container rm "$service_id"
+    expect 0 container rm --force "$service_id"
+    [[ ! -s $backend/stdout ]]
+}
+
+check_missing_pod() {
+    local pod_id=$1
+    expect failure pod restart "$pod_id"
+    expect 1 pod rm "$pod_id"
+    expect 0 pod rm --force "$pod_id"
+    [[ ! -s $backend/stdout ]]
 }
 
 echo '=== Verified service ID ==='
@@ -134,21 +156,11 @@ expect 0 container rm --force --time 1 --filter "$filter"
 expect 1 container exists "$filtered_service"
 
 echo '=== Vanished service ID and ordinary name reuse ==='
-for action in start stop restart; do
-    expect 125 container "$action" "$service"
-done
-expect 1 container rm "$service"
-expect 0 container rm --force "$service"
-[[ ! -s $backend/stdout ]]
+check_missing_service "$service"
 replacement=$(create_container apc-service --pod "$pod")
 [[ $replacement != "$service" ]]
 replacement_state=$(container_field "$replacement" State.Status)
-for action in start stop restart; do
-    expect 125 container "$action" "$service"
-done
-expect 1 container rm "$service"
-expect 0 container rm --force "$service"
-[[ ! -s $backend/stdout ]]
+check_missing_service "$service"
 [[ $(container_field apc-service ID) == "$replacement" ]]
 [[ $(container_field "$replacement" State.Status) == "$replacement_state" ]]
 
@@ -186,18 +198,12 @@ expect 0 pod restart "$pod"
 expect 0 pod rm --force --time 1 "$pod"
 expect 1 pod exists "$pod"
 expect 1 container exists "$service"
-expect failure pod restart "$pod"
-expect 1 pod rm "$pod"
-expect 0 pod rm --force "$pod"
-[[ ! -s $backend/stdout ]]
+check_missing_pod "$pod"
 replacement=$(create_pod apc-whole)
 [[ $replacement != "$pod" ]]
-expect failure pod restart "$pod"
-expect 1 pod rm "$pod"
-expect 0 pod rm --force "$pod"
-[[ ! -s $backend/stdout ]]
-[[ $(p pod inspect --format '{{.Id}}' apc-whole) == "$replacement" ]]
-[[ $(p pod inspect --format '{{.State}}' "$replacement") == Created ]]
+check_missing_pod "$pod"
+[[ $(run_podman pod inspect --format '{{.Id}}' apc-whole) == "$replacement" ]]
+[[ $(run_podman pod inspect --format '{{.State}}' "$replacement") == Created ]]
 
 echo '=== Pod ID reused as a literal pod name ==='
 alias=$(create_pod "$pod")
@@ -229,7 +235,8 @@ echo '=== Existing Client starts after final preflight ==='
 for action in restart rm; do
     pod=$(create_pod "apc-late-client-$action")
     service=$(create_service "apc-late-client-$action-service" "$pod")
-    client=$(create_container "apc-late-client-$action-client" --pod "$pod" "${ownership[@]}"         --label apc.role=client --label apc.name=client)
+    client=$(create_container "apc-late-client-$action-client" --pod "$pod" "${ownership[@]}" \
+        --label apc.role=client --label apc.name=client)
     preflight_pod "$pod" "$service" "$client"
     [[ $(container_field "$client" State.Running) == false ]]
     expect 0 container start "$client"
@@ -252,13 +259,13 @@ for action in restart rm; do
 done
 
 # Remove only resources in the probe's private store.
-remaining=$(p pod ls --quiet --no-trunc)
+remaining=$(run_podman pod ls --quiet --no-trunc)
 while IFS= read -r id; do
-    [[ -z $id ]] || p pod rm --force --time 1 "$id" >/dev/null
+    [[ -z $id ]] || run_podman pod rm --force --time 1 "$id" >/dev/null
 done <<< "$remaining"
-remaining=$(p image ls --quiet --no-trunc | sort -u)
+remaining=$(run_podman image ls --quiet --no-trunc | sort -u)
 while IFS= read -r id; do
-    [[ -z $id ]] || p image rm "$id" >/dev/null
+    [[ -z $id ]] || run_podman image rm "$id" >/dev/null
 done <<< "$remaining"
 rm -rf -- "$backend"
 echo 'Podman mutation probe passed.'
