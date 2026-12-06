@@ -47,11 +47,11 @@ func (p *Project) validate(reserved []string) error {
 			return fmt.Errorf("%s: name is already used by a service", childPath("clients", name))
 		}
 	}
-	ports := make(map[int]string)
-	if err := p.validateContainers("services", p.Services, ports); err != nil {
+	hostPorts := make(map[int]string)
+	if err := p.validateContainers("services", p.Services, hostPorts); err != nil {
 		return err
 	}
-	if err := p.validateContainers("clients", p.Clients, ports); err != nil {
+	if err := p.validateContainers("clients", p.Clients, hostPorts); err != nil {
 		return err
 	}
 	if err := p.validateCommands(reserved); err != nil {
@@ -60,7 +60,7 @@ func (p *Project) validate(reserved []string) error {
 	return p.validateResources()
 }
 
-func (p *Project) validateContainers(section string, containers map[string]Container, ports map[int]string) error {
+func (p *Project) validateContainers(section string, containers map[string]Container, hostPorts map[int]string) error {
 	for _, name := range sortedKeys(containers) {
 		field := childPath(section, name)
 		if len(name) > 60 || !containerName.MatchString(name) || name == "infra" {
@@ -68,16 +68,19 @@ func (p *Project) validateContainers(section string, containers map[string]Conta
 		}
 		container := containers[name]
 		for i, port := range container.Ports {
-			field := fmt.Sprintf("%s.ports[%d]", field, i)
+			portField := fmt.Sprintf("%s.ports[%d]", field, i)
 			first, last, err := hostPortRange(port)
 			if err != nil {
-				return fmt.Errorf("%s: %w", field, err)
+				return fmt.Errorf("%s: %w", portField, err)
 			}
-			for n := first; n != 0 && n <= last; n++ {
-				if previous, exists := ports[n]; exists {
-					return fmt.Errorf("%s: host port overlaps %s", field, previous)
+			if first == 0 {
+				continue // Podman assigns the host port.
+			}
+			for hostPort := first; hostPort <= last; hostPort++ {
+				if previous, exists := hostPorts[hostPort]; exists {
+					return fmt.Errorf("%s: host port overlaps %s", portField, previous)
 				}
-				ports[n] = field
+				hostPorts[hostPort] = portField
 			}
 		}
 		for i, volume := range container.Volumes {
@@ -121,7 +124,7 @@ func (p *Project) validateCommands(reserved []string) error {
 	return nil
 }
 
-// hostPortRange returns zero for a Podman-assigned host port.
+// hostPortRange returns the inclusive host port range, or (0, 0) if Podman assigns it.
 func hostPortRange(mapping string) (int, int, error) {
 	address, protocol, hasProtocol := strings.Cut(mapping, "/")
 	protocol = strings.ToLower(protocol)

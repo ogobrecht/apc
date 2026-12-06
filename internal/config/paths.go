@@ -14,16 +14,17 @@ type resourcePath struct {
 	path  string
 }
 
+const selectedConfigField = "selected configuration"
+
 func (p *Project) validateResources() error {
 	paths := []resourcePath{
-		{"selected configuration", p.Path},
+		{selectedConfigField, p.Path},
 		{configName, filepath.Join(p.Directory, configName)},
 		{exportName, filepath.Join(p.Directory, exportName)},
 		{".apc", filepath.Join(p.Directory, ".apc")},
 		{"root CA certificate", filepath.Join(p.Directory, "certificates", "root-ca.crt")},
 		{"root CA key", filepath.Join(p.Directory, "certificates", "root-ca.key")},
 	}
-	reserved := len(paths)
 	for _, name := range sortedKeys(p.Downloads) {
 		download := p.Downloads[name]
 		field := childPath("downloads", name)
@@ -68,7 +69,7 @@ func (p *Project) validateResources() error {
 		}
 		p.Certificates[name] = cert
 	}
-	return checkOverlaps(paths, reserved)
+	return checkOverlaps(paths)
 }
 
 func certificatePath(dir string, configured *string, name, extension, field string, paths *[]resourcePath) (*string, error) {
@@ -102,9 +103,9 @@ type resolvedResource struct {
 	info      os.FileInfo
 }
 
-func checkOverlaps(paths []resourcePath, reserved int) error {
+func checkOverlaps(paths []resourcePath) error {
 	resolved := make([]resolvedResource, 0, len(paths))
-	for i, resource := range paths {
+	for _, resource := range paths {
 		canonical, err := resolveResource(resource.path, 0)
 		if err != nil {
 			return fmt.Errorf("%s: could not resolve resource path: %w", resource.field, pathCause(err))
@@ -114,10 +115,9 @@ func checkOverlaps(paths []resourcePath, reserved int) error {
 			return fmt.Errorf("%s: could not inspect resource path: %w", resource.field, pathCause(err))
 		}
 		current := resolvedResource{resource, canonical, info}
-		for j, other := range resolved {
-			// The selected config may be apc.toml. The export's identity
-			// against the selected file is checked separately using its open handle.
-			if i < reserved && j == 0 && resource.field == configName {
+		for _, other := range resolved {
+			// The selected configuration and the default name may refer to the same file.
+			if resource.field == configName && other.field == selectedConfigField {
 				continue
 			}
 			if pathsOverlap(current, other) {
@@ -161,14 +161,16 @@ func resolveResource(path string, links int) (string, error) {
 	if !pathUnavailable(err) {
 		return "", err
 	}
-	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+	info, err := os.Lstat(path)
+	if err != nil && !pathUnavailable(err) {
+		return "", err
+	}
+	if err == nil && info.Mode()&os.ModeSymlink != 0 {
 		target, err := os.Readlink(path)
 		if err != nil {
 			return "", err
 		}
 		return resolveResource(absolutePath(filepath.Dir(path), target), links+1)
-	} else if err != nil && !pathUnavailable(err) {
-		return "", err
 	}
 
 	parent := filepath.Dir(path)

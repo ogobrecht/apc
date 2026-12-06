@@ -93,19 +93,20 @@ func Load(ctx context.Context, options Options) (*Project, error) {
 	}
 	var raw map[string]any
 	if err := toml.Unmarshal(data, &raw); err != nil {
-		return nil, fmt.Errorf("parse configuration %q: %w", path, decodeDiagnostic(err, false))
+		return nil, fmt.Errorf("parse configuration %q: %w", path, decodeDiagnostic(err, "invalid TOML"))
 	}
 
 	project := &Project{Path: path, Directory: filepath.Dir(path)}
 	decoder := toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields()
 	if err := decoder.Decode(project); err != nil {
-		return nil, fmt.Errorf("validate configuration %q: %w", path, decodeDiagnostic(err, true))
+		return nil, fmt.Errorf("validate configuration %q: %w", path, decodeDiagnostic(err, "value has the wrong type or shape"))
 	}
 	if err := checkFields(raw, reflect.TypeFor[Project](), ""); err != nil {
 		return nil, fmt.Errorf("validate configuration %q: %w", path, err)
 	}
 
 	export := filepath.Join(project.Directory, exportName)
+	// Report a source alias before checking overlaps between managed paths.
 	if err := checkExportAlias(export, source); err != nil {
 		return nil, fmt.Errorf("publish %q for configuration %q: %w", export, path, err)
 	}
@@ -130,7 +131,10 @@ func selectConfig(dir, explicit string) (string, error) {
 		// Keep any ".." after a symlink for EvalSymlinks to interpret.
 		return resolveConfig(base + string(filepath.Separator) + explicit)
 	}
+	return discoverConfig(base)
+}
 
+func discoverConfig(base string) (string, error) {
 	entries, err := os.ReadDir(base)
 	if err != nil {
 		return "", err
@@ -151,18 +155,17 @@ func selectConfig(dir, explicit string) (string, error) {
 			}
 		}
 	}
-	slices.Sort(candidates)
 	switch len(candidates) {
 	case 0:
 		return "", fmt.Errorf("no %s found in %q or its immediate subdirectories", configName, base)
 	case 1:
 		return resolveConfig(candidates[0])
 	default:
-		paths := make([]string, len(candidates))
+		slices.Sort(candidates)
 		for i, path := range candidates {
-			paths[i] = strconv.Quote(path)
+			candidates[i] = strconv.Quote(path)
 		}
-		return "", fmt.Errorf("found multiple %s files; keep exactly one or use --config: %s", configName, strings.Join(paths, ", "))
+		return "", fmt.Errorf("found multiple %s files; keep exactly one or use --config: %s", configName, strings.Join(candidates, ", "))
 	}
 }
 
@@ -175,6 +178,8 @@ func resolveConfig(path string) (string, error) {
 }
 
 func readConfig(path string) ([]byte, os.FileInfo, error) {
+	// Check before opening to avoid blocking on an existing FIFO, then check
+	// the opened file for the identity used by the export alias checks.
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil, nil, err
@@ -198,7 +203,8 @@ func readConfig(path string) ([]byte, os.FileInfo, error) {
 	return data, info, err
 }
 
-func decodeDiagnostic(err error, schema bool) error {
+// decodeDiagnostic keeps field names and positions without including source values.
+func decodeDiagnostic(err error, message string) error {
 	var unknown *toml.StrictMissingError
 	if errors.As(err, &unknown) {
 		diagnostics := make([]error, 0, len(unknown.Errors))
@@ -207,10 +213,6 @@ func decodeDiagnostic(err error, schema bool) error {
 			diagnostics = append(diagnostics, fmt.Errorf("unknown field %s at line %d, column %d", keyPath(field.Key()), line, column))
 		}
 		return errors.Join(diagnostics...)
-	}
-	message := "invalid TOML"
-	if schema {
-		message = "value has the wrong type or shape"
 	}
 	var decode *toml.DecodeError
 	if errors.As(err, &decode) {
