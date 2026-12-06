@@ -10,6 +10,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -103,22 +104,45 @@ volumes = ["./child data:/probe/child:ro", "../sibling data:/probe/sibling:ro", 
 		if _, err := runMountProbe(t, workingDir, "image", "inspect", "--format", "{{.Id}} {{.Digest}}", image); err != nil {
 			t.Fatalf("could not identify the local probe image: %v", err)
 		}
-		for i, name := range names[:2] {
-			t.Run(name, func(t *testing.T) {
-				stdout, err := runMountProbe(t, workingDir, mountProbeArgs(image, service.Volumes[i], name)...)
-				want := "apc " + name + " " + marker
-				if err != nil || stdout != want {
-					t.Fatalf("container read %q, want %q (error: %v)", stdout, want, err)
+		checkVolumes := func(t *testing.T, volumes []string) {
+			for i, name := range names[:2] {
+				t.Run(name, func(t *testing.T) {
+					stdout, err := runMountProbe(t, workingDir, mountProbeArgs(image, volumes[i], name)...)
+					want := "apc " + name + " " + marker
+					if err != nil || stdout != want {
+						t.Fatalf("container read %q, want %q (error: %v)", stdout, want, err)
+					}
+				})
+			}
+			t.Run("missing", func(t *testing.T) {
+				_, err := runMountProbe(t, workingDir, mountProbeArgs(image, volumes[2], "missing")...)
+				var exitErr *exec.ExitError
+				if !errors.As(err, &exitErr) || exitErr.ExitCode() != 125 || !strings.Contains(string(exitErr.Stderr), "missing data") {
+					t.Fatalf("want Podman to reject the missing bind source, got %v", err)
 				}
 			})
 		}
-		t.Run("missing", func(t *testing.T) {
-			_, err := runMountProbe(t, workingDir, mountProbeArgs(image, service.Volumes[2], "missing")...)
-			var exitErr *exec.ExitError
-			if !errors.As(err, &exitErr) || exitErr.ExitCode() != 125 || !strings.Contains(string(exitErr.Stderr), "missing data") {
-				t.Fatalf("want Podman to reject the missing bind source, got %v", err)
-			}
+		t.Run("native", func(t *testing.T) {
+			checkVolumes(t, service.Volumes)
 		})
+		if guestParent := os.Getenv("APC_PODMAN_PROBE_GUEST_UNDER"); guestParent != "" {
+			t.Run("guest", func(t *testing.T) {
+				if !path.IsAbs(guestParent) || os.Getenv("APC_PODMAN_PROBE_KEEP_UNDER") == "" {
+					t.Fatal("set APC_PODMAN_PROBE_GUEST_UNDER to the absolute guest path corresponding to APC_PODMAN_PROBE_KEEP_UNDER")
+				}
+				guestRoot := path.Join(guestParent, filepath.Base(root))
+				guestVolumes := make([]string, len(sources))
+				for i, source := range sources {
+					rel, err := filepath.Rel(root, source)
+					if err != nil {
+						t.Fatal(err)
+					}
+					guestSource := path.Join(guestRoot, filepath.ToSlash(rel))
+					guestVolumes[i] = guestSource + ":/probe/" + names[i] + ":ro"
+				}
+				checkVolumes(t, guestVolumes)
+			})
+		}
 	})
 }
 
