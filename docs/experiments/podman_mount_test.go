@@ -5,6 +5,7 @@ package experiments
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"os"
@@ -20,7 +21,7 @@ import (
 )
 
 func TestConfigRelativePodmanMounts(t *testing.T) {
-	root, err := filepath.EvalSymlinks(t.TempDir())
+	root, err := filepath.EvalSymlinks(mountProbeFixtureDir(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +29,7 @@ func TestConfigRelativePodmanMounts(t *testing.T) {
 	workingDir := filepath.Join(root, "caller")
 	childSource := filepath.Join(projectDir, "child data")
 	parentSource := filepath.Join(root, "sibling data")
-	marker := filepath.Base(filepath.Dir(root))
+	marker := rand.Text()
 	for _, dir := range []string{workingDir, childSource, parentSource} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
@@ -117,6 +118,20 @@ volumes = ["./child data:/probe/child:ro", "../sibling data:/probe/sibling:ro", 
 			}
 		})
 	})
+}
+
+func mountProbeFixtureDir(t *testing.T) string {
+	t.Helper()
+	parent := os.Getenv("APC_PODMAN_PROBE_KEEP_UNDER")
+	if parent == "" {
+		return t.TempDir()
+	}
+	dir, err := os.MkdirTemp(parent, "apc-mount-probe-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("retaining fixture for guest inspection at %q", dir)
+	return dir
 }
 
 func mountProbeArgs(image, volume, name string) []string {
