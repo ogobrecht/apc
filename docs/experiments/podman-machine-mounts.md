@@ -8,7 +8,7 @@ On a fresh macOS or Windows host with Podman installed, run `podman machine init
 
 Choose a Podman release available for the host architecture. Upstream distributes Podman 6 for Apple silicon only. Intel Macs need a separate run with a release available for Intel and its `applehv` provider. Use the actual provider reported by `podman machine list` for the installed version. [Podman Desktop release notes](https://podman-desktop.io/blog/podman-desktop-release-1.29) · [Machine provider options](https://podman-desktop.io/docs/podman/creating-a-podman-machine)
 
-Record the host OS version, architecture, filesystem or drive, selected provider and guest image build, sharing overrides, and connection mode. Capture `podman --version` before setup so a failed init or start still has a client version. Record the failing command, exit status, and stderr. After startup, capture `podman machine list`, `podman machine inspect <machine>`, `podman version`, and `podman info` for the provider, client and server versions, guest configuration, selected storage backend, and rootless status. Record the image ID or digest used by the probe. Omit private connection and identity details from shared notes.
+Record the host OS version, architecture, filesystem or drive, selected provider and guest image build, sharing overrides, and connection mode. Capture `podman --version` before setup so a failed init or start still has a client version. Record the failing command, exit status, and stderr. After startup, capture `podman machine list` and `podman machine inspect <machine>`. Run `podman --connection=<connection> version` and `podman --connection=<connection> info` using the connection selected for the probe. These commands record the client and server versions, guest configuration, storage backend, and rootless status for that backend. Record the image ID or digest used by the probe. Omit private connection and identity details from shared notes.
 
 ## Reproduce the bind probe
 
@@ -72,11 +72,11 @@ On hosts that allow symlink creation, repeat the probe with `APC_PODMAN_PROBE_SY
 
 Compare the logged host paths with guest visibility. With default macOS settings, upstream documents sharing the home directory at the same path. For Windows WSL, it documents the `C:` drive at `/mnt/c` and native Windows drive paths in `--volume` arguments. The Podman 6.2.1 Windows client converts drive paths to `/mnt/<drive>/...` when preparing bind mounts. Hyper-V uses configured 9p share targets. Confirm where the provider exposes the fixture and compare the native bind with the explicit guest bind if the paths differ. [Machine volume defaults](https://docs.podman.io/en/v6.2.1/markdown/podman-machine-init.1.html) · [Windows bind conversion](https://github.com/podman-container-tools/podman/blob/v6.2.1/pkg/specgenutil/volumes.go#L142-L151) · [Drive mapping](https://github.com/podman-container-tools/podman/blob/v6.2.1/pkg/specgen/winpath.go#L23-L58) · [Hyper-V share targets](https://github.com/podman-container-tools/podman/blob/v6.2.1/pkg/machine/hyperv/volumes.go#L19-L43)
 
-Open `podman machine ssh <machine>` and substitute the guest path to the retained fixture directory. Record the backing mount, whether each file is readable, and whether the marker contents match the host fixture.
+The probe runs `findmnt` over SSH and logs the mount target and filesystem type for the guest fixture path. `findmnt` can report a mount covering an ancestor when the fixture itself is absent. Use the marker reads to confirm visibility. The probe still tries the marker reads if `findmnt` fails. For manual follow-up, open `podman machine ssh <machine>` and substitute the guest path to the retained fixture directory. [findmnt manual](https://man7.org/linux/man-pages/man8/findmnt.8.html)
 
 ```sh
 fixture='/guest/path/to/apc-mount-probe-123456'
-findmnt -T "$fixture"
+findmnt --noheadings --output TARGET,FSTYPE --target "$fixture"
 cat "$fixture/project with spaces/child data/marker"
 cat "$fixture/sibling data/marker"
 cat "$fixture/project with spaces/marker file"
@@ -121,6 +121,8 @@ On Debian 12 arm64 with the same rootless Podman 6.2.1 VFS and sandbox setup, bo
 The verification environment was Linux arm64. GitHub returned HTTP 403 for Actions and self-hosted runner discovery with the available token. Native machine startup was unavailable. Linux command fixtures exercised provider logging, the running state check, and SSH marker reads, including a guest path containing spaces, an apostrophe, and a dollar sign. They also checked that container probes still ran after an SSH read failed, and that an exit 125 volume-syntax error that echoed the missing path failed the missing-source control. Native SSH and provider sharing remain unverified.
 
 A later check found zero GitHub Actions workflows and zero registered self-hosted runners for this repository. A Linux command fixture verified that machine SSH runs by name while backend version, image inspection, and both sets of container reads use the explicit rootless or rootful connection. An unrelated connection caused the probe to fail after successful SSH reads, with no backend commands issued. The standalone probe also passed again with local rootless Podman 6.2.1 using the same isolated VFS setup and image.
+
+A Linux command fixture executed the guest filesystem and marker commands in a local shell under overlayfs. The fixture path contained spaces, an apostrophe, and a dollar sign. The probe logged `/` and `overlay` and read all three markers. A second run simulated `findmnt` failing with exit 127 and still read all three markers. The backing filesystem on each native provider remains unverified.
 
 ## Minimum-version decision
 

@@ -138,12 +138,13 @@ volumes = ["./child data:/probe/child:ro", "../sibling data:/probe/sibling:ro", 
 			t.Fatalf("could not obtain the Podman client version: %v", err)
 		}
 		guestParent := os.Getenv("APC_PODMAN_PROBE_GUEST_UNDER")
+		var guestRoot string
 		var guestSources []string
 		if guestParent != "" || machine != "" {
 			if !path.IsAbs(guestParent) || os.Getenv("APC_PODMAN_PROBE_KEEP_UNDER") == "" {
 				t.Fatal("set APC_PODMAN_PROBE_GUEST_UNDER to the absolute guest path corresponding to APC_PODMAN_PROBE_KEEP_UNDER")
 			}
-			guestRoot := path.Join(guestParent, filepath.Base(root))
+			guestRoot = path.Join(guestParent, filepath.Base(root))
 			for _, mount := range mounts {
 				rel, err := filepath.Rel(root, mount.source)
 				if err != nil {
@@ -163,6 +164,9 @@ volumes = ["./child data:/probe/child:ro", "../sibling data:/probe/sibling:ro", 
 				}
 				if want := machine + " running"; strings.TrimSpace(state) != want {
 					t.Fatalf("machine inspect reported %q, want %q", state, want)
+				}
+				if _, err := runMountProbe(t, workingDir, "machine", "ssh", "--", machine, mountProbeGuestFilesystemCommand(guestRoot)); err != nil {
+					t.Logf("could not identify the guest filesystem for %q: %v", guestRoot, err)
 				}
 				for i, mount := range mounts {
 					if mount.name == "missing" {
@@ -283,8 +287,16 @@ func reportsMissingMountSource(err error, sourceName string) bool {
 }
 
 func mountProbeGuestCommand(markerPath string) string {
+	return "cat " + quoteMountProbeGuestPath(markerPath)
+}
+
+func mountProbeGuestFilesystemCommand(fixturePath string) string {
+	return "findmnt --noheadings --output TARGET,FSTYPE --target " + quoteMountProbeGuestPath(fixturePath)
+}
+
+func quoteMountProbeGuestPath(guestPath string) string {
 	// The SSH server runs the command through the guest shell.
-	return "cat '" + strings.ReplaceAll(markerPath, "'", `'\''`) + "'"
+	return "'" + strings.ReplaceAll(guestPath, "'", `'\''`) + "'"
 }
 
 func TestMountProbeGuestCommand(t *testing.T) {
@@ -292,6 +304,14 @@ func TestMountProbeGuestCommand(t *testing.T) {
 	want := `cat '/mnt/c/User'\''s data/$fixture/marker file'`
 	if got != want {
 		t.Fatalf("guest marker command = %q, want %q", got, want)
+	}
+}
+
+func TestMountProbeGuestFilesystemCommand(t *testing.T) {
+	got := mountProbeGuestFilesystemCommand("/mnt/c/User's data/$fixture")
+	want := `findmnt --noheadings --output TARGET,FSTYPE --target '/mnt/c/User'\''s data/$fixture'`
+	if got != want {
+		t.Fatalf("guest filesystem command = %q, want %q", got, want)
 	}
 }
 
