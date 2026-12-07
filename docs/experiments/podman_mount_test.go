@@ -125,6 +125,9 @@ volumes = ["./child data:/probe/child:ro", "../sibling data:/probe/sibling:ro", 
 		}
 		if machine != "" {
 			t.Run("machine", func(t *testing.T) {
+				if _, err := runMountProbe(t, workingDir, "machine", "list", "--format", "{{.Name}} {{.VMType}}"); err != nil {
+					t.Errorf("could not list machine providers: %v", err)
+				}
 				state, err := runMountProbe(t, workingDir, "machine", "inspect", "--format", "{{.Name}} {{.State}}", "--", machine)
 				if err != nil {
 					t.Fatalf("could not inspect machine %q: %v", machine, err)
@@ -163,9 +166,8 @@ volumes = ["./child data:/probe/child:ro", "../sibling data:/probe/sibling:ro", 
 					markerPath := path.Join(mount.target, mount.markerFile)
 					stdout, err := runMountProbe(t, workingDir, mountProbeArgs(image, volumes[i], markerPath)...)
 					if mount.name == "missing" {
-						var exitErr *exec.ExitError
-						if !errors.As(err, &exitErr) || exitErr.ExitCode() != 125 || !strings.Contains(string(exitErr.Stderr), filepath.Base(mount.source)) {
-							t.Fatalf("want Podman to reject the missing bind source, got %v", err)
+						if !reportsMissingMountSource(err, filepath.Base(mount.source)) {
+							t.Fatalf("want exit 125 with a missing-source diagnostic for %q, got %v", volumes[i], err)
 						}
 						return
 					}
@@ -208,6 +210,22 @@ func mountProbeFixtureDir(t *testing.T) string {
 func mountProbeArgs(image, volume, markerPath string) []string {
 	return []string{"run", "--rm", "--pull=never", "--network=none", "--volume", volume,
 		"--entrypoint", "/bin/cat", image, markerPath}
+}
+
+func reportsMissingMountSource(err error, sourceName string) bool {
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 125 {
+		return false
+	}
+	// Match the reported source basename because the remote client can
+	// translate the host path before the Linux backend checks it.
+	want := "/" + sourceName + ": no such file or directory"
+	for line := range strings.Lines(string(exitErr.Stderr)) {
+		if strings.HasSuffix(strings.TrimSpace(line), want) {
+			return true
+		}
+	}
+	return false
 }
 
 func mountProbeGuestCommand(markerPath string) string {
