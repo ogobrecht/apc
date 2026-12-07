@@ -1,4 +1,4 @@
-# APC
+# APC (work in progress, do not use it until released)
 
 APC is a CLI for managing a Podman pod for local development and prototyping.
 
