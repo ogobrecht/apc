@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path"
@@ -182,17 +183,28 @@ volumes = ["./child data:/probe/child:ro", "../sibling data:/probe/sibling:ro", 
 			t.Log("container reads disabled; set APC_PODMAN_PROBE_IMAGE to a local BusyBox image to enable them")
 			return
 		}
-		if _, err := runMountProbe(t, workingDir, "version"); err != nil {
+		connection, err := mountProbeConnection(machine, os.Getenv("CONTAINER_CONNECTION"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		runBackend := func(t *testing.T, args ...string) (string, error) {
+			t.Helper()
+			if connection != "" {
+				args = append([]string{"--connection=" + connection}, args...)
+			}
+			return runMountProbe(t, workingDir, args...)
+		}
+		if _, err := runBackend(t, "version"); err != nil {
 			t.Fatalf("could not obtain versions for the selected backend: %v", err)
 		}
-		if _, err := runMountProbe(t, workingDir, "image", "inspect", "--format", "{{.Id}} {{.Digest}}", image); err != nil {
+		if _, err := runBackend(t, "image", "inspect", "--format", "{{.Id}} {{.Digest}}", image); err != nil {
 			t.Fatalf("could not identify the local probe image: %v", err)
 		}
 		checkVolumes := func(t *testing.T, volumes []string) {
 			for i, mount := range mounts {
 				t.Run(mount.name, func(t *testing.T) {
 					markerPath := path.Join(mount.target, mount.markerFile)
-					stdout, err := runMountProbe(t, workingDir, mountProbeArgs(image, volumes[i], markerPath)...)
+					stdout, err := runBackend(t, mountProbeArgs(image, volumes[i], markerPath)...)
 					if mount.name == "missing" {
 						if !reportsMissingMountSource(err, filepath.Base(mount.source)) {
 							t.Fatalf("want exit 125 with a missing-source diagnostic for %q, got %v", volumes[i], err)
@@ -219,6 +231,20 @@ volumes = ["./child data:/probe/child:ro", "../sibling data:/probe/sibling:ro", 
 			})
 		}
 	})
+}
+
+func mountProbeConnection(machine, selected string) (string, error) {
+	if machine == "" {
+		return "", nil
+	}
+	switch selected {
+	case "", machine:
+		return machine, nil
+	case machine + "-root":
+		return selected, nil
+	default:
+		return "", fmt.Errorf("for machine %q, set CONTAINER_CONNECTION to %q or %q", machine, machine, machine+"-root")
+	}
 }
 
 func mountProbeFixtureDir(t *testing.T) string {
@@ -266,6 +292,25 @@ func TestMountProbeGuestCommand(t *testing.T) {
 	want := `cat '/mnt/c/User'\''s data/$fixture/marker file'`
 	if got != want {
 		t.Fatalf("guest marker command = %q, want %q", got, want)
+	}
+}
+
+func TestMountProbeConnection(t *testing.T) {
+	for _, test := range []struct {
+		name, machine, selected, want string
+		wantError                     bool
+	}{
+		{name: "standalone", selected: "elsewhere"},
+		{name: "machine rootless", machine: "probe-vm", want: "probe-vm"},
+		{name: "machine rootful", machine: "probe-vm", selected: "probe-vm-root", want: "probe-vm-root"},
+		{name: "different machine", machine: "probe-vm", selected: "elsewhere", wantError: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			connection, err := mountProbeConnection(test.machine, test.selected)
+			if connection != test.want || (err != nil) != test.wantError {
+				t.Fatalf("connection = %q, error = %v; want %q, error present = %t", connection, err, test.want, test.wantError)
+			}
+		})
 	}
 }
 

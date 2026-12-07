@@ -4,7 +4,7 @@
 
 ## Set up the backend for verification
 
-On a fresh macOS or Windows host with Podman installed, run `podman machine init` and then `podman machine start`. For an existing machine, use `podman machine list` to identify it and start it by name if needed. On Windows, first check `wsl --status` for WSL 2 or verify that Hyper-V is enabled for a Hyper-V machine. To test a different provider on a disposable host, use `podman machine init --provider <provider> <machine>` if the installed release offers that flag. Use `podman system connection list` to verify which connection targets the machine under test. If needed, set `CONTAINER_CONNECTION` in the verification shell to select that connection for both the image pull and the probe. Record whether the connection is rootless or rootful. These are upstream setup steps pending native verification. [Machine init](https://docs.podman.io/en/v6.2.1/markdown/podman-machine-init.1.html) · [Windows setup](https://podman-desktop.io/docs/installation/windows-install)
+On a fresh macOS or Windows host with Podman installed, run `podman machine init` and then `podman machine start`. For an existing machine, use `podman machine list` to identify it and start it by name if needed. On Windows, first check `wsl --status` for WSL 2 or verify that Hyper-V is enabled for a Hyper-V machine. To test a different provider on a disposable host, use `podman machine init --provider <provider> <machine>` if the installed release offers that flag. Compare the selected URI's SSH port from `podman system connection list` with `podman machine inspect --format '{{.SSHConfig.Port}}' <machine>`. Record whether the connection is rootless or rootful. These are upstream setup steps pending native verification. [Machine init](https://docs.podman.io/en/v6.2.1/markdown/podman-machine-init.1.html) · [Windows setup](https://podman-desktop.io/docs/installation/windows-install) · [Machine inspect](https://docs.podman.io/en/v6.2.1/markdown/podman-machine-inspect.1.html) · [Connection list](https://docs.podman.io/en/v6.2.1/markdown/podman-system-connection-list.1.html)
 
 Choose a Podman release available for the host architecture. Upstream distributes Podman 6 for Apple silicon only. Intel Macs need a separate run with a release available for Intel and its `applehv` provider. Use the actual provider reported by `podman machine list` for the installed version. [Podman Desktop release notes](https://podman-desktop.io/blog/podman-desktop-release-1.29) · [Machine provider options](https://podman-desktop.io/docs/podman/creating-a-podman-machine)
 
@@ -23,31 +23,37 @@ The platform commands below set two additional variables for the guest visibilit
 
 The probe appends the generated fixture name to the guest parent. `Podman/native` uses APC's resolved host paths. `Podman/guest` repeats the container reads and missing-source control with the explicit guest paths on the same connection, image, and fixture. A failed guest read or native bind leaves the other groups runnable. Any failed check makes the overall run fail. To compare bind paths on a standalone remote service, set the guest parent and leave the machine name unset.
 
-On macOS, run this from the repository root for a machine with default home sharing. Replace `podman-machine-default` if you selected a different machine.
+In machine mode, the probe pins backend version, image inspection, and container commands to the machine's registered rootless connection, named after the machine. To test the registered rootful connection, set `CONTAINER_CONNECTION` to `<machine>-root` and use the same connection for the image pull. A different `CONTAINER_CONNECTION` fails the container checks after the SSH reads. Confirm the registered connection's URI before running the probe, especially if the machine's connections were edited.
+
+On macOS, run this from the repository root for a machine with default home sharing. Replace `podman-machine-default` if you selected a different machine. Append `-root` to the connection value for a rootful run.
 
 ```sh
 (
-  podman pull docker.io/library/busybox:1.37.0 || exit
-  APC_PODMAN_PROBE_MACHINE=podman-machine-default \
+  machine=podman-machine-default
+  export CONTAINER_CONNECTION="$machine"
+  podman --connection="$CONTAINER_CONNECTION" pull docker.io/library/busybox:1.37.0 || exit
+  APC_PODMAN_PROBE_MACHINE="$machine" \
     APC_PODMAN_PROBE_KEEP_UNDER="$HOME" APC_PODMAN_PROBE_GUEST_UNDER="$(cd "$HOME" && pwd -P)" \
     APC_PODMAN_PROBE_IMAGE=docker.io/library/busybox:1.37.0 \
     go test -tags=podmanmountprobe -count=1 -v ./docs/experiments
 )
 ```
 
-In native Windows PowerShell, run this from the repository root for a WSL machine with a profile on `C:`. Adjust the machine name and guest path for your setup. For Hyper-V, use the configured share target and the path to the host fixture parent within that share.
+In native Windows PowerShell, run this from the repository root for a WSL machine with a profile on `C:`. Adjust the machine name and guest path for your setup. Append `-root` to the connection value for a rootful run. For Hyper-V, use the configured share target and the path to the host fixture parent within that share.
 
 ```powershell
 $previousProbeMachine = $env:APC_PODMAN_PROBE_MACHINE
 $previousProbeParent = $env:APC_PODMAN_PROBE_KEEP_UNDER
 $previousProbeGuest = $env:APC_PODMAN_PROBE_GUEST_UNDER
 $previousProbeImage = $env:APC_PODMAN_PROBE_IMAGE
+$previousProbeConnection = $env:CONTAINER_CONNECTION
 try {
     $env:APC_PODMAN_PROBE_MACHINE = 'podman-machine-default'
+    $env:CONTAINER_CONNECTION = $env:APC_PODMAN_PROBE_MACHINE
     $env:APC_PODMAN_PROBE_KEEP_UNDER = $env:USERPROFILE
     $env:APC_PODMAN_PROBE_GUEST_UNDER = '/mnt/c' + $env:USERPROFILE.Substring(2).Replace('\', '/')
     $env:APC_PODMAN_PROBE_IMAGE = 'docker.io/library/busybox:1.37.0'
-    podman pull $env:APC_PODMAN_PROBE_IMAGE
+    podman --connection $env:CONTAINER_CONNECTION pull $env:APC_PODMAN_PROBE_IMAGE
     if ($LASTEXITCODE -ne 0) { throw 'Probe image pull failed' }
     go test -tags=podmanmountprobe -count=1 -v ./docs/experiments
     if ($LASTEXITCODE -ne 0) { throw 'Bind probe failed' }
@@ -56,6 +62,7 @@ try {
     $env:APC_PODMAN_PROBE_KEEP_UNDER = $previousProbeParent
     $env:APC_PODMAN_PROBE_GUEST_UNDER = $previousProbeGuest
     $env:APC_PODMAN_PROBE_IMAGE = $previousProbeImage
+    $env:CONTAINER_CONNECTION = $previousProbeConnection
 }
 ```
 
@@ -112,6 +119,8 @@ For the path comparison, bind-mount the disposable host fixture parent at a seco
 On Debian 12 arm64 with the same rootless Podman 6.2.1 VFS and sandbox setup, both symlink cases passed locally, including the config and JSON checks. The matching remote client and API service used the same private mount remap. All three native binds failed with exit 125. Under the guest alias, the relative symlink followed `child target` and all marker reads passed. The absolute symlink still pointed under the masked `<temp>/host` parent. Its bind exited 125 with `statfs <guest alias>/<fixture>/project with spaces/child data: no such file or directory`. The sibling and file binds passed, and a direct bind of the guest's `child target` returned the host marker. Both missing-source controls still passed. These runs used the Debian static BusyBox 1.35.0 package, imported as image ID `823b43c3663981751d10b50f83dc8e571bd6f28e6d47960942244d28cf1ca764` and digest `sha256:d668ddba7175aff3d6ebb3aebf77a8cc256cccea13e66389d736d5788f65cd21`. Symlink behavior on the native providers remains unverified.
 
 The verification environment was Linux arm64. GitHub returned HTTP 403 for Actions and self-hosted runner discovery with the available token. Native machine startup was unavailable. Linux command fixtures exercised provider logging, the running state check, and SSH marker reads, including a guest path containing spaces, an apostrophe, and a dollar sign. They also checked that container probes still ran after an SSH read failed, and that an exit 125 volume-syntax error that echoed the missing path failed the missing-source control. Native SSH and provider sharing remain unverified.
+
+A later check found zero GitHub Actions workflows and zero registered self-hosted runners for this repository. A Linux command fixture verified that machine SSH runs by name while backend version, image inspection, and both sets of container reads use the explicit rootless or rootful connection. An unrelated connection caused the probe to fail after successful SSH reads, with no backend commands issued. The standalone probe also passed again with local rootless Podman 6.2.1 using the same isolated VFS setup and image.
 
 ## Minimum-version decision
 
