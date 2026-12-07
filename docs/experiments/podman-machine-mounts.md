@@ -16,35 +16,50 @@ The [opt-in Go probe](podman_mount_test.go) loads a disposable `apc.toml` from a
 
 The native commands below retain the disposable fixture for guest inspection. `APC_PODMAN_PROBE_KEEP_UNDER` must point to an existing directory. The probe creates and logs a unique child directory there, even when the runtime checks fail. Remove that child directory after recording the results. Leaving the variable unset gives the probe its normal automatic cleanup.
 
-For a comparison against explicit guest paths, set `APC_PODMAN_PROBE_GUEST_UNDER` to the guest path of that same **parent** directory before running the probe. For example, if WSL exposes the host fixture parent `C:\Users\example` at `/mnt/c/Users/example`, use `/mnt/c/Users/example`. The probe appends the generated fixture name and repeats all marker reads and the missing-source control. The `Podman/native` and `Podman/guest` results use the same connection, image, and fixture. Both groups run even if a native bind fails, and any failed check makes the overall run fail.
+The platform commands below set two additional variables for the guest visibility and bind path checks.
 
-On macOS, run this from the repository root to place the fixture under a shared home directory.
+- Set `APC_PODMAN_PROBE_GUEST_UNDER` to the absolute guest path corresponding to the **parent** directory in `APC_PODMAN_PROBE_KEEP_UNDER`. With default macOS home sharing, use the same absolute home path. With WSL, if the host parent is `C:\Users\example` and the guest exposes it at `/mnt/c/Users/example`, use the latter.
+- Set `APC_PODMAN_PROBE_MACHINE` to the machine name from `podman machine list`. Check that the selected Podman connection points to that machine. The probe checks the named machine's running state and reads the three markers with `podman machine ssh` under `Podman/machine`. Its stdout comparison checks the actual fixture contents. [Machine inspect](https://docs.podman.io/en/v6.2.1/markdown/podman-machine-inspect.1.html) · [Machine SSH](https://docs.podman.io/en/v6.2.1/markdown/podman-machine-ssh.1.html)
+
+The probe appends the generated fixture name to the guest parent. `Podman/native` uses APC's resolved host paths. `Podman/guest` repeats the container reads and missing-source control with the explicit guest paths on the same connection, image, and fixture. A failed guest read or native bind leaves the other groups runnable. Any failed check makes the overall run fail. To compare bind paths on a standalone remote service, set the guest parent and leave the machine name unset.
+
+On macOS, run this from the repository root for a machine with default home sharing. Replace `podman-machine-default` if you selected a different machine.
 
 ```sh
 (
   podman pull docker.io/library/busybox:1.37.0 || exit
-  APC_PODMAN_PROBE_KEEP_UNDER="$HOME" APC_PODMAN_PROBE_IMAGE=docker.io/library/busybox:1.37.0 \
+  APC_PODMAN_PROBE_MACHINE=podman-machine-default \
+    APC_PODMAN_PROBE_KEEP_UNDER="$HOME" APC_PODMAN_PROBE_GUEST_UNDER="$(cd "$HOME" && pwd -P)" \
+    APC_PODMAN_PROBE_IMAGE=docker.io/library/busybox:1.37.0 \
     go test -tags=podmanmountprobe -count=1 -v ./docs/experiments
 )
 ```
 
-In native Windows PowerShell, run this from the repository root with a user profile on a local drive visible to the machine.
+In native Windows PowerShell, run this from the repository root for a WSL machine with a profile on `C:`. Adjust the machine name and guest path for your setup. For Hyper-V, use the configured share target and the path to the host fixture parent within that share.
 
 ```powershell
+$previousProbeMachine = $env:APC_PODMAN_PROBE_MACHINE
 $previousProbeParent = $env:APC_PODMAN_PROBE_KEEP_UNDER
+$previousProbeGuest = $env:APC_PODMAN_PROBE_GUEST_UNDER
 $previousProbeImage = $env:APC_PODMAN_PROBE_IMAGE
 try {
+    $env:APC_PODMAN_PROBE_MACHINE = 'podman-machine-default'
     $env:APC_PODMAN_PROBE_KEEP_UNDER = $env:USERPROFILE
+    $env:APC_PODMAN_PROBE_GUEST_UNDER = '/mnt/c' + $env:USERPROFILE.Substring(2).Replace('\', '/')
     $env:APC_PODMAN_PROBE_IMAGE = 'docker.io/library/busybox:1.37.0'
     podman pull $env:APC_PODMAN_PROBE_IMAGE
     if ($LASTEXITCODE -ne 0) { throw 'Probe image pull failed' }
     go test -tags=podmanmountprobe -count=1 -v ./docs/experiments
     if ($LASTEXITCODE -ne 0) { throw 'Bind probe failed' }
 } finally {
+    $env:APC_PODMAN_PROBE_MACHINE = $previousProbeMachine
     $env:APC_PODMAN_PROBE_KEEP_UNDER = $previousProbeParent
+    $env:APC_PODMAN_PROBE_GUEST_UNDER = $previousProbeGuest
     $env:APC_PODMAN_PROBE_IMAGE = $previousProbeImage
 }
 ```
+
+For SSH-only verification, omit the image pull and set `APC_PODMAN_PROBE_IMAGE` to an empty value for the test. The probe checks machine state and reads the markers over SSH without contacting a registry or running a container.
 
 Compare the logged host paths with guest visibility. With default macOS settings, upstream documents sharing the home directory at the same path. For Windows WSL, it documents the `C:` drive at `/mnt/c` and native Windows drive paths in `--volume` arguments. The Podman 6.2.1 Windows client converts drive paths to `/mnt/<drive>/...` when preparing bind mounts. Hyper-V uses configured 9p share targets. Confirm where the provider exposes the fixture and compare the native bind with the explicit guest bind if the paths differ. [Machine volume defaults](https://docs.podman.io/en/v6.2.1/markdown/podman-machine-init.1.html) · [Windows bind conversion](https://github.com/podman-container-tools/podman/blob/v6.2.1/pkg/specgenutil/volumes.go#L142-L151) · [Drive mapping](https://github.com/podman-container-tools/podman/blob/v6.2.1/pkg/specgen/winpath.go#L23-L58) · [Hyper-V share targets](https://github.com/podman-container-tools/podman/blob/v6.2.1/pkg/machine/hyperv/volumes.go#L19-L43)
 
@@ -60,7 +75,9 @@ cat "$fixture/project with spaces/marker file"
 
 Repeat with `APC_PODMAN_PROBE_KEEP_UNDER` set to a host directory outside the configured shares, if available. Read all markers on the host and repeat the guest checks. Record the host path, attempted guest path, guest visibility, and Podman exit status and stderr. Podman can return the same diagnostic for an unshared host source and a missing source, as observed in the Linux remote test below.
 
-If the guest sees the markers, set `APC_PODMAN_PROBE_GUEST_UNDER` to the verified guest parent and rerun the probe. Record the arguments and results for both groups. If the explicit guest arguments work while the native arguments fail, include the two path spellings when documenting the provider's path translation.
+Record the resolved host paths, explicit guest paths, and outcomes from each group. If SSH and the explicit guest bind return the markers while the native bind fails, include both path spellings and the native error when documenting the provider's path translation. If SSH fails to read a marker that is readable on the host, check the guest mount and permissions before interpreting the bind results.
+
+On Hyper-V, repeat the reads from a fresh PowerShell session after closing the shell that ran `podman machine init`. Podman 6.2.0 release notes report a fix for host shares disappearing when the initialization console closed. The 6.2.1 release notes report a WSL machine-state parsing fix. Capture the version and the output of the failing stage when testing older candidates on either provider. [Hyper-V share fix](https://github.com/podman-container-tools/podman/releases/tag/v6.2.0) · [WSL state fix](https://github.com/podman-container-tools/podman/releases/tag/v6.2.1)
 
 ## Observations and coverage
 
@@ -90,7 +107,7 @@ For the visibility control, the service ran under `podman unshare` with private 
 
 For the path comparison, bind-mount the disposable host fixture parent at a second path inside the service namespace before masking the original parent with the empty directory. In the 6.2.1 run, the probe created the fixture under `<temp>/host`, where the markers were readable from the host. The server could read it only at `<temp>/guest alias`. The relative file mount `./marker file:/probe/marker file:ro` resolved to `<temp>/host/<fixture>/project with spaces/marker file:/probe/marker file:ro`. The native directory and file binds exited 125 with `statfs` naming their original paths. Setting `APC_PODMAN_PROBE_GUEST_UNDER` to the alias returned all three markers and exit 125 for the missing-source control. The overall probe failed as expected while its explicit guest subtests passed.
 
-The verification environment was Linux arm64. GitHub returned HTTP 403 for Actions permissions, workflow discovery, and self-hosted runner discovery with the available token. Native machine startup was unavailable.
+The verification environment was Linux arm64. GitHub listed zero workflows and returned HTTP 403 for Actions permissions and self-hosted runner discovery with the available token. Native machine startup was unavailable. A local command fixture on Linux exercised the state check and SSH marker reads, including a guest path containing spaces, an apostrophe, and a dollar sign. It also checked that container probes still ran after an SSH read failed. Native SSH and provider sharing remain unverified.
 
 ## Minimum-version decision
 
