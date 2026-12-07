@@ -1,0 +1,1183 @@
+{
+  "metadata": {
+    "client": {
+      "APIVersion": "4.3.1",
+      "Version": "4.3.1",
+      "OsArch": "linux/arm64"
+    },
+    "server": null,
+    "backend": {
+      "version": "4.3.1",
+      "os": "linux",
+      "arch": "arm64",
+      "kernel": "6.12.13-200.fc41.aarch64",
+      "distribution": {
+        "distribution": "debian",
+        "version": "12",
+        "codename": "bookworm"
+      },
+      "rootless": true,
+      "network": "netavark",
+      "storage": "vfs",
+      "runtime": "crun"
+    },
+    "podInspectType": "object",
+    "containerInspectType": "array"
+  },
+  "pods": [
+    {
+      "Id": "0000000000000000000000000000000000000000000000000000000000000001",
+      "Name": "apc-inspect-fixture",
+      "Labels": {
+        "apc.project_id": "0123456789abcdef0123456789abcdef",
+        "fixture": "synthetic",
+        "managed_by": "apc"
+      },
+      "InfraContainerID": "0000000000000000000000000000000000000000000000000000000000000002",
+      "InfraConfig": {
+        "PortBindings": {
+          "8080/tcp": [
+            {
+              "HostIp": "",
+              "HostPort": "18080"
+            }
+          ],
+          "8081/udp": [
+            {
+              "HostIp": "127.0.0.1",
+              "HostPort": "18081"
+            }
+          ]
+        }
+      },
+      "Containers": [
+        {
+          "Id": "0000000000000000000000000000000000000000000000000000000000000003",
+          "Name": "apc-inspect-fixture-alias",
+          "State": "created"
+        },
+        {
+          "Id": "0000000000000000000000000000000000000000000000000000000000000004",
+          "Name": "apc-inspect-fixture-base",
+          "State": "created"
+        },
+        {
+          "Id": "0000000000000000000000000000000000000000000000000000000000000005",
+          "Name": "apc-inspect-fixture-command-drift",
+          "State": "created"
+        },
+        {
+          "Id": "0000000000000000000000000000000000000000000000000000000000000006",
+          "Name": "apc-inspect-fixture-env-drift",
+          "State": "created"
+        },
+        {
+          "Id": "0000000000000000000000000000000000000000000000000000000000000007",
+          "Name": "apc-inspect-fixture-equivalent",
+          "State": "created"
+        },
+        {
+          "Id": "0000000000000000000000000000000000000000000000000000000000000008",
+          "Name": "apc-inspect-fixture-image-drift",
+          "State": "created"
+        },
+        {
+          "Id": "0000000000000000000000000000000000000000000000000000000000000002",
+          "Name": "apc-inspect-fixture-infra",
+          "State": "created"
+        },
+        {
+          "Id": "0000000000000000000000000000000000000000000000000000000000000009",
+          "Name": "apc-inspect-fixture-mount-drift",
+          "State": "created"
+        },
+        {
+          "Id": "0000000000000000000000000000000000000000000000000000000000000010",
+          "Name": "apc-inspect-fixture-unlabeled",
+          "State": "created"
+        }
+      ]
+    },
+    {
+      "Id": "0000000000000000000000000000000000000000000000000000000000000011",
+      "Name": "apc-inspect-fixture-pod-equivalent",
+      "Labels": {
+        "apc.project_id": "0123456789abcdef0123456789abcdef",
+        "fixture": "synthetic",
+        "managed_by": "apc"
+      },
+      "InfraContainerID": "0000000000000000000000000000000000000000000000000000000000000012",
+      "InfraConfig": {
+        "PortBindings": {
+          "8080/tcp": [
+            {
+              "HostIp": "",
+              "HostPort": "18080"
+            }
+          ],
+          "8081/udp": [
+            {
+              "HostIp": "127.0.0.1",
+              "HostPort": "18081"
+            }
+          ]
+        }
+      },
+      "Containers": [
+        {
+          "Id": "0000000000000000000000000000000000000000000000000000000000000012",
+          "Name": "apc-inspect-fixture-pod-equivalent-infra",
+          "State": "created"
+        },
+        {
+          "Id": "0000000000000000000000000000000000000000000000000000000000000013",
+          "Name": "apc-inspect-fixture-wrong-pod",
+          "State": "created"
+        }
+      ]
+    },
+    {
+      "Id": "0000000000000000000000000000000000000000000000000000000000000014",
+      "Name": "apc-inspect-fixture-pod-drift",
+      "Labels": {
+        "apc.project_id": "0123456789abcdef0123456789abcdef",
+        "fixture": "changed",
+        "managed_by": "apc"
+      },
+      "InfraContainerID": "0000000000000000000000000000000000000000000000000000000000000015",
+      "InfraConfig": {
+        "PortBindings": {
+          "8080/tcp": [
+            {
+              "HostIp": "",
+              "HostPort": "18082"
+            }
+          ],
+          "8081/udp": [
+            {
+              "HostIp": "127.0.0.1",
+              "HostPort": "18081"
+            }
+          ]
+        }
+      },
+      "Containers": [
+        {
+          "Id": "0000000000000000000000000000000000000000000000000000000000000015",
+          "Name": "apc-inspect-fixture-pod-drift-infra",
+          "State": "created"
+        }
+      ]
+    }
+  ],
+  "containers": [
+    {
+      "Id": "0000000000000000000000000000000000000000000000000000000000000002",
+      "Path": "/catatonit",
+      "Args": [
+        "-P"
+      ],
+      "Image": "0000000000000000000000000000000000000000000000000000000000000016",
+      "ImageDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000017",
+      "ImageName": "localhost/podman-pause:4.3.1-0",
+      "Pod": "0000000000000000000000000000000000000000000000000000000000000001",
+      "Name": "apc-inspect-fixture-infra",
+      "Mounts": [],
+      "NetworkSettings": {
+        "Ports": {
+          "8080/tcp": [
+            {
+              "HostIp": "",
+              "HostPort": "18080"
+            }
+          ],
+          "8081/udp": [
+            {
+              "HostIp": "127.0.0.1",
+              "HostPort": "18081"
+            }
+          ]
+        }
+      },
+      "IsInfra": true,
+      "Config": {
+        "Env": [],
+        "Cmd": null,
+        "Entrypoint": "/catatonit -P",
+        "Labels": {
+          "apc.project_id": "0123456789abcdef0123456789abcdef",
+          "fixture": "synthetic",
+          "io.buildah.version": "1.28.2",
+          "managed_by": "apc"
+        },
+        "CreateCommand": [
+          "create",
+          "--name",
+          "apc-inspect-fixture",
+          "--infra-name",
+          "apc-inspect-fixture-infra",
+          "--label",
+          "managed_by=apc",
+          "--label",
+          "apc.project_id=0123456789abcdef0123456789abcdef",
+          "--label",
+          "fixture=synthetic",
+          "-p",
+          "18080:8080",
+          "-p",
+          "127.0.0.1:18081:8081/udp"
+        ]
+      },
+      "HostConfig": {
+        "Binds": [],
+        "PortBindings": {
+          "8080/tcp": [
+            {
+              "HostIp": "",
+              "HostPort": "18080"
+            }
+          ],
+          "8081/udp": [
+            {
+              "HostIp": "127.0.0.1",
+              "HostPort": "18081"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "Id": "0000000000000000000000000000000000000000000000000000000000000004",
+      "Path": "/fixture",
+      "Args": [
+        "two words"
+      ],
+      "Image": "0000000000000000000000000000000000000000000000000000000000000018",
+      "ImageDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000019",
+      "ImageName": "localhost/apc-inspect-fixture:latest",
+      "Pod": "0000000000000000000000000000000000000000000000000000000000000001",
+      "Name": "apc-inspect-fixture-base",
+      "Mounts": [
+        {
+          "Type": "bind",
+          "Source": "/fixture/project/bind",
+          "Destination": "/fixture-bind",
+          "Driver": "",
+          "Mode": "",
+          "Options": [
+            "rbind"
+          ],
+          "RW": true,
+          "Propagation": "rprivate"
+        },
+        {
+          "Type": "volume",
+          "Name": "apc-inspect-data",
+          "Source": "/fixture/storage/volumes/apc-inspect-data/_data",
+          "Destination": "/fixture-data",
+          "Driver": "local",
+          "Mode": "",
+          "Options": [
+            "nosuid",
+            "nodev",
+            "rbind"
+          ],
+          "RW": true,
+          "Propagation": "rprivate"
+        }
+      ],
+      "NetworkSettings": {
+        "Ports": {
+          "8080/tcp": [
+            {
+              "HostIp": "",
+              "HostPort": "18080"
+            }
+          ],
+          "8081/udp": [
+            {
+              "HostIp": "127.0.0.1",
+              "HostPort": "18081"
+            }
+          ]
+        }
+      },
+      "IsInfra": false,
+      "Config": {
+        "Env": [
+          "APC_EMPTY=",
+          "APC_INHERITED=image-default",
+          "APC_OVERRIDE=first=second"
+        ],
+        "Cmd": [
+          "/fixture",
+          "two words"
+        ],
+        "Entrypoint": "",
+        "Labels": {
+          "apc.name": "service",
+          "apc.project_id": "0123456789abcdef0123456789abcdef",
+          "apc.role": "service",
+          "managed_by": "apc"
+        },
+        "CreateCommand": [
+          "create",
+          "--pull=never",
+          "--name",
+          "apc-inspect-fixture-base",
+          "--pod",
+          "apc-inspect-fixture",
+          "--label",
+          "managed_by=apc",
+          "--label",
+          "apc.project_id=0123456789abcdef0123456789abcdef",
+          "--label",
+          "apc.role=service",
+          "--label",
+          "apc.name=service",
+          "--env",
+          "APC_OVERRIDE=first=second",
+          "--env",
+          "APC_EMPTY=",
+          "--volume",
+          "/fixture/project/bind:/fixture-bind",
+          "--volume",
+          "apc-inspect-data:/fixture-data",
+          "localhost/apc-inspect-fixture"
+        ]
+      },
+      "HostConfig": {
+        "Binds": [
+          "/fixture/project/bind:/fixture-bind:rw,rprivate,rbind",
+          "apc-inspect-data:/fixture-data:rw,rprivate,nosuid,nodev,rbind"
+        ],
+        "PortBindings": {}
+      }
+    },
+    {
+      "Id": "0000000000000000000000000000000000000000000000000000000000000007",
+      "Path": "/fixture",
+      "Args": [
+        "two words"
+      ],
+      "Image": "0000000000000000000000000000000000000000000000000000000000000018",
+      "ImageDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000019",
+      "ImageName": "localhost/apc-inspect-fixture:latest",
+      "Pod": "0000000000000000000000000000000000000000000000000000000000000001",
+      "Name": "apc-inspect-fixture-equivalent",
+      "Mounts": [
+        {
+          "Type": "bind",
+          "Source": "/fixture/project/bind",
+          "Destination": "/fixture-bind",
+          "Driver": "",
+          "Mode": "",
+          "Options": [
+            "rbind"
+          ],
+          "RW": true,
+          "Propagation": "rprivate"
+        },
+        {
+          "Type": "volume",
+          "Name": "apc-inspect-data",
+          "Source": "/fixture/storage/volumes/apc-inspect-data/_data",
+          "Destination": "/fixture-data",
+          "Driver": "local",
+          "Mode": "",
+          "Options": [
+            "nosuid",
+            "nodev",
+            "rbind"
+          ],
+          "RW": true,
+          "Propagation": "rprivate"
+        }
+      ],
+      "NetworkSettings": {
+        "Ports": {
+          "8080/tcp": [
+            {
+              "HostIp": "",
+              "HostPort": "18080"
+            }
+          ],
+          "8081/udp": [
+            {
+              "HostIp": "127.0.0.1",
+              "HostPort": "18081"
+            }
+          ]
+        }
+      },
+      "IsInfra": false,
+      "Config": {
+        "Env": [
+          "APC_EMPTY=",
+          "APC_INHERITED=image-default",
+          "APC_OVERRIDE=first=second"
+        ],
+        "Cmd": [
+          "/fixture",
+          "two words"
+        ],
+        "Entrypoint": "",
+        "Labels": {
+          "apc.name": "service",
+          "apc.project_id": "0123456789abcdef0123456789abcdef",
+          "apc.role": "service",
+          "managed_by": "apc"
+        },
+        "CreateCommand": [
+          "create",
+          "--pull=never",
+          "--name",
+          "apc-inspect-fixture-equivalent",
+          "--pod",
+          "apc-inspect-fixture",
+          "--label",
+          "managed_by=apc",
+          "--label",
+          "apc.project_id=0123456789abcdef0123456789abcdef",
+          "--label",
+          "apc.role=service",
+          "--label",
+          "apc.name=service",
+          "--env",
+          "APC_EMPTY=",
+          "--env",
+          "APC_OVERRIDE=first=second",
+          "--volume",
+          "apc-inspect-data:/fixture-data:rw",
+          "--volume",
+          "/fixture/project/bind:/fixture-bind:rw",
+          "localhost/apc-inspect-fixture:latest",
+          "/fixture",
+          "two words"
+        ]
+      },
+      "HostConfig": {
+        "Binds": [
+          "/fixture/project/bind:/fixture-bind:rw,rprivate,rbind",
+          "apc-inspect-data:/fixture-data:rw,rprivate,nosuid,nodev,rbind"
+        ],
+        "PortBindings": {}
+      }
+    },
+    {
+      "Id": "0000000000000000000000000000000000000000000000000000000000000003",
+      "Path": "/fixture",
+      "Args": [
+        "two words"
+      ],
+      "Image": "0000000000000000000000000000000000000000000000000000000000000018",
+      "ImageDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000019",
+      "ImageName": "localhost/apc-inspect-fixture:alias",
+      "Pod": "0000000000000000000000000000000000000000000000000000000000000001",
+      "Name": "apc-inspect-fixture-alias",
+      "Mounts": [
+        {
+          "Type": "bind",
+          "Source": "/fixture/project/bind",
+          "Destination": "/fixture-bind",
+          "Driver": "",
+          "Mode": "",
+          "Options": [
+            "rbind"
+          ],
+          "RW": true,
+          "Propagation": "rprivate"
+        },
+        {
+          "Type": "volume",
+          "Name": "apc-inspect-data",
+          "Source": "/fixture/storage/volumes/apc-inspect-data/_data",
+          "Destination": "/fixture-data",
+          "Driver": "local",
+          "Mode": "",
+          "Options": [
+            "nosuid",
+            "nodev",
+            "rbind"
+          ],
+          "RW": true,
+          "Propagation": "rprivate"
+        }
+      ],
+      "NetworkSettings": {
+        "Ports": {
+          "8080/tcp": [
+            {
+              "HostIp": "",
+              "HostPort": "18080"
+            }
+          ],
+          "8081/udp": [
+            {
+              "HostIp": "127.0.0.1",
+              "HostPort": "18081"
+            }
+          ]
+        }
+      },
+      "IsInfra": false,
+      "Config": {
+        "Env": [
+          "APC_EMPTY=",
+          "APC_INHERITED=image-default",
+          "APC_OVERRIDE=first=second"
+        ],
+        "Cmd": [
+          "/fixture",
+          "two words"
+        ],
+        "Entrypoint": "",
+        "Labels": {
+          "apc.name": "service",
+          "apc.project_id": "0123456789abcdef0123456789abcdef",
+          "apc.role": "service",
+          "managed_by": "apc"
+        },
+        "CreateCommand": [
+          "create",
+          "--pull=never",
+          "--name",
+          "apc-inspect-fixture-alias",
+          "--pod",
+          "apc-inspect-fixture",
+          "--label",
+          "managed_by=apc",
+          "--label",
+          "apc.project_id=0123456789abcdef0123456789abcdef",
+          "--label",
+          "apc.role=service",
+          "--label",
+          "apc.name=service",
+          "--env",
+          "APC_OVERRIDE=first=second",
+          "--env",
+          "APC_EMPTY=",
+          "--volume",
+          "/fixture/project/bind:/fixture-bind",
+          "--volume",
+          "apc-inspect-data:/fixture-data",
+          "localhost/apc-inspect-fixture:alias"
+        ]
+      },
+      "HostConfig": {
+        "Binds": [
+          "/fixture/project/bind:/fixture-bind:rw,rprivate,rbind",
+          "apc-inspect-data:/fixture-data:rw,rprivate,nosuid,nodev,rbind"
+        ],
+        "PortBindings": {}
+      }
+    },
+    {
+      "Id": "0000000000000000000000000000000000000000000000000000000000000008",
+      "Path": "/fixture",
+      "Args": [
+        "two words"
+      ],
+      "Image": "0000000000000000000000000000000000000000000000000000000000000020",
+      "ImageDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000021",
+      "ImageName": "localhost/apc-inspect-fixture:other",
+      "Pod": "0000000000000000000000000000000000000000000000000000000000000001",
+      "Name": "apc-inspect-fixture-image-drift",
+      "Mounts": [
+        {
+          "Type": "bind",
+          "Source": "/fixture/project/bind",
+          "Destination": "/fixture-bind",
+          "Driver": "",
+          "Mode": "",
+          "Options": [
+            "rbind"
+          ],
+          "RW": true,
+          "Propagation": "rprivate"
+        },
+        {
+          "Type": "volume",
+          "Name": "apc-inspect-data",
+          "Source": "/fixture/storage/volumes/apc-inspect-data/_data",
+          "Destination": "/fixture-data",
+          "Driver": "local",
+          "Mode": "",
+          "Options": [
+            "nosuid",
+            "nodev",
+            "rbind"
+          ],
+          "RW": true,
+          "Propagation": "rprivate"
+        }
+      ],
+      "NetworkSettings": {
+        "Ports": {
+          "8080/tcp": [
+            {
+              "HostIp": "",
+              "HostPort": "18080"
+            }
+          ],
+          "8081/udp": [
+            {
+              "HostIp": "127.0.0.1",
+              "HostPort": "18081"
+            }
+          ]
+        }
+      },
+      "IsInfra": false,
+      "Config": {
+        "Env": [
+          "APC_EMPTY=",
+          "APC_INHERITED=image-default",
+          "APC_OVERRIDE=first=second"
+        ],
+        "Cmd": [
+          "/fixture",
+          "two words"
+        ],
+        "Entrypoint": "",
+        "Labels": {
+          "apc.name": "service",
+          "apc.project_id": "0123456789abcdef0123456789abcdef",
+          "apc.role": "service",
+          "managed_by": "apc"
+        },
+        "CreateCommand": [
+          "create",
+          "--pull=never",
+          "--name",
+          "apc-inspect-fixture-image-drift",
+          "--pod",
+          "apc-inspect-fixture",
+          "--label",
+          "managed_by=apc",
+          "--label",
+          "apc.project_id=0123456789abcdef0123456789abcdef",
+          "--label",
+          "apc.role=service",
+          "--label",
+          "apc.name=service",
+          "--env",
+          "APC_OVERRIDE=first=second",
+          "--env",
+          "APC_EMPTY=",
+          "--volume",
+          "/fixture/project/bind:/fixture-bind",
+          "--volume",
+          "apc-inspect-data:/fixture-data",
+          "localhost/apc-inspect-fixture:other"
+        ]
+      },
+      "HostConfig": {
+        "Binds": [
+          "/fixture/project/bind:/fixture-bind:rw,rprivate,rbind",
+          "apc-inspect-data:/fixture-data:rw,rprivate,nosuid,nodev,rbind"
+        ],
+        "PortBindings": {}
+      }
+    },
+    {
+      "Id": "0000000000000000000000000000000000000000000000000000000000000005",
+      "Path": "/fixture",
+      "Args": [
+        "two",
+        "words"
+      ],
+      "Image": "0000000000000000000000000000000000000000000000000000000000000018",
+      "ImageDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000019",
+      "ImageName": "localhost/apc-inspect-fixture:latest",
+      "Pod": "0000000000000000000000000000000000000000000000000000000000000001",
+      "Name": "apc-inspect-fixture-command-drift",
+      "Mounts": [
+        {
+          "Type": "bind",
+          "Source": "/fixture/project/bind",
+          "Destination": "/fixture-bind",
+          "Driver": "",
+          "Mode": "",
+          "Options": [
+            "rbind"
+          ],
+          "RW": true,
+          "Propagation": "rprivate"
+        },
+        {
+          "Type": "volume",
+          "Name": "apc-inspect-data",
+          "Source": "/fixture/storage/volumes/apc-inspect-data/_data",
+          "Destination": "/fixture-data",
+          "Driver": "local",
+          "Mode": "",
+          "Options": [
+            "nosuid",
+            "nodev",
+            "rbind"
+          ],
+          "RW": true,
+          "Propagation": "rprivate"
+        }
+      ],
+      "NetworkSettings": {
+        "Ports": {
+          "8080/tcp": [
+            {
+              "HostIp": "",
+              "HostPort": "18080"
+            }
+          ],
+          "8081/udp": [
+            {
+              "HostIp": "127.0.0.1",
+              "HostPort": "18081"
+            }
+          ]
+        }
+      },
+      "IsInfra": false,
+      "Config": {
+        "Env": [
+          "APC_EMPTY=",
+          "APC_INHERITED=image-default",
+          "APC_OVERRIDE=first=second"
+        ],
+        "Cmd": [
+          "/fixture",
+          "two",
+          "words"
+        ],
+        "Entrypoint": "",
+        "Labels": {
+          "apc.name": "service",
+          "apc.project_id": "0123456789abcdef0123456789abcdef",
+          "apc.role": "service",
+          "managed_by": "apc"
+        },
+        "CreateCommand": [
+          "create",
+          "--pull=never",
+          "--name",
+          "apc-inspect-fixture-command-drift",
+          "--pod",
+          "apc-inspect-fixture",
+          "--label",
+          "managed_by=apc",
+          "--label",
+          "apc.project_id=0123456789abcdef0123456789abcdef",
+          "--label",
+          "apc.role=service",
+          "--label",
+          "apc.name=service",
+          "--env",
+          "APC_OVERRIDE=first=second",
+          "--env",
+          "APC_EMPTY=",
+          "--volume",
+          "/fixture/project/bind:/fixture-bind",
+          "--volume",
+          "apc-inspect-data:/fixture-data",
+          "localhost/apc-inspect-fixture",
+          "/fixture",
+          "two",
+          "words"
+        ]
+      },
+      "HostConfig": {
+        "Binds": [
+          "/fixture/project/bind:/fixture-bind:rw,rprivate,rbind",
+          "apc-inspect-data:/fixture-data:rw,rprivate,nosuid,nodev,rbind"
+        ],
+        "PortBindings": {}
+      }
+    },
+    {
+      "Id": "0000000000000000000000000000000000000000000000000000000000000006",
+      "Path": "/fixture",
+      "Args": [
+        "two words"
+      ],
+      "Image": "0000000000000000000000000000000000000000000000000000000000000018",
+      "ImageDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000019",
+      "ImageName": "localhost/apc-inspect-fixture:latest",
+      "Pod": "0000000000000000000000000000000000000000000000000000000000000001",
+      "Name": "apc-inspect-fixture-env-drift",
+      "Mounts": [
+        {
+          "Type": "bind",
+          "Source": "/fixture/project/bind",
+          "Destination": "/fixture-bind",
+          "Driver": "",
+          "Mode": "",
+          "Options": [
+            "rbind"
+          ],
+          "RW": true,
+          "Propagation": "rprivate"
+        },
+        {
+          "Type": "volume",
+          "Name": "apc-inspect-data",
+          "Source": "/fixture/storage/volumes/apc-inspect-data/_data",
+          "Destination": "/fixture-data",
+          "Driver": "local",
+          "Mode": "",
+          "Options": [
+            "nosuid",
+            "nodev",
+            "rbind"
+          ],
+          "RW": true,
+          "Propagation": "rprivate"
+        }
+      ],
+      "NetworkSettings": {
+        "Ports": {
+          "8080/tcp": [
+            {
+              "HostIp": "",
+              "HostPort": "18080"
+            }
+          ],
+          "8081/udp": [
+            {
+              "HostIp": "127.0.0.1",
+              "HostPort": "18081"
+            }
+          ]
+        }
+      },
+      "IsInfra": false,
+      "Config": {
+        "Env": [
+          "APC_EMPTY=",
+          "APC_INHERITED=image-default",
+          "APC_OVERRIDE=first=changed"
+        ],
+        "Cmd": [
+          "/fixture",
+          "two words"
+        ],
+        "Entrypoint": "",
+        "Labels": {
+          "apc.name": "service",
+          "apc.project_id": "0123456789abcdef0123456789abcdef",
+          "apc.role": "service",
+          "managed_by": "apc"
+        },
+        "CreateCommand": [
+          "create",
+          "--pull=never",
+          "--name",
+          "apc-inspect-fixture-env-drift",
+          "--pod",
+          "apc-inspect-fixture",
+          "--label",
+          "managed_by=apc",
+          "--label",
+          "apc.project_id=0123456789abcdef0123456789abcdef",
+          "--label",
+          "apc.role=service",
+          "--label",
+          "apc.name=service",
+          "--env",
+          "APC_OVERRIDE=first=changed",
+          "--env",
+          "APC_EMPTY=",
+          "--volume",
+          "/fixture/project/bind:/fixture-bind",
+          "--volume",
+          "apc-inspect-data:/fixture-data",
+          "localhost/apc-inspect-fixture"
+        ]
+      },
+      "HostConfig": {
+        "Binds": [
+          "/fixture/project/bind:/fixture-bind:rw,rprivate,rbind",
+          "apc-inspect-data:/fixture-data:rw,rprivate,nosuid,nodev,rbind"
+        ],
+        "PortBindings": {}
+      }
+    },
+    {
+      "Id": "0000000000000000000000000000000000000000000000000000000000000009",
+      "Path": "/fixture",
+      "Args": [
+        "two words"
+      ],
+      "Image": "0000000000000000000000000000000000000000000000000000000000000018",
+      "ImageDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000019",
+      "ImageName": "localhost/apc-inspect-fixture:latest",
+      "Pod": "0000000000000000000000000000000000000000000000000000000000000001",
+      "Name": "apc-inspect-fixture-mount-drift",
+      "Mounts": [
+        {
+          "Type": "bind",
+          "Source": "/fixture/project/other",
+          "Destination": "/fixture-bind",
+          "Driver": "",
+          "Mode": "",
+          "Options": [
+            "rbind"
+          ],
+          "RW": false,
+          "Propagation": "rprivate"
+        },
+        {
+          "Type": "volume",
+          "Name": "apc-inspect-other",
+          "Source": "/fixture/storage/volumes/apc-inspect-other/_data",
+          "Destination": "/fixture-data",
+          "Driver": "local",
+          "Mode": "",
+          "Options": [
+            "nosuid",
+            "nodev",
+            "rbind"
+          ],
+          "RW": true,
+          "Propagation": "rprivate"
+        }
+      ],
+      "NetworkSettings": {
+        "Ports": {
+          "8080/tcp": [
+            {
+              "HostIp": "",
+              "HostPort": "18080"
+            }
+          ],
+          "8081/udp": [
+            {
+              "HostIp": "127.0.0.1",
+              "HostPort": "18081"
+            }
+          ]
+        }
+      },
+      "IsInfra": false,
+      "Config": {
+        "Env": [
+          "APC_EMPTY=",
+          "APC_INHERITED=image-default",
+          "APC_OVERRIDE=first=second"
+        ],
+        "Cmd": [
+          "/fixture",
+          "two words"
+        ],
+        "Entrypoint": "",
+        "Labels": {
+          "apc.name": "service",
+          "apc.project_id": "0123456789abcdef0123456789abcdef",
+          "apc.role": "service",
+          "managed_by": "apc"
+        },
+        "CreateCommand": [
+          "create",
+          "--pull=never",
+          "--name",
+          "apc-inspect-fixture-mount-drift",
+          "--pod",
+          "apc-inspect-fixture",
+          "--label",
+          "managed_by=apc",
+          "--label",
+          "apc.project_id=0123456789abcdef0123456789abcdef",
+          "--label",
+          "apc.role=service",
+          "--label",
+          "apc.name=service",
+          "--env",
+          "APC_OVERRIDE=first=second",
+          "--env",
+          "APC_EMPTY=",
+          "--volume",
+          "/fixture/project/other:/fixture-bind:ro",
+          "--volume",
+          "apc-inspect-other:/fixture-data",
+          "localhost/apc-inspect-fixture"
+        ]
+      },
+      "HostConfig": {
+        "Binds": [
+          "/fixture/project/other:/fixture-bind:ro,rprivate,rbind",
+          "apc-inspect-other:/fixture-data:rw,rprivate,nosuid,nodev,rbind"
+        ],
+        "PortBindings": {}
+      }
+    },
+    {
+      "Id": "0000000000000000000000000000000000000000000000000000000000000013",
+      "Path": "/fixture",
+      "Args": [
+        "two words"
+      ],
+      "Image": "0000000000000000000000000000000000000000000000000000000000000018",
+      "ImageDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000019",
+      "ImageName": "localhost/apc-inspect-fixture:latest",
+      "Pod": "0000000000000000000000000000000000000000000000000000000000000011",
+      "Name": "apc-inspect-fixture-wrong-pod",
+      "Mounts": [
+        {
+          "Type": "bind",
+          "Source": "/fixture/project/bind",
+          "Destination": "/fixture-bind",
+          "Driver": "",
+          "Mode": "",
+          "Options": [
+            "rbind"
+          ],
+          "RW": true,
+          "Propagation": "rprivate"
+        },
+        {
+          "Type": "volume",
+          "Name": "apc-inspect-data",
+          "Source": "/fixture/storage/volumes/apc-inspect-data/_data",
+          "Destination": "/fixture-data",
+          "Driver": "local",
+          "Mode": "",
+          "Options": [
+            "nosuid",
+            "nodev",
+            "rbind"
+          ],
+          "RW": true,
+          "Propagation": "rprivate"
+        }
+      ],
+      "NetworkSettings": {
+        "Ports": {
+          "8080/tcp": [
+            {
+              "HostIp": "",
+              "HostPort": "18080"
+            }
+          ],
+          "8081/udp": [
+            {
+              "HostIp": "127.0.0.1",
+              "HostPort": "18081"
+            }
+          ]
+        }
+      },
+      "IsInfra": false,
+      "Config": {
+        "Env": [
+          "APC_EMPTY=",
+          "APC_INHERITED=image-default",
+          "APC_OVERRIDE=first=second"
+        ],
+        "Cmd": [
+          "/fixture",
+          "two words"
+        ],
+        "Entrypoint": "",
+        "Labels": {
+          "apc.name": "service",
+          "apc.project_id": "0123456789abcdef0123456789abcdef",
+          "apc.role": "service",
+          "managed_by": "apc"
+        },
+        "CreateCommand": [
+          "create",
+          "--pull=never",
+          "--name",
+          "apc-inspect-fixture-wrong-pod",
+          "--pod",
+          "apc-inspect-fixture-pod-equivalent",
+          "--label",
+          "managed_by=apc",
+          "--label",
+          "apc.project_id=0123456789abcdef0123456789abcdef",
+          "--label",
+          "apc.role=service",
+          "--label",
+          "apc.name=service",
+          "--env",
+          "APC_OVERRIDE=first=second",
+          "--env",
+          "APC_EMPTY=",
+          "--volume",
+          "/fixture/project/bind:/fixture-bind",
+          "--volume",
+          "apc-inspect-data:/fixture-data",
+          "localhost/apc-inspect-fixture"
+        ]
+      },
+      "HostConfig": {
+        "Binds": [
+          "/fixture/project/bind:/fixture-bind:rw,rprivate,rbind",
+          "apc-inspect-data:/fixture-data:rw,rprivate,nosuid,nodev,rbind"
+        ],
+        "PortBindings": {}
+      }
+    },
+    {
+      "Id": "0000000000000000000000000000000000000000000000000000000000000010",
+      "Path": "/fixture",
+      "Args": [
+        "two words"
+      ],
+      "Image": "0000000000000000000000000000000000000000000000000000000000000018",
+      "ImageDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000019",
+      "ImageName": "localhost/apc-inspect-fixture:latest",
+      "Pod": "0000000000000000000000000000000000000000000000000000000000000001",
+      "Name": "apc-inspect-fixture-unlabeled",
+      "Mounts": [],
+      "NetworkSettings": {
+        "Ports": {
+          "8080/tcp": [
+            {
+              "HostIp": "",
+              "HostPort": "18080"
+            }
+          ],
+          "8081/udp": [
+            {
+              "HostIp": "127.0.0.1",
+              "HostPort": "18081"
+            }
+          ]
+        }
+      },
+      "IsInfra": false,
+      "Config": {
+        "Env": [
+          "APC_INHERITED=image-default",
+          "APC_OVERRIDE=image-default"
+        ],
+        "Cmd": [
+          "/fixture",
+          "two words"
+        ],
+        "Entrypoint": "",
+        "Labels": null,
+        "CreateCommand": [
+          "create",
+          "--pull=never",
+          "--name",
+          "apc-inspect-fixture-unlabeled",
+          "--pod",
+          "apc-inspect-fixture",
+          "localhost/apc-inspect-fixture"
+        ]
+      },
+      "HostConfig": {
+        "Binds": [],
+        "PortBindings": {}
+      }
+    }
+  ],
+  "retaggedImage": {
+    "Id": "0000000000000000000000000000000000000000000000000000000000000020",
+    "RepoTags": [
+      "localhost/apc-inspect-fixture:latest",
+      "localhost/apc-inspect-fixture:other"
+    ]
+  }
+}
