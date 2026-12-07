@@ -33,11 +33,30 @@ func TestConfigRelativePodmanMounts(t *testing.T) {
 	childSource := filepath.Join(projectDir, "child data")
 	parentSource := filepath.Join(root, "sibling data")
 	fileSource := filepath.Join(projectDir, "marker file")
+	linkMode := os.Getenv("APC_PODMAN_PROBE_SYMLINK")
+	childData := childSource
+	switch linkMode {
+	case "":
+	case "relative", "absolute":
+		childData = filepath.Join(projectDir, "child target")
+	default:
+		t.Fatal("APC_PODMAN_PROBE_SYMLINK must be relative or absolute")
+	}
 	marker := rand.Text()
-	for _, dir := range []string{workingDir, childSource, parentSource} {
+	for _, dir := range []string{workingDir, childData, parentSource} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if linkMode != "" {
+		target := childData
+		if linkMode == "relative" {
+			target = filepath.Base(childData)
+		}
+		if err := os.Symlink(target, childSource); err != nil {
+			t.Fatalf("create %s bind source symlink: %v", linkMode, err)
+		}
+		t.Logf("%s bind source symlink %q points to %q", linkMode, childSource, target)
 	}
 	for name, contents := range map[string]string{
 		filepath.Join(projectDir, "apc.toml"): `version = 1
@@ -47,12 +66,21 @@ name = "mount-probe"
 image = "docker.io/library/busybox:1.37.0"
 volumes = ["./child data:/probe/child:ro", "../sibling data:/probe/sibling:ro", "./marker file:/probe/marker file:ro", "./missing data:/probe/missing:ro"]
 `,
-		filepath.Join(childSource, "marker"):  "apc child " + marker,
+		filepath.Join(childData, "marker"):    "apc child " + marker,
 		filepath.Join(parentSource, "marker"): "apc sibling " + marker,
 		fileSource:                            "apc file " + marker,
 	} {
 		if err := os.WriteFile(name, []byte(contents), 0o644); err != nil {
 			t.Fatal(err)
+		}
+	}
+	if linkMode != "" {
+		data, err := os.ReadFile(filepath.Join(childSource, "marker"))
+		if err != nil {
+			t.Fatalf("read fixture marker through host symlink: %v", err)
+		}
+		if string(data) != "apc child "+marker {
+			t.Fatalf("host symlink %q returned the wrong fixture marker", childSource)
 		}
 	}
 
