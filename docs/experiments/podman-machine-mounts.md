@@ -23,7 +23,7 @@ The platform commands below set two additional variables for the guest visibilit
 
 The probe appends the generated fixture name to the guest parent. `Podman/native` uses APC's resolved host paths. `Podman/guest` repeats the container reads and missing-source control with the explicit guest paths on the same connection, image, and fixture. A failed guest read or native bind leaves the other groups runnable. Any failed check makes the overall run fail. To compare bind paths on a standalone remote service, set the guest parent and leave the machine name unset.
 
-In machine mode, the probe pins backend version, image inspection, and container commands to the machine's registered rootless connection, named after the machine. To test the registered rootful connection, set `CONTAINER_CONNECTION` to `<machine>-root` and use the same connection for the image pull. A different `CONTAINER_CONNECTION` fails the container checks after the SSH reads. Confirm the registered connection's URI before running the probe, especially if the machine's connections were edited.
+In machine mode, the probe pins backend version, image inspection, and container commands to the machine's registered rootless connection, named after the machine. To test the registered rootful connection, set `CONTAINER_CONNECTION` to `<machine>-root` and use the same connection for the image pull. After the SSH reads, the probe checks that the selected connection uses local SSH and that its port matches the named machine's inspection output. An unrelated name or an endpoint that fails the check stops the container checks. The probe logs the matched name and port. Check the socket path manually if the connection was edited.
 
 On macOS, run this from the repository root for a machine with default home sharing. Replace `podman-machine-default` if you selected a different machine. Append `-root` to the connection value for a rootful run.
 
@@ -123,6 +123,8 @@ The verification environment was Linux arm64. GitHub returned HTTP 403 for Actio
 A later check found zero GitHub Actions workflows and zero registered self-hosted runners for this repository. A Linux command fixture verified that machine SSH runs by name while backend version, image inspection, and both sets of container reads use the explicit rootless or rootful connection. An unrelated connection caused the probe to fail after successful SSH reads, with no backend commands issued. The standalone probe also passed again with local rootless Podman 6.2.1 using the same isolated VFS setup and image.
 
 A Linux command fixture executed the guest filesystem and marker commands in a local shell under overlayfs. The fixture path contained spaces, an apostrophe, and a dollar sign. The probe logged `/` and `overlay` and read all three markers. A second run simulated `findmnt` failing with exit 127 and still read all three markers. The backing filesystem on each native provider remains unverified.
+
+On Linux arm64, the real Podman 6.2.1 remote CLI listed three disposable connection registrations while a command fixture supplied machine inspection, SSH, and backend responses. Registrations for both rootless and rootful connections passed on the matching port. A connection with the expected name and a stale port failed after the three guest marker reads and before any backend command. The probe output omitted connection URIs and identity paths. The local rootless 6.2.1 bind run also passed again with the same sandbox setup and image.
 
 ## Minimum-version decision
 

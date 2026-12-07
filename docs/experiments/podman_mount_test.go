@@ -9,12 +9,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -191,6 +194,9 @@ volumes = ["./child data:/probe/child:ro", "../sibling data:/probe/sibling:ro", 
 		if err != nil {
 			t.Fatal(err)
 		}
+		if machine != "" {
+			verifyMountProbeConnection(t, workingDir, machine, connection)
+		}
 		runBackend := func(t *testing.T, args ...string) (string, error) {
 			t.Helper()
 			if connection != "" {
@@ -249,6 +255,52 @@ func mountProbeConnection(machine, selected string) (string, error) {
 	default:
 		return "", fmt.Errorf("for machine %q, set CONTAINER_CONNECTION to %q or %q", machine, machine, machine+"-root")
 	}
+}
+
+func verifyMountProbeConnection(t *testing.T, dir, machine, connection string) {
+	t.Helper()
+	output, err := runMountProbe(t, dir, "machine", "inspect", "--format", "{{.SSHConfig.Port}}", "--", machine)
+	if err != nil {
+		t.Fatalf("could not inspect SSH port for machine %q: %v", machine, err)
+	}
+	port, err := strconv.ParseUint(strings.TrimSpace(output), 10, 16)
+	if err != nil || port == 0 {
+		t.Fatalf("machine %q reported invalid SSH port %q", machine, output)
+	}
+	// Connection listings can contain private endpoints and identity paths.
+	connections, _, err := captureMountProbe(t, dir, "system", "connection", "list", "--format", "json")
+	if err != nil {
+		t.Fatalf("could not list Podman connections: %v", err)
+	}
+	if err := checkMountProbeConnectionPort(connections, connection, int(port)); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("connection %q matches machine %q on local SSH port %d", connection, machine, port)
+}
+
+func checkMountProbeConnectionPort(output, selected string, machinePort int) error {
+	var connections []struct{ Name, URI string }
+	if err := json.Unmarshal([]byte(output), &connections); err != nil {
+		return fmt.Errorf("could not decode Podman connections")
+	}
+	for _, connection := range connections {
+		if connection.Name != selected {
+			continue
+		}
+		endpoint, err := url.Parse(connection.URI)
+		if err != nil || endpoint.Scheme != "ssh" {
+			return fmt.Errorf("connection %q must use local SSH", selected)
+		}
+		host := endpoint.Hostname()
+		if host != "localhost" && !net.ParseIP(host).IsLoopback() {
+			return fmt.Errorf("connection %q must use local SSH", selected)
+		}
+		if endpoint.Port() != strconv.Itoa(machinePort) {
+			return fmt.Errorf("connection %q uses SSH port %q, want machine port %d", selected, endpoint.Port(), machinePort)
+		}
+		return nil
+	}
+	return fmt.Errorf("connection %q is not registered", selected)
 }
 
 func mountProbeFixtureDir(t *testing.T) string {
@@ -334,7 +386,51 @@ func TestMountProbeConnection(t *testing.T) {
 	}
 }
 
+func TestMountProbeConnectionPort(t *testing.T) {
+	const connections = `[
+		{"Name":"probe-vm","URI":"ssh://core@127.0.0.1:53298/run/user/501/podman/podman.sock","Identity":"/private/ssh/key"},
+		{"Name":"probe-vm-root","URI":"ssh://root@[::1]:53298/run/podman/podman.sock"},
+		{"Name":"other","URI":"ssh://core@127.0.0.1:53299/run/user/501/podman/podman.sock"},
+		{"Name":"remote","URI":"ssh://core@example.com:53298/run/user/501/podman/podman.sock"},
+		{"Name":"tcp","URI":"tcp://127.0.0.1:53298"}
+	]`
+	for _, test := range []struct {
+		name string
+		want string
+	}{
+		{name: "probe-vm"},
+		{name: "probe-vm-root"},
+		{name: "other", want: "53299"},
+		{name: "remote", want: "local SSH"},
+		{name: "tcp", want: "local SSH"},
+		{name: "missing", want: "not registered"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			err := checkMountProbeConnectionPort(connections, test.name, 53298)
+			if test.want == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("connection check error = %v, want %q", err, test.want)
+			}
+		})
+	}
+}
+
 func runMountProbe(t *testing.T, dir string, args ...string) (string, error) {
+	t.Helper()
+	stdout, stderr, err := captureMountProbe(t, dir, args...)
+	t.Logf("podman %q: %v\nstdout:\n%s\nstderr:\n%s", args, err, stdout, stderr)
+	if exitErr, ok := err.(*exec.ExitError); ok {
+		exitErr.Stderr = stderr
+	}
+	return stdout, err
+}
+
+func captureMountProbe(t *testing.T, dir string, args ...string) (string, []byte, error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
@@ -344,12 +440,8 @@ func runMountProbe(t *testing.T, dir string, args ...string) (string, error) {
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	stdout, err := cmd.Output()
-	t.Logf("podman %q: %v\nstdout:\n%s\nstderr:\n%s", args, err, stdout, stderr.Bytes())
-	if exitErr, ok := err.(*exec.ExitError); ok {
-		exitErr.Stderr = stderr.Bytes()
-	}
 	if ctx.Err() != nil {
-		return string(stdout), ctx.Err()
+		err = ctx.Err()
 	}
-	return string(stdout), err
+	return string(stdout), stderr.Bytes(), err
 }
