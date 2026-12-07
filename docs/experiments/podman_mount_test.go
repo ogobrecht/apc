@@ -156,6 +156,11 @@ volumes = ["./child data:/probe/child:ro", "../sibling data:/probe/sibling:ro", 
 				guestSources = append(guestSources, path.Join(guestRoot, filepath.ToSlash(rel)))
 			}
 		}
+		connection, err := mountProbeConnection(machine, os.Getenv("CONTAINER_CONNECTION"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var sshUser string
 		if machine != "" {
 			t.Run("machine", func(t *testing.T) {
 				if _, err := runMountProbe(t, workingDir, "machine", "list", "--format", "{{.Name}} {{.VMType}}"); err != nil {
@@ -168,7 +173,23 @@ volumes = ["./child data:/probe/child:ro", "../sibling data:/probe/sibling:ro", 
 				if want := machine + " running"; strings.TrimSpace(state) != want {
 					t.Fatalf("machine inspect reported %q, want %q", state, want)
 				}
-				if _, err := runMountProbe(t, workingDir, "machine", "ssh", "--", machine, mountProbeGuestFilesystemCommand(guestRoot)); err != nil {
+				user := "root"
+				if connection == machine {
+					output, err := runMountProbe(t, workingDir, "machine", "inspect", "--format", "{{.SSHConfig.RemoteUsername}}", "--", machine)
+					if err != nil {
+						t.Fatalf("could not inspect the rootless SSH user for machine %q: %v", machine, err)
+					}
+					user = strings.TrimSpace(output)
+					if user == "" {
+						t.Fatalf("machine %q reported an empty rootless SSH user", machine)
+					}
+				}
+				sshUser = user
+				runSSH := func(t *testing.T, command string) (string, error) {
+					t.Helper()
+					return runMountProbe(t, workingDir, "machine", "ssh", "--username", sshUser, "--", machine, command)
+				}
+				if _, err := runSSH(t, mountProbeGuestFilesystemCommand(guestRoot)); err != nil {
 					t.Logf("could not identify the guest filesystem for %q: %v", guestRoot, err)
 				}
 				for i, mount := range mounts {
@@ -177,7 +198,7 @@ volumes = ["./child data:/probe/child:ro", "../sibling data:/probe/sibling:ro", 
 					}
 					t.Run(mount.name, func(t *testing.T) {
 						guestMarker := path.Join(guestSources[i], mount.markerFile)
-						stdout, err := runMountProbe(t, workingDir, "machine", "ssh", "--", machine, mountProbeGuestCommand(guestMarker))
+						stdout, err := runSSH(t, mountProbeGuestCommand(guestMarker))
 						want := "apc " + mount.name + " " + marker
 						if err != nil || stdout != want {
 							t.Fatalf("guest read %q, want %q (error: %v)", stdout, want, err)
@@ -190,12 +211,11 @@ volumes = ["./child data:/probe/child:ro", "../sibling data:/probe/sibling:ro", 
 			t.Log("container reads disabled; set APC_PODMAN_PROBE_IMAGE to a local BusyBox image to enable them")
 			return
 		}
-		connection, err := mountProbeConnection(machine, os.Getenv("CONTAINER_CONNECTION"))
-		if err != nil {
-			t.Fatal(err)
-		}
 		if machine != "" {
-			verifyMountProbeConnection(t, workingDir, machine, connection)
+			if sshUser == "" {
+				return
+			}
+			verifyMountProbeConnection(t, workingDir, machine, connection, sshUser)
 		}
 		runBackend := func(t *testing.T, args ...string) (string, error) {
 			t.Helper()
@@ -257,7 +277,7 @@ func mountProbeConnection(machine, selected string) (string, error) {
 	}
 }
 
-func verifyMountProbeConnection(t *testing.T, dir, machine, connection string) {
+func verifyMountProbeConnection(t *testing.T, dir, machine, connection, user string) {
 	t.Helper()
 	output, err := runMountProbe(t, dir, "machine", "inspect", "--format", "{{.SSHConfig.Port}}", "--", machine)
 	if err != nil {
@@ -272,13 +292,13 @@ func verifyMountProbeConnection(t *testing.T, dir, machine, connection string) {
 	if err != nil {
 		t.Fatalf("could not list Podman connections: %v", err)
 	}
-	if err := checkMountProbeConnectionPort(connections, connection, int(port)); err != nil {
+	if err := checkMountProbeConnection(connections, connection, user, int(port)); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("connection %q matches machine %q on local SSH port %d", connection, machine, port)
+	t.Logf("connection %q matches the SSH user and local port %d for machine %q", connection, port, machine)
 }
 
-func checkMountProbeConnectionPort(output, selected string, machinePort int) error {
+func checkMountProbeConnection(output, selected, user string, machinePort int) error {
 	var connections []struct{ Name, URI string }
 	if err := json.Unmarshal([]byte(output), &connections); err != nil {
 		return fmt.Errorf("could not decode Podman connections")
@@ -297,6 +317,9 @@ func checkMountProbeConnectionPort(output, selected string, machinePort int) err
 		}
 		if endpoint.Port() != strconv.Itoa(machinePort) {
 			return fmt.Errorf("connection %q uses SSH port %q, want machine port %d", selected, endpoint.Port(), machinePort)
+		}
+		if endpoint.User.Username() != user {
+			return fmt.Errorf("connection %q uses a different SSH user from the machine probe", selected)
 		}
 		return nil
 	}
@@ -386,27 +409,29 @@ func TestMountProbeConnection(t *testing.T) {
 	}
 }
 
-func TestMountProbeConnectionPort(t *testing.T) {
+func TestCheckMountProbeConnection(t *testing.T) {
 	const connections = `[
 		{"Name":"probe-vm","URI":"ssh://core@127.0.0.1:53298/run/user/501/podman/podman.sock","Identity":"/private/ssh/key"},
 		{"Name":"probe-vm-root","URI":"ssh://root@[::1]:53298/run/podman/podman.sock"},
 		{"Name":"other","URI":"ssh://core@127.0.0.1:53299/run/user/501/podman/podman.sock"},
+		{"Name":"no-user","URI":"ssh://127.0.0.1:53298/run/user/501/podman/podman.sock"},
 		{"Name":"remote","URI":"ssh://core@example.com:53298/run/user/501/podman/podman.sock"},
 		{"Name":"tcp","URI":"tcp://127.0.0.1:53298"}
 	]`
 	for _, test := range []struct {
-		name string
-		want string
+		name, user, want string
 	}{
-		{name: "probe-vm"},
-		{name: "probe-vm-root"},
-		{name: "other", want: "53299"},
-		{name: "remote", want: "local SSH"},
-		{name: "tcp", want: "local SSH"},
-		{name: "missing", want: "not registered"},
+		{name: "probe-vm", user: "core"},
+		{name: "probe-vm-root", user: "root"},
+		{name: "probe-vm-root", user: "core", want: "different SSH user"},
+		{name: "no-user", user: "core", want: "different SSH user"},
+		{name: "other", user: "core", want: "53299"},
+		{name: "remote", user: "core", want: "local SSH"},
+		{name: "tcp", user: "core", want: "local SSH"},
+		{name: "missing", user: "core", want: "not registered"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			err := checkMountProbeConnectionPort(connections, test.name, 53298)
+			err := checkMountProbeConnection(connections, test.name, test.user, 53298)
 			if test.want == "" {
 				if err != nil {
 					t.Fatal(err)
