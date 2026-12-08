@@ -169,6 +169,33 @@ func TestStateLockRejectsHardLinkToLiveOwner(t *testing.T) {
 	}
 }
 
+func TestStateWriterCannotPublishThroughReplacedLock(t *testing.T) {
+	dir := t.TempDir()
+	first := initialize(t, dir)
+	statePath := filepath.Join(dir, stateDir, stateFile)
+	var published []byte
+	err := WithLock(t.Context(), dir, func(locked *Locked) error {
+		// Moving the lock aside leaves this callback holding the old file.
+		if err := locked.dir.Rename(lockFile, lockFile+".old"); err != nil {
+			t.Fatal(err)
+		}
+		peer := startPeer(t, "update", dir, "peer")
+		peer.goAhead(t)
+		peer.wait(t)
+
+		var err error
+		published, err = os.ReadFile(statePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return locked.Publish(first.Records)
+	})
+	assertStateDiagnostic(t, err, "lock file changed")
+	if got, err := os.ReadFile(statePath); err != nil || !bytes.Equal(got, published) {
+		t.Fatalf("stale writer changed the peer's snapshot: %s, %v", got, err)
+	}
+}
+
 func TestInterruptedStatePublication(t *testing.T) {
 	for _, tt := range []struct {
 		mode string

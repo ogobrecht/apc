@@ -50,19 +50,11 @@ func WithLock(ctx context.Context, configDir string, fn func(*Locked) error) err
 	if err := waitForLock(waitCtx, file); err != nil {
 		return lockError(path, err)
 	}
-	entry, err := dir.Lstat(lockFile)
-	if err != nil {
-		return lockError(path, err)
-	}
-	if !entry.Mode().IsRegular() || !os.SameFile(info, entry) {
-		return lockError(path, errors.New("lock file changed during acquisition"))
-	}
-	// An alias could have been added while we waited.
-	if err := checkOpenedFile(file, entry); err != nil {
+	if err := checkLockFile(dir, file); err != nil {
 		return lockError(path, err)
 	}
 
-	locked := &Locked{ctx: ctx, dir: dir}
+	locked := &Locked{ctx: ctx, dir: dir, lock: file}
 	if _, err := locked.Read(); err != nil && !errors.Is(err, ErrMissing) {
 		return err
 	}
@@ -70,6 +62,24 @@ func WithLock(ctx context.Context, configDir string, fn func(*Locked) error) err
 		return lockError(path, err)
 	}
 	return fn(locked)
+}
+
+func checkLockFile(dir *os.Root, file *os.File) error {
+	entry, err := dir.Lstat(lockFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("lock file changed: %w", err)
+	}
+	if err != nil {
+		return err
+	}
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	if !entry.Mode().IsRegular() || !os.SameFile(info, entry) {
+		return errors.New("lock file changed")
+	}
+	return checkOpenedFile(file, info)
 }
 
 func waitForLock(ctx context.Context, file *os.File) error {

@@ -249,8 +249,9 @@ func stateError(path string, err error) error {
 // Locked offers state operations for the duration of a WithLock callback.
 // Use it serially and only within that callback.
 type Locked struct {
-	ctx context.Context
-	dir *os.Root
+	ctx  context.Context
+	dir  *os.Root
+	lock *os.File
 }
 
 // Read returns the latest snapshot under the state lock.
@@ -332,6 +333,9 @@ func (l *Locked) writeSnapshot(snapshot Snapshot, replace func(*os.Root, string,
 	}
 	if err := errors.Join(err, file.Close()); err != nil {
 		return fmt.Errorf("stage snapshot: %w", err)
+	}
+	if err := checkLockFile(l.dir, l.lock); err != nil {
+		return err
 	}
 	if err := l.ctx.Err(); err != nil {
 		return err
