@@ -114,6 +114,8 @@ The snapshot change regression covers a snapshot appearing during initialization
 
 The snapshot content regression changes the version in place while preserving the original file size and restoring its modification time. The writer detects the changed bytes and preserves the unsupported snapshot. With this regression, the state suite passed five runs each on overlay, tmpfs, and virtiofs with Go 1.27.4 and no skips. The macOS arm64 and Windows amd64 state test binaries cross-compiled.
 
+The state directory open regression replaces the inspected entry with a different directory or a relative symlink to the displaced original. APC rejects both changes before returning the open state directory for a read or a lock acquisition. The state suite passed five runs each on Linux overlay, tmpfs, and the workspace VirtioFS mount with Go 1.27.4 and no skips. The macOS arm64 and Windows amd64 state test binaries cross-compiled.
+
 The Unix implementation uses nonblocking `flock`, and the Windows implementation uses a nonblocking exclusive `LockFileEx` byte-range lock. Publication uses Go's directory-relative `os.Root.Rename`. On Windows, Go attempts replacement with POSIX semantics, which allows existing reader handles to continue reading the previous file. Native verification of that behavior remains pending. [LockFileEx](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-lockfileex) · [Windows rename semantics](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_rename_information)
 
 ### XFS and cross-boundary VirtioFS

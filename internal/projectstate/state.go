@@ -74,7 +74,41 @@ func openStateDir(project *os.Root, create bool) (*os.Root, error) {
 	if !info.IsDir() {
 		return nil, errors.New(".apc must be a directory entry in the project")
 	}
-	return project.OpenRoot(stateDir)
+	return openStateDirEntry(project, info)
+}
+
+func openStateDirEntry(project *os.Root, observed os.FileInfo) (*os.Root, error) {
+	dir, err := project.OpenRoot(stateDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("state directory changed: %w", err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := checkStateDir(project, dir, observed); err != nil {
+		dir.Close()
+		return nil, err
+	}
+	return dir, nil
+}
+
+func checkStateDir(project, dir *os.Root, observed os.FileInfo) error {
+	// Lstat rejects a symlink even when it points to the original directory.
+	entry, err := project.Lstat(stateDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("state directory changed: %w", err)
+	}
+	if err != nil {
+		return err
+	}
+	info, err := dir.Stat(".")
+	if err != nil {
+		return err
+	}
+	if !entry.IsDir() || !os.SameFile(info, entry) || (observed != nil && !os.SameFile(info, observed)) {
+		return errors.New("state directory changed")
+	}
+	return nil
 }
 
 type snapshotFile struct {

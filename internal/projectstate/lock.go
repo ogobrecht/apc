@@ -69,19 +69,8 @@ func WithLock(ctx context.Context, configDir string, fn func(*Locked) error) err
 }
 
 func (l *Locked) checkLock() error {
-	entry, err := l.project.Lstat(stateDir)
-	if errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("state directory changed: %w", err)
-	}
-	if err != nil {
+	if err := checkStateDir(l.project, l.dir, nil); err != nil {
 		return err
-	}
-	info, err := l.dir.Stat(".")
-	if err != nil {
-		return err
-	}
-	if !entry.IsDir() || !os.SameFile(info, entry) {
-		return errors.New("state directory changed")
 	}
 	return checkLockFile(l.dir, l.lock)
 }

@@ -222,6 +222,43 @@ func TestStatePathMustBeRegularAndUnaliased(t *testing.T) {
 	})
 }
 
+func TestOpenStateDirRejectsReplacementAfterInspection(t *testing.T) {
+	for _, replacement := range []string{"directory", "symlink to original"} {
+		t.Run(replacement, func(t *testing.T) {
+			dir := t.TempDir()
+			initialize(t, dir)
+			project, err := os.OpenRoot(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer project.Close()
+			observed, err := project.Lstat(stateDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			displaced := stateDir + ".old"
+			if err := project.Rename(stateDir, displaced); err != nil {
+				t.Fatal(err)
+			}
+			if replacement == "directory" {
+				if err := project.Mkdir(stateDir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.Symlink(displaced, filepath.Join(dir, stateDir)); err != nil {
+				t.Skipf("directory symlink unavailable: %v", err)
+			}
+
+			opened, err := openStateDirEntry(project, observed)
+			if opened != nil {
+				opened.Close()
+			}
+			if err == nil || !strings.Contains(err.Error(), "state directory changed") {
+				t.Fatalf("opening replaced state directory = %v, want state directory changed", err)
+			}
+		})
+	}
+}
+
 func TestFailedPublicationPreservesSnapshot(t *testing.T) {
 	dir := t.TempDir()
 	first := initialize(t, dir)
