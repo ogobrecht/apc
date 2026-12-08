@@ -221,6 +221,39 @@ func TestFailedPublicationPreservesSnapshot(t *testing.T) {
 	}
 }
 
+func TestInvalidRecordKeysPreserveSnapshot(t *testing.T) {
+	for _, category := range []string{"ownership", "recovery"} {
+		t.Run(category, func(t *testing.T) {
+			dir := t.TempDir()
+			first := initialize(t, dir)
+			path := filepath.Join(dir, stateDir, stateFile)
+			before, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// encoding/json replaces invalid key bytes with U+FFFD, colliding
+			// with the explicitly named record.
+			entries := map[string]json.RawMessage{"\xff": []byte(`true`), "\uFFFD": []byte(`false`)}
+			var records Records
+			if category == "ownership" {
+				records.Ownership = entries
+			} else {
+				records.Recovery = entries
+			}
+			err = WithLock(t.Context(), dir, func(locked *Locked) error {
+				return locked.Publish(records)
+			})
+			assertStateDiagnostic(t, err, category+" record keys must be valid UTF-8")
+			if after, err := os.ReadFile(path); err != nil || string(after) != string(before) {
+				t.Fatalf("published state changed: %q, %v", after, err)
+			}
+			if got, err := Read(dir); err != nil || got.ID != first.ID {
+				t.Fatalf("read = %q, %v; want %q", got.ID, err, first.ID)
+			}
+		})
+	}
+}
+
 func TestPrecancelledAcquisitionCreatesNothing(t *testing.T) {
 	dir := t.TempDir()
 	ctx, cancel := context.WithCancel(t.Context())

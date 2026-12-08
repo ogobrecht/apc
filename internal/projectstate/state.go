@@ -263,6 +263,12 @@ func (l *Locked) writeSnapshot(snapshot Snapshot, replace func(*os.Root, string,
 	if err := l.ctx.Err(); err != nil {
 		return err
 	}
+	if err := validateRecordKeys("ownership", snapshot.Ownership); err != nil {
+		return err
+	}
+	if err := validateRecordKeys("recovery", snapshot.Recovery); err != nil {
+		return err
+	}
 	data, err := json.Marshal(struct {
 		Version int `json:"version"`
 		Snapshot
@@ -287,4 +293,15 @@ func (l *Locked) writeSnapshot(snapshot Snapshot, replace func(*os.Root, string,
 		return err
 	}
 	return replace(l.dir, staged, stateFile)
+}
+
+func validateRecordKeys(category string, records map[string]json.RawMessage) error {
+	for key := range records {
+		// encoding/json substitutes invalid UTF-8 bytes, which can change or
+		// collide with another record key.
+		if !utf8.ValidString(key) {
+			return fmt.Errorf("%s record keys must be valid UTF-8", category)
+		}
+	}
+	return nil
 }

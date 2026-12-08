@@ -54,6 +54,20 @@ TMPDIR=/path/on/test/volume GOTMPDIR=/tmp go test -count=5 -timeout=90s ./intern
 
 In PowerShell, set `$env:TMP` to a directory on the test volume and run `go test -count=5 -timeout=90s ./internal/projectstate`. Record the Go version, OS, filesystem, and any skipped link cases.
 
+To check locking between a Unix host and guest, build the test binary for each OS and architecture with `go test -c -o /tmp/projectstate.test ./internal/projectstate`. Keep each binary on a volume that allows execution. In each shell, set `project` to its local path to the same disposable project directory on the share. In the first environment, hold the lock and wait for `ready`.
+
+```sh
+(printf g; cat) | /tmp/projectstate.test -test.run='^TestStatePeer$' -- hold "$project" ''
+```
+
+While the holder is still running, try updating the project from the other environment.
+
+```sh
+printf g | /tmp/projectstate.test -test.run='^TestStatePeer$' -- update "$project" peer
+```
+
+The update should fail with a lock deadline after ten seconds and leave `.apc/state.json` absent. Interrupt the holder with `Ctrl+C` and retry the update. It should succeed and publish the `peer` ownership record in `.apc/state.json`. Repeat with the host and guest roles reversed, using a fresh disposable directory. Record the share provider, filesystem, and outcome in both directions.
+
 Five runs passed on each of overlay (`/tmp`), tmpfs (`/dev/shm`), and the workspace's virtiofs mount. All processes ran in the same arm64 Linux environment using Debian 12 userspace, kernel 6.12.13, and Go 1.27.4. The workspace run exercises guest processes using the share. Native APFS, XFS, and NTFS runs and locking between host and guest processes remain pending. The tests exercise process termination. Power-loss durability is outside this verification.
 
 The Unix implementation uses nonblocking `flock`, and the Windows implementation uses a nonblocking exclusive `LockFileEx` byte-range lock. Publication uses Go's directory-relative `os.Root.Rename`. On Windows, Go attempts replacement with POSIX semantics, which allows existing reader handles to continue reading the previous file. Native verification of that behavior remains pending. [LockFileEx](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-lockfileex) · [Windows rename semantics](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_rename_information)
