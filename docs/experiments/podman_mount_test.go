@@ -25,7 +25,30 @@ import (
 	"github.com/ogobrecht/apc/internal/config"
 )
 
+type mountProbeCase struct {
+	name, relative, source, target, markerFile string
+	missing                                    bool
+}
+
+func (m mountProbeCase) volume(source string) string {
+	return source + ":" + m.target + ":ro"
+}
+
+type mountProbeFixture struct {
+	root, projectDir, workingDir, marker string
+	mounts                               []mountProbeCase
+}
+
 func TestConfigRelativePodmanMounts(t *testing.T) {
+	fixture := newMountProbeFixture(t)
+	nativeVolumes := fixture.checkConfig(t)
+	t.Run("Podman", func(t *testing.T) {
+		fixture.checkPodman(t, nativeVolumes)
+	})
+}
+
+func newMountProbeFixture(t *testing.T) mountProbeFixture {
+	t.Helper()
 	root, err := filepath.EvalSymlinks(mountProbeFixtureDir(t))
 	if err != nil {
 		t.Fatal(err)
@@ -35,7 +58,7 @@ func TestConfigRelativePodmanMounts(t *testing.T) {
 	// resolution also fails for the ../ bind.
 	workingDir := filepath.Join(root, "invocation", "caller")
 	childSource := filepath.Join(projectDir, "child data")
-	parentSource := filepath.Join(root, "sibling data")
+	siblingSource := filepath.Join(root, "sibling data")
 	fileSource := filepath.Join(projectDir, "marker file")
 	linkMode := os.Getenv("APC_PODMAN_PROBE_SYMLINK")
 	childData := childSource
@@ -47,7 +70,7 @@ func TestConfigRelativePodmanMounts(t *testing.T) {
 		t.Fatal("APC_PODMAN_PROBE_SYMLINK must be relative or absolute")
 	}
 	marker := rand.Text()
-	for _, dir := range []string{workingDir, childData, parentSource} {
+	for _, dir := range []string{workingDir, childData, siblingSource} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -70,9 +93,9 @@ name = "mount-probe"
 image = "docker.io/library/busybox:1.37.0"
 volumes = ["./child data:/probe/child:ro", "../sibling data:/probe/sibling:ro", "./marker file:/probe/marker file:ro", "./missing data:/probe/missing:ro"]
 `,
-		filepath.Join(childData, "marker"):    "apc child " + marker,
-		filepath.Join(parentSource, "marker"): "apc sibling " + marker,
-		fileSource:                            "apc file " + marker,
+		filepath.Join(childData, "marker"):     "apc child " + marker,
+		filepath.Join(siblingSource, "marker"): "apc sibling " + marker,
+		fileSource:                             "apc file " + marker,
 	} {
 		if err := os.WriteFile(name, []byte(contents), 0o644); err != nil {
 			t.Fatal(err)
@@ -88,35 +111,56 @@ volumes = ["./child data:/probe/child:ro", "../sibling data:/probe/sibling:ro", 
 		}
 	}
 
+	return mountProbeFixture{
+		root:       root,
+		projectDir: projectDir,
+		workingDir: workingDir,
+		marker:     marker,
+		mounts: []mountProbeCase{
+			{
+				name: "child", relative: "./child data:/probe/child:ro",
+				source: childSource, target: "/probe/child", markerFile: "marker",
+			},
+			{
+				name: "sibling", relative: "../sibling data:/probe/sibling:ro",
+				source: siblingSource, target: "/probe/sibling", markerFile: "marker",
+			},
+			{
+				name: "file", relative: "./marker file:/probe/marker file:ro",
+				source: fileSource, target: "/probe/marker file",
+			},
+			{
+				name: "missing", relative: "./missing data:/probe/missing:ro",
+				source: filepath.Join(projectDir, "missing data"), target: "/probe/missing",
+				markerFile: "marker", missing: true,
+			},
+		},
+	}
+}
+
+func (f mountProbeFixture) checkConfig(t *testing.T) []string {
+	t.Helper()
 	project, err := config.Load(t.Context(), config.Options{
-		Directory: workingDir,
-		Path:      filepath.Join("..", "..", filepath.Base(projectDir), "apc.toml"),
+		Directory: f.workingDir,
+		Path:      filepath.Join("..", "..", filepath.Base(f.projectDir), "apc.toml"),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	mounts := []struct {
-		name, relative, source, target, markerFile string
-	}{
-		{"child", "./child data:/probe/child:ro", childSource, "/probe/child", "marker"},
-		{"sibling", "../sibling data:/probe/sibling:ro", parentSource, "/probe/sibling", "marker"},
-		{"file", "./marker file:/probe/marker file:ro", fileSource, "/probe/marker file", ""},
-		{"missing", "./missing data:/probe/missing:ro", filepath.Join(projectDir, "missing data"), "/probe/missing", "marker"},
+	volumes := project.Services["probe"].Volumes
+	if len(volumes) != len(f.mounts) {
+		t.Fatalf("got runtime volumes %q, want %d volumes", volumes, len(f.mounts))
 	}
-	service := project.Services["probe"]
-	if len(service.Volumes) != len(mounts) {
-		t.Fatalf("got runtime volumes %q, want %d volumes", service.Volumes, len(mounts))
-	}
-	t.Logf("host=%s/%s; config=%q; Podman working directory=%q", runtime.GOOS, runtime.GOARCH, project.Path, workingDir)
-	relative := make([]string, len(mounts))
-	for i, mount := range mounts {
+	t.Logf("host=%s/%s; config=%q; Podman working directory=%q", runtime.GOOS, runtime.GOARCH, project.Path, f.workingDir)
+	relative := make([]string, len(f.mounts))
+	for i, mount := range f.mounts {
 		relative[i] = mount.relative
-		if want := mount.source + ":" + mount.target + ":ro"; service.Volumes[i] != want {
-			t.Fatalf("resolved %q to %q, want %q", mount.relative, service.Volumes[i], want)
+		if want := mount.volume(mount.source); volumes[i] != want {
+			t.Fatalf("resolved %q to %q, want %q", mount.relative, volumes[i], want)
 		}
-		t.Logf("%q resolves to %q", mount.relative, service.Volumes[i])
+		t.Logf("%q resolves to %q", mount.relative, volumes[i])
 	}
-	data, err := os.ReadFile(filepath.Join(projectDir, "apc.json"))
+	data, err := os.ReadFile(filepath.Join(f.projectDir, "apc.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,140 +171,164 @@ volumes = ["./child data:/probe/child:ro", "../sibling data:/probe/sibling:ro", 
 	if got := exported.Services["probe"].Volumes; !slices.Equal(got, relative) {
 		t.Fatalf("exported volumes %q, want %q", got, relative)
 	}
+	return volumes
+}
 
-	t.Run("Podman", func(t *testing.T) {
-		image := os.Getenv("APC_PODMAN_PROBE_IMAGE")
-		machine := os.Getenv("APC_PODMAN_PROBE_MACHINE")
-		if image == "" && machine == "" {
-			t.Skip("set APC_PODMAN_PROBE_IMAGE for container reads or APC_PODMAN_PROBE_MACHINE for SSH reads")
+func (f mountProbeFixture) checkPodman(t *testing.T, nativeVolumes []string) {
+	t.Helper()
+	image := os.Getenv("APC_PODMAN_PROBE_IMAGE")
+	machine := os.Getenv("APC_PODMAN_PROBE_MACHINE")
+	if image == "" && machine == "" {
+		t.Skip("set APC_PODMAN_PROBE_IMAGE for container reads or APC_PODMAN_PROBE_MACHINE for SSH reads")
+	}
+	if _, err := exec.LookPath("podman"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runMountProbe(t, f.workingDir, "--version"); err != nil {
+		t.Fatalf("could not obtain the Podman client version: %v", err)
+	}
+
+	guestRoot, guestSources := f.guestPaths(t, machine)
+	connection, err := mountProbeConnection(machine, os.Getenv("CONTAINER_CONNECTION"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sshUser string
+	if machine != "" {
+		t.Run("machine", func(t *testing.T) {
+			sshUser = f.inspectMachineSSHUser(t, machine, connection)
+			f.checkGuestMarkers(t, machine, sshUser, guestRoot, guestSources)
+		})
+	}
+	if image == "" {
+		t.Log("container reads disabled; set APC_PODMAN_PROBE_IMAGE to a local BusyBox image to enable them")
+		return
+	}
+	// A failed marker read still allows container checks once the SSH user is known.
+	if machine != "" && sshUser == "" {
+		return
+	}
+	if machine != "" {
+		verifyMountProbeConnection(t, f.workingDir, machine, connection, sshUser)
+	}
+	runBackend := func(t *testing.T, args ...string) (string, error) {
+		t.Helper()
+		if connection != "" {
+			args = append([]string{"--connection=" + connection}, args...)
 		}
-		if _, err := exec.LookPath("podman"); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := runMountProbe(t, workingDir, "--version"); err != nil {
-			t.Fatalf("could not obtain the Podman client version: %v", err)
-		}
-		guestParent := os.Getenv("APC_PODMAN_PROBE_GUEST_UNDER")
-		var guestRoot string
-		var guestSources []string
-		if guestParent != "" || machine != "" {
-			if !path.IsAbs(guestParent) || os.Getenv("APC_PODMAN_PROBE_KEEP_UNDER") == "" {
-				t.Fatal("set APC_PODMAN_PROBE_GUEST_UNDER to the absolute guest path corresponding to APC_PODMAN_PROBE_KEEP_UNDER")
+		return runMountProbe(t, f.workingDir, args...)
+	}
+	if _, err := runBackend(t, "version"); err != nil {
+		t.Fatalf("could not obtain versions for the selected backend: %v", err)
+	}
+	if _, err := runBackend(t, "image", "inspect", "--format", "{{.Id}} {{.Digest}}", image); err != nil {
+		t.Fatalf("could not identify the local probe image: %v", err)
+	}
+
+	t.Run("native", func(t *testing.T) {
+		f.checkVolumes(t, runBackend, image, nativeVolumes)
+	})
+	if guestSources != nil {
+		t.Run("guest", func(t *testing.T) {
+			guestVolumes := make([]string, len(f.mounts))
+			for i, mount := range f.mounts {
+				guestVolumes[i] = mount.volume(guestSources[i])
 			}
-			guestRoot = path.Join(guestParent, filepath.Base(root))
-			for _, mount := range mounts {
-				rel, err := filepath.Rel(root, mount.source)
-				if err != nil {
-					t.Fatal(err)
-				}
-				guestSources = append(guestSources, path.Join(guestRoot, filepath.ToSlash(rel)))
-			}
-		}
-		connection, err := mountProbeConnection(machine, os.Getenv("CONTAINER_CONNECTION"))
+			f.checkVolumes(t, runBackend, image, guestVolumes)
+		})
+	}
+}
+
+func (f mountProbeFixture) guestPaths(t *testing.T, machine string) (string, []string) {
+	t.Helper()
+	guestParent := os.Getenv("APC_PODMAN_PROBE_GUEST_UNDER")
+	if guestParent == "" && machine == "" {
+		return "", nil
+	}
+	if !path.IsAbs(guestParent) || os.Getenv("APC_PODMAN_PROBE_KEEP_UNDER") == "" {
+		t.Fatal("set APC_PODMAN_PROBE_GUEST_UNDER to the absolute guest path corresponding to APC_PODMAN_PROBE_KEEP_UNDER")
+	}
+	guestRoot := path.Join(guestParent, filepath.Base(f.root))
+	guestSources := make([]string, len(f.mounts))
+	for i, mount := range f.mounts {
+		relative, err := filepath.Rel(f.root, mount.source)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var sshUser string
-		if machine != "" {
-			t.Run("machine", func(t *testing.T) {
-				if _, err := runMountProbe(t, workingDir, "machine", "list", "--format", "{{.Name}} {{.VMType}}"); err != nil {
-					t.Errorf("could not list machine providers: %v", err)
-				}
-				state, err := runMountProbe(t, workingDir, "machine", "inspect", "--format", "{{.Name}} {{.State}}", "--", machine)
-				if err != nil {
-					t.Fatalf("could not inspect machine %q: %v", machine, err)
-				}
-				if want := machine + " running"; strings.TrimSpace(state) != want {
-					t.Fatalf("machine inspect reported %q, want %q", state, want)
-				}
-				user := "root"
-				if connection == machine {
-					output, err := runMountProbe(t, workingDir, "machine", "inspect", "--format", "{{.SSHConfig.RemoteUsername}}", "--", machine)
-					if err != nil {
-						t.Fatalf("could not inspect the rootless SSH user for machine %q: %v", machine, err)
-					}
-					user = strings.TrimSpace(output)
-					if user == "" {
-						t.Fatalf("machine %q reported an empty rootless SSH user", machine)
-					}
-				}
-				sshUser = user
-				runSSH := func(t *testing.T, command string) (string, error) {
-					t.Helper()
-					return runMountProbe(t, workingDir, "machine", "ssh", "--username", sshUser, "--", machine, command)
-				}
-				if _, err := runSSH(t, mountProbeGuestFilesystemCommand(guestRoot)); err != nil {
-					t.Logf("could not identify the guest filesystem for %q: %v", guestRoot, err)
-				}
-				for i, mount := range mounts {
-					if mount.name == "missing" {
-						continue
-					}
-					t.Run(mount.name, func(t *testing.T) {
-						guestMarker := path.Join(guestSources[i], mount.markerFile)
-						stdout, err := runSSH(t, mountProbeGuestCommand(guestMarker))
-						want := "apc " + mount.name + " " + marker
-						if err != nil || stdout != want {
-							t.Fatalf("guest read %q, want %q (error: %v)", stdout, want, err)
-						}
-					})
-				}
-			})
+		guestSources[i] = path.Join(guestRoot, filepath.ToSlash(relative))
+	}
+	return guestRoot, guestSources
+}
+
+func (f mountProbeFixture) inspectMachineSSHUser(t *testing.T, machine, connection string) string {
+	t.Helper()
+	if _, err := runMountProbe(t, f.workingDir, "machine", "list", "--format", "{{.Name}} {{.VMType}}"); err != nil {
+		t.Errorf("could not list machine providers: %v", err)
+	}
+	state, err := runMountProbe(t, f.workingDir, "machine", "inspect", "--format", "{{.Name}} {{.State}}", "--", machine)
+	if err != nil {
+		t.Fatalf("could not inspect machine %q: %v", machine, err)
+	}
+	if want := machine + " running"; strings.TrimSpace(state) != want {
+		t.Fatalf("machine inspect reported %q, want %q", state, want)
+	}
+	if connection != machine {
+		return "root"
+	}
+	output, err := runMountProbe(t, f.workingDir, "machine", "inspect", "--format", "{{.SSHConfig.RemoteUsername}}", "--", machine)
+	if err != nil {
+		t.Fatalf("could not inspect the rootless SSH user for machine %q: %v", machine, err)
+	}
+	user := strings.TrimSpace(output)
+	if user == "" {
+		t.Fatalf("machine %q reported an empty rootless SSH user", machine)
+	}
+	return user
+}
+
+func (f mountProbeFixture) checkGuestMarkers(t *testing.T, machine, user, guestRoot string, guestSources []string) {
+	t.Helper()
+	runSSH := func(t *testing.T, command string) (string, error) {
+		t.Helper()
+		return runMountProbe(t, f.workingDir, "machine", "ssh", "--username", user, "--", machine, command)
+	}
+	if _, err := runSSH(t, mountProbeGuestFilesystemCommand(guestRoot)); err != nil {
+		t.Logf("could not identify the guest filesystem for %q: %v", guestRoot, err)
+	}
+	for i, mount := range f.mounts {
+		if mount.missing {
+			continue
 		}
-		if image == "" {
-			t.Log("container reads disabled; set APC_PODMAN_PROBE_IMAGE to a local BusyBox image to enable them")
-			return
-		}
-		if machine != "" {
-			if sshUser == "" {
+		t.Run(mount.name, func(t *testing.T) {
+			guestMarker := path.Join(guestSources[i], mount.markerFile)
+			stdout, err := runSSH(t, mountProbeGuestCommand(guestMarker))
+			want := "apc " + mount.name + " " + f.marker
+			if err != nil || stdout != want {
+				t.Fatalf("guest read %q, want %q (error: %v)", stdout, want, err)
+			}
+		})
+	}
+}
+
+func (f mountProbeFixture) checkVolumes(t *testing.T, runBackend func(*testing.T, ...string) (string, error), image string, volumes []string) {
+	t.Helper()
+	for i, mount := range f.mounts {
+		t.Run(mount.name, func(t *testing.T) {
+			volume := volumes[i]
+			markerPath := path.Join(mount.target, mount.markerFile)
+			stdout, err := runBackend(t, mountProbeArgs(image, volume, markerPath)...)
+			if mount.missing {
+				if !reportsMissingMountSource(err, filepath.Base(mount.source)) {
+					t.Fatalf("want exit 125 with a missing-source diagnostic for %q, got %v", volume, err)
+				}
 				return
 			}
-			verifyMountProbeConnection(t, workingDir, machine, connection, sshUser)
-		}
-		runBackend := func(t *testing.T, args ...string) (string, error) {
-			t.Helper()
-			if connection != "" {
-				args = append([]string{"--connection=" + connection}, args...)
+			want := "apc " + mount.name + " " + f.marker
+			if err != nil || stdout != want {
+				t.Fatalf("container read %q, want %q (error: %v)", stdout, want, err)
 			}
-			return runMountProbe(t, workingDir, args...)
-		}
-		if _, err := runBackend(t, "version"); err != nil {
-			t.Fatalf("could not obtain versions for the selected backend: %v", err)
-		}
-		if _, err := runBackend(t, "image", "inspect", "--format", "{{.Id}} {{.Digest}}", image); err != nil {
-			t.Fatalf("could not identify the local probe image: %v", err)
-		}
-		checkVolumes := func(t *testing.T, volumes []string) {
-			for i, mount := range mounts {
-				t.Run(mount.name, func(t *testing.T) {
-					markerPath := path.Join(mount.target, mount.markerFile)
-					stdout, err := runBackend(t, mountProbeArgs(image, volumes[i], markerPath)...)
-					if mount.name == "missing" {
-						if !reportsMissingMountSource(err, filepath.Base(mount.source)) {
-							t.Fatalf("want exit 125 with a missing-source diagnostic for %q, got %v", volumes[i], err)
-						}
-						return
-					}
-					want := "apc " + mount.name + " " + marker
-					if err != nil || stdout != want {
-						t.Fatalf("container read %q, want %q (error: %v)", stdout, want, err)
-					}
-				})
-			}
-		}
-		t.Run("native", func(t *testing.T) {
-			checkVolumes(t, service.Volumes)
 		})
-		if guestSources != nil {
-			t.Run("guest", func(t *testing.T) {
-				guestVolumes := make([]string, len(mounts))
-				for i, mount := range mounts {
-					guestVolumes[i] = guestSources[i] + ":" + mount.target + ":ro"
-				}
-				checkVolumes(t, guestVolumes)
-			})
-		}
-	})
+	}
 }
 
 func mountProbeConnection(machine, selected string) (string, error) {
