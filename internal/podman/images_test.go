@@ -1,0 +1,95 @@
+package podman
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+func TestImageExists(t *testing.T) {
+	const reference = "example.org/web:latest"
+	for _, tc := range []struct {
+		name     string
+		exitCode int
+		want     bool
+	}{
+		{name: "present", want: true},
+		{name: "missing", exitCode: 1},
+		{name: "storage failure", exitCode: 125},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cli := fixtureCLI(t, tc.exitCode, "image", "exists", "--", reference)
+			exists, err := cli.ImageExists(t.Context(), reference)
+			if tc.exitCode == 125 {
+				var exitErr *exec.ExitError
+				if !errors.As(err, &exitErr) || exitErr.ExitCode() != 125 ||
+					!strings.Contains(err.Error(), "fixture diagnostic") || !strings.Contains(err.Error(), reference) {
+					t.Fatalf("ImageExists error = %v, want exit 125 with reference and stderr", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if exists != tc.want {
+				t.Errorf("exists = %v, want %v", exists, tc.want)
+			}
+		})
+	}
+}
+
+func TestPullImage(t *testing.T) {
+	t.Run("always", func(t *testing.T) {
+		const reference = "example.org/web:latest"
+		cli := fixtureCLI(t, 0, "pull", "--policy=always", "--", reference)
+		if err := cli.PullImage(t.Context(), reference, PullAlways); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("missing policy failure", func(t *testing.T) {
+		const reference = "example.org/web:latest"
+		cli := fixtureCLI(t, 125, "pull", "--policy=missing", "--", reference)
+		err := cli.PullImage(t.Context(), reference, PullMissing)
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 125 || !strings.Contains(err.Error(), "fixture diagnostic") {
+			t.Fatalf("PullImage error = %v, want exit 125 with stderr", err)
+		}
+	})
+	t.Run("canceled", func(t *testing.T) {
+		const reference = "example.org/web:latest"
+		cli := fixtureCLI(t, 0, "pull", "--policy=always", "--", reference)
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if err := cli.PullImage(ctx, reference, PullAlways); !errors.Is(err, context.Canceled) {
+			t.Fatalf("PullImage error = %v, want context cancellation", err)
+		}
+	})
+}
+
+func fixtureCLI(t *testing.T, exitCode int, wantArgs ...string) CLI {
+	t.Helper()
+	return CLI{command: func(ctx context.Context, args ...string) *exec.Cmd {
+		t.Helper()
+		if !slices.Equal(args, wantArgs) {
+			t.Fatalf("Podman args = %q, want %q", args, wantArgs)
+		}
+		return exec.CommandContext(ctx, os.Args[0], "-test.run=^TestPodmanProcessFixture$", "--", strconv.Itoa(exitCode))
+	}}
+}
+
+func TestPodmanProcessFixture(t *testing.T) {
+	args := os.Args
+	if len(args) < 3 || args[len(args)-2] != "--" {
+		return
+	}
+	code, err := strconv.Atoi(args[len(args)-1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Fprintln(os.Stderr, "fixture diagnostic")
+	os.Exit(code)
+}
