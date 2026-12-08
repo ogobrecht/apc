@@ -43,20 +43,21 @@ type Snapshot struct {
 
 // Read reads the last complete snapshot without locking or creating files.
 func Read(configDir string) (Snapshot, error) {
-	dir, err := openStateDir(configDir, false)
+	path := filepath.Join(configDir, stateDir, stateFile)
+	project, err := os.OpenRoot(configDir)
 	if err != nil {
-		return Snapshot{}, stateError(filepath.Join(configDir, stateDir, stateFile), err)
+		return Snapshot{}, stateError(path, err)
+	}
+	defer project.Close()
+	dir, err := openStateDir(project, false)
+	if err != nil {
+		return Snapshot{}, stateError(path, err)
 	}
 	defer dir.Close()
 	return read(dir)
 }
 
-func openStateDir(configDir string, create bool) (*os.Root, error) {
-	project, err := os.OpenRoot(configDir)
-	if err != nil {
-		return nil, err
-	}
-	defer project.Close()
+func openStateDir(project *os.Root, create bool) (*os.Root, error) {
 	if create {
 		if err := project.Mkdir(stateDir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 			return nil, err
@@ -249,13 +250,17 @@ func stateError(path string, err error) error {
 // Locked offers state operations for the duration of a WithLock callback.
 // Use it serially and only within that callback.
 type Locked struct {
-	ctx  context.Context
-	dir  *os.Root
-	lock *os.File
+	ctx     context.Context
+	project *os.Root
+	dir     *os.Root
+	lock    *os.File
 }
 
 // Read returns the latest snapshot under the state lock.
 func (l *Locked) Read() (Snapshot, error) {
+	if err := l.checkLock(); err != nil {
+		return Snapshot{}, stateError(filepath.Join(l.dir.Name(), stateFile), err)
+	}
 	return read(l.dir)
 }
 
@@ -334,7 +339,7 @@ func (l *Locked) writeSnapshot(snapshot Snapshot, replace func(*os.Root, string,
 	if err := errors.Join(err, file.Close()); err != nil {
 		return fmt.Errorf("stage snapshot: %w", err)
 	}
-	if err := checkLockFile(l.dir, l.lock); err != nil {
+	if err := l.checkLock(); err != nil {
 		return err
 	}
 	if err := l.ctx.Err(); err != nil {

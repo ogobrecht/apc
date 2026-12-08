@@ -27,7 +27,12 @@ func WithLock(ctx context.Context, configDir string, fn func(*Locked) error) err
 		return lockError(path, err)
 	}
 
-	dir, err := openStateDir(configDir, true)
+	project, err := os.OpenRoot(configDir)
+	if err != nil {
+		return lockError(path, err)
+	}
+	defer project.Close()
+	dir, err := openStateDir(project, true)
 	if err != nil {
 		return lockError(path, err)
 	}
@@ -50,18 +55,35 @@ func WithLock(ctx context.Context, configDir string, fn func(*Locked) error) err
 	if err := waitForLock(waitCtx, file); err != nil {
 		return lockError(path, err)
 	}
-	if err := checkLockFile(dir, file); err != nil {
+	locked := &Locked{ctx: ctx, project: project, dir: dir, lock: file}
+	if err := locked.checkLock(); err != nil {
 		return lockError(path, err)
 	}
-
-	locked := &Locked{ctx: ctx, dir: dir, lock: file}
-	if _, err := locked.Read(); err != nil && !errors.Is(err, ErrMissing) {
+	if _, err := read(dir); err != nil && !errors.Is(err, ErrMissing) {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return lockError(path, err)
 	}
 	return fn(locked)
+}
+
+func (l *Locked) checkLock() error {
+	entry, err := l.project.Lstat(stateDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("state directory changed: %w", err)
+	}
+	if err != nil {
+		return err
+	}
+	info, err := l.dir.Stat(".")
+	if err != nil {
+		return err
+	}
+	if !entry.IsDir() || !os.SameFile(info, entry) {
+		return errors.New("state directory changed")
+	}
+	return checkLockFile(l.dir, l.lock)
 }
 
 func checkLockFile(dir *os.Root, file *os.File) error {

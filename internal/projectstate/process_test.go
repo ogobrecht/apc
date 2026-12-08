@@ -196,6 +196,43 @@ func TestStateWriterCannotPublishThroughReplacedLock(t *testing.T) {
 	}
 }
 
+func TestStateWriterCannotPublishThroughReplacedDirectory(t *testing.T) {
+	dir := t.TempDir()
+	first := initialize(t, dir)
+	statePath := filepath.Join(dir, stateDir, stateFile)
+	original, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var published []byte
+	err = WithLock(t.Context(), dir, func(locked *Locked) error {
+		if err := locked.project.Rename(stateDir, stateDir+".old"); err != nil {
+			t.Fatal(err)
+		}
+		peer := startPeer(t, "update", dir, "peer")
+		peer.goAhead(t)
+		peer.wait(t)
+
+		var err error
+		published, err = os.ReadFile(statePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = locked.Initialize()
+		assertStateDiagnostic(t, err, "state directory changed")
+		// Exercise the final guard with the identity read before displacement.
+		first.Recovery = map[string]json.RawMessage{"downloads": json.RawMessage(pendingRecord)}
+		return locked.write(first, (*os.Root).Rename)
+	})
+	assertStateDiagnostic(t, err, "state directory changed")
+	if got, err := os.ReadFile(statePath); err != nil || !bytes.Equal(got, published) {
+		t.Fatalf("stale writer changed the peer's snapshot: %s, %v", got, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, stateDir+".old", stateFile)); err != nil || !bytes.Equal(got, original) {
+		t.Fatalf("stale writer changed the snapshot in the displaced directory: %s, %v", got, err)
+	}
+}
+
 func TestInterruptedStatePublication(t *testing.T) {
 	for _, tt := range []struct {
 		mode string
@@ -214,12 +251,12 @@ func TestInterruptedStatePublication(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			root, err := openStateDir(dir, false)
+			project, err := os.OpenRoot(dir)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer root.Close()
-			previous, err := root.Open(stateFile)
+			defer project.Close()
+			previous, err := project.Open(filepath.Join(stateDir, stateFile))
 			if err != nil {
 				t.Fatal(err)
 			}
