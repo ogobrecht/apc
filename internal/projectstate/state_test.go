@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestIdentityPersistsAcrossMove(t *testing.T) {
@@ -289,6 +290,39 @@ func TestPublicationPreservesSnapshotChangedSinceRead(t *testing.T) {
 			assertStateDiagnostic(t, err, "snapshot changed")
 		})
 	}
+}
+
+func TestPublicationPreservesSameSizeEditWithRestoredModTime(t *testing.T) {
+	dir := t.TempDir()
+	initialize(t, dir)
+	path := filepath.Join(dir, stateDir, stateFile)
+	stamp := time.Unix(1_700_000_000, 0)
+	if err := os.Chtimes(path, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := strings.Replace(string(data), `"version":1`, `"version":2`, 1)
+	if replacement == string(data) {
+		t.Fatal("fixture is missing version 1")
+	}
+	err = WithLock(t.Context(), dir, func(locked *Locked) error {
+		pending, previous, err := locked.read()
+		if err != nil {
+			return err
+		}
+		writeFile(t, path, replacement)
+		if err := os.Chtimes(path, stamp, stamp); err != nil {
+			return err
+		}
+		return locked.write(pending, previous, (*os.Root).Rename)
+	})
+	if data, readErr := os.ReadFile(path); readErr != nil || string(data) != replacement {
+		t.Fatalf("changed snapshot was overwritten: %q, %v", data, readErr)
+	}
+	assertStateDiagnostic(t, err, "snapshot changed")
 }
 
 func TestInvalidRecordKeysPreserveSnapshot(t *testing.T) {

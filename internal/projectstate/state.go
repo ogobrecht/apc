@@ -77,38 +77,47 @@ func openStateDir(project *os.Root, create bool) (*os.Root, error) {
 	return project.OpenRoot(stateDir)
 }
 
-func read(dir *os.Root) (Snapshot, os.FileInfo, error) {
-	snapshot, info, err := readSnapshot(dir)
-	if err != nil {
-		return Snapshot{}, nil, stateError(filepath.Join(dir.Name(), stateFile), err)
-	}
-	return snapshot, info, nil
+type snapshotFile struct {
+	info os.FileInfo
+	data []byte
 }
 
-func readSnapshot(dir *os.Root) (Snapshot, os.FileInfo, error) {
+func read(dir *os.Root) (Snapshot, *snapshotFile, error) {
+	path := filepath.Join(dir.Name(), stateFile)
+	published, err := readSnapshotFile(dir)
+	if err != nil {
+		return Snapshot{}, nil, stateError(path, err)
+	}
+	snapshot, err := decodeSnapshot(published.data)
+	if err != nil {
+		return Snapshot{}, nil, stateError(path, err)
+	}
+	return snapshot, published, nil
+}
+
+func readSnapshotFile(dir *os.Root) (*snapshotFile, error) {
 	if err := checkRegular(dir, stateFile); errors.Is(err, os.ErrNotExist) {
-		return Snapshot{}, nil, ErrMissing
+		return nil, ErrMissing
 	} else if err != nil {
-		return Snapshot{}, nil, err
+		return nil, err
 	}
 	file, err := dir.OpenFile(stateFile, os.O_RDONLY|nonblock, 0)
 	if err != nil {
-		return Snapshot{}, nil, err
+		return nil, err
 	}
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil {
-		return Snapshot{}, nil, err
+		return nil, err
 	}
 	if err := checkOpenedFile(file, info); err != nil {
-		return Snapshot{}, nil, err
+		return nil, err
 	}
 	data, err := io.ReadAll(file)
 	if err != nil {
-		return Snapshot{}, nil, err
+		return nil, err
 	}
-	snapshot, err := decodeSnapshot(data)
-	return snapshot, info, err
+	return &snapshotFile{info: info, data: data}, nil
 }
 
 func checkRegular(dir *os.Root, name string) error {
@@ -264,7 +273,7 @@ func (l *Locked) Read() (Snapshot, error) {
 	return snapshot, err
 }
 
-func (l *Locked) read() (Snapshot, os.FileInfo, error) {
+func (l *Locked) read() (Snapshot, *snapshotFile, error) {
 	if err := l.checkLock(); err != nil {
 		return Snapshot{}, nil, stateError(filepath.Join(l.dir.Name(), stateFile), err)
 	}
@@ -307,14 +316,14 @@ func (l *Locked) publish(records Records, replace func(*os.Root, string, string)
 	return l.write(snapshot, previous, replace)
 }
 
-func (l *Locked) write(snapshot Snapshot, previous os.FileInfo, replace func(*os.Root, string, string) error) error {
+func (l *Locked) write(snapshot Snapshot, previous *snapshotFile, replace func(*os.Root, string, string) error) error {
 	if err := l.writeSnapshot(snapshot, previous, replace); err != nil {
 		return stateError(filepath.Join(l.dir.Name(), stateFile), fmt.Errorf("publish: %w", err))
 	}
 	return nil
 }
 
-func (l *Locked) writeSnapshot(snapshot Snapshot, previous os.FileInfo, replace func(*os.Root, string, string) error) error {
+func (l *Locked) writeSnapshot(snapshot Snapshot, previous *snapshotFile, replace func(*os.Root, string, string) error) error {
 	if err := l.ctx.Err(); err != nil {
 		return err
 	}
@@ -359,20 +368,35 @@ func (l *Locked) writeSnapshot(snapshot Snapshot, previous os.FileInfo, replace 
 }
 
 // A nil previous entry means the writer saw missing state.
-func checkSnapshotUnchanged(dir *os.Root, previous os.FileInfo) error {
-	current, err := dir.Lstat(stateFile)
-	if errors.Is(err, os.ErrNotExist) {
-		if previous == nil {
+func checkSnapshotUnchanged(dir *os.Root, previous *snapshotFile) error {
+	if previous == nil {
+		_, err := dir.Lstat(stateFile)
+		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
+		if err != nil {
+			return err
+		}
+		return errors.New("snapshot changed since it was read")
+	}
+	observed, err := readSnapshotFile(dir)
+	if errors.Is(err, ErrMissing) {
 		return fmt.Errorf("snapshot changed since it was read: %w", err)
 	}
 	if err != nil {
 		return err
 	}
-	if previous == nil || !current.Mode().IsRegular() || !os.SameFile(previous, current) ||
-		previous.Size() != current.Size() || !previous.ModTime().Equal(current.ModTime()) ||
-		previous.Mode() != current.Mode() {
+	// The file may have been replaced while its contents were being read.
+	current, err := dir.Lstat(stateFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("snapshot changed since it was read: %w", err)
+	}
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(previous.info, observed.info) || !bytes.Equal(previous.data, observed.data) ||
+		!os.SameFile(previous.info, current) || previous.info.Size() != current.Size() ||
+		!previous.info.ModTime().Equal(current.ModTime()) || previous.info.Mode() != current.Mode() {
 		return errors.New("snapshot changed since it was read")
 	}
 	return nil
