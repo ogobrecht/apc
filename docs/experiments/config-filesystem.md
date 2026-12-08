@@ -120,6 +120,8 @@ The displaced lock regression moves the lock entry after the waiter opens it whi
 
 The concurrent process test reproduced a transient file-not-found error on the workspace VirtioFS mount when opening `state.json` after inspecting it during publication. The original implementation failed 12 of 20 runs. After checking that the entry is still a regular file and retrying the open once, the test passed 80 consecutive runs on that mount. With both fixes, the full state suite passed five runs each on overlay, tmpfs, and workspace VirtioFS with Go 1.27.4 and no skips. The macOS arm64 and Windows amd64 test binaries cross-compiled.
 
+A separate regression replaces the lock path after a waiter has already tried to acquire a live owner's lock. Before the fix the waiter reached its deadline. By checking the path before every attempt, the waiter now reports the replacement while the owner is still alive and leaves state absent. The full state suite passed five runs each on Linux overlay, tmpfs, and workspace VirtioFS with Go 1.27.4 and no skips. The macOS arm64 and Windows amd64 test binaries cross-compiled.
+
 The Unix implementation uses nonblocking `flock`, and the Windows implementation uses a nonblocking exclusive `LockFileEx` byte-range lock. Publication uses Go's directory-relative `os.Root.Rename`. On Windows, Go attempts replacement with POSIX semantics, which allows existing reader handles to continue reading the previous file. Native verification of that behavior remains pending. [LockFileEx](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-lockfileex) · [Windows rename semantics](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_rename_information)
 
 ### XFS and cross-boundary VirtioFS

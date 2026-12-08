@@ -87,13 +87,13 @@ func checkLockFile(dir *os.Root, file *os.File) error {
 }
 
 func waitForLock(ctx context.Context, dir *os.Root, file *os.File) error {
-	if err := checkLockFile(dir, file); err != nil {
-		return err
-	}
 	ticker := time.NewTicker(lockInterval)
 	defer ticker.Stop()
 	for {
 		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := checkLockFile(dir, file); err != nil {
 			return err
 		}
 		acquired, err := tryLock(file)

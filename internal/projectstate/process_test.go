@@ -169,7 +169,20 @@ func TestStateLockRejectsHardLinkToLiveOwner(t *testing.T) {
 	}
 }
 
-func TestStateLockRejectsDisplacedHandleBeforeWaiting(t *testing.T) {
+func TestStateLockRejectsDisplacedHandle(t *testing.T) {
+	for _, duringWait := range []bool{false, true} {
+		name := "before waiting"
+		if duringWait {
+			name = "while waiting"
+		}
+		t.Run(name, func(t *testing.T) {
+			testDisplacedLock(t, duringWait)
+		})
+	}
+}
+
+func testDisplacedLock(t *testing.T, duringWait bool) {
+	t.Helper()
 	dir := t.TempDir()
 	owner := startPeer(t, "hold", dir, "")
 	owner.goAhead(t)
@@ -186,19 +199,32 @@ func TestStateLockRejectsDisplacedHandleBeforeWaiting(t *testing.T) {
 	}
 	defer file.Close()
 
-	// The waiter opened the same file as the live owner, but the path now
-	// names a different file.
-	if err := root.Rename(lockFile, lockFile+".old"); err != nil {
-		t.Fatal(err)
+	displace := func(t *testing.T) {
+		t.Helper()
+		if err := root.Rename(lockFile, lockFile+".old"); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(dir, stateDir, lockFile), "")
 	}
-	writeFile(t, filepath.Join(dir, stateDir, lockFile), "")
 
-	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Millisecond)
-	defer cancel()
-	err = waitForLock(ctx, root, file)
-	if err == nil || !strings.Contains(err.Error(), "lock file changed") {
-		t.Fatalf("waiting on a displaced lock = %v, want lock file changed", err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if !duringWait {
+			displace(t)
+		}
+		result := make(chan error, 1)
+		go func() { result <- waitForLock(ctx, root, file) }()
+		if duringWait {
+			// The waiter has polled the live owner's lock and is now waiting
+			// for its next attempt. The owner keeps that lock throughout.
+			synctest.Wait()
+			displace(t)
+		}
+		if err := <-result; err == nil || !strings.Contains(err.Error(), "lock file changed") {
+			t.Fatalf("waiting on a displaced lock = %v, want lock file changed", err)
+		}
+	})
 	if _, err := Read(dir); !errors.Is(err, ErrMissing) {
 		t.Fatalf("waiting on a displaced lock changed state: %v", err)
 	}
