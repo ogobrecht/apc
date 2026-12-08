@@ -292,6 +292,32 @@ func TestOpenLockUsesConcurrentCreation(t *testing.T) {
 	}
 }
 
+func TestOpenLockRejectsReplacementAfterInspection(t *testing.T) {
+	dir, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+
+	writeFile(t, filepath.Join(dir.Name(), lockFile), "original")
+	entry, err := regularEntry(dir, lockFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := dir.Rename(lockFile, "displaced.lock"); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir.Name(), lockFile), "replacement")
+
+	file, err := openLockEntry(dir, entry)
+	if file != nil {
+		file.Close()
+	}
+	if err == nil || !strings.Contains(err.Error(), "lock file changed") {
+		t.Fatalf("opening replaced lock = %v, want lock file changed", err)
+	}
+}
+
 func TestReadRejectsSnapshotSymlinkIntroducedAfterInspection(t *testing.T) {
 	dir := t.TempDir()
 	snapshot := initialize(t, dir)

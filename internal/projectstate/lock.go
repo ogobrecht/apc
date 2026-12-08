@@ -71,21 +71,33 @@ func openLockEntry(dir *os.Root, entry os.FileInfo) (*os.File, error) {
 			return file, err
 		}
 		// A competing initializer may have created the same lock.
-		if _, err := regularEntry(dir, lockFile); err != nil {
+		entry, err = regularEntry(dir, lockFile)
+		if err != nil {
 			return nil, err
 		}
 	}
-	return dir.OpenFile(lockFile, flags, 0)
+	file, err := dir.OpenFile(lockFile, flags, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("lock file changed: %w", err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := checkLockFile(dir, file, entry); err != nil {
+		file.Close()
+		return nil, err
+	}
+	return file, nil
 }
 
 func (l *Locked) checkLock() error {
 	if err := checkStateDir(l.project, l.dir, nil); err != nil {
 		return err
 	}
-	return checkLockFile(l.dir, l.lock)
+	return checkLockFile(l.dir, l.lock, nil)
 }
 
-func checkLockFile(dir *os.Root, file *os.File) error {
+func checkLockFile(dir *os.Root, file *os.File, observed os.FileInfo) error {
 	entry, err := dir.Lstat(lockFile)
 	if errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("lock file changed: %w", err)
@@ -97,7 +109,8 @@ func checkLockFile(dir *os.Root, file *os.File) error {
 	if err != nil {
 		return err
 	}
-	if !entry.Mode().IsRegular() || !os.SameFile(info, entry) {
+	if !entry.Mode().IsRegular() || !os.SameFile(info, entry) ||
+		(observed != nil && !os.SameFile(info, observed)) {
 		return errors.New("lock file changed")
 	}
 	return checkOpenedFile(file, info)
