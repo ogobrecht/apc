@@ -40,14 +40,14 @@ func WithLock(ctx context.Context, configDir string, fn func(*Locked) error) err
 		return lockError(path, err)
 	}
 	defer file.Close() // Closing this handle releases the OS lock on all supported platforms.
-	if err := waitForLock(waitCtx, file); err != nil {
-		return lockError(path, err)
-	}
 	info, err := file.Stat()
 	if err != nil {
 		return lockError(path, err)
 	}
 	if err := checkOpenedFile(file, info); err != nil {
+		return lockError(path, err)
+	}
+	if err := waitForLock(waitCtx, file); err != nil {
 		return lockError(path, err)
 	}
 	entry, err := dir.Lstat(lockFile)
@@ -56,6 +56,10 @@ func WithLock(ctx context.Context, configDir string, fn func(*Locked) error) err
 	}
 	if !entry.Mode().IsRegular() || !os.SameFile(info, entry) {
 		return lockError(path, errors.New("lock file changed during acquisition"))
+	}
+	// An alias could have been added while we waited.
+	if err := checkOpenedFile(file, entry); err != nil {
+		return lockError(path, err)
 	}
 
 	locked := &Locked{ctx: ctx, dir: dir}

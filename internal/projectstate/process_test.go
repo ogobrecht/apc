@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -139,6 +140,33 @@ func TestStateLockWaitAndOwnerExit(t *testing.T) {
 	}
 	owner.kill(t)
 	initialize(t, alias)
+}
+
+func TestStateLockRejectsHardLinkToLiveOwner(t *testing.T) {
+	ownerDir, waiterDir := t.TempDir(), t.TempDir()
+	owner := startPeer(t, "hold", ownerDir, "")
+	owner.goAhead(t)
+	owner.ready(t)
+
+	waiterState := filepath.Join(waiterDir, stateDir)
+	if err := os.Mkdir(waiterState, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(ownerDir, stateDir, lockFile), filepath.Join(waiterState, lockFile)); err != nil {
+		t.Skipf("hard link to an open lock file unavailable: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Millisecond)
+	defer cancel()
+	err := WithLock(ctx, waiterDir, func(*Locked) error {
+		t.Error("entered callback through an aliased lock file")
+		return nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "hard links to project state files are unsupported") {
+		t.Fatalf("expected a hard-link diagnostic with a live owner, got %v", err)
+	}
+	if _, err := Read(waiterDir); !errors.Is(err, ErrMissing) {
+		t.Fatalf("rejected waiter changed state: %v", err)
+	}
 }
 
 func TestInterruptedStatePublication(t *testing.T) {
