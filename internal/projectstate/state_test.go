@@ -1,0 +1,246 @@
+package projectstate
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+func TestIdentityPersistsAcrossMove(t *testing.T) {
+	dir := t.TempDir()
+	project := filepath.Join(dir, "project")
+	if err := os.Mkdir(project, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(project, "apc.toml"), "same configuration")
+
+	if _, err := Read(project); !errors.Is(err, ErrMissing) {
+		t.Fatalf("read returned %v, want missing state", err)
+	}
+	if _, err := os.Lstat(filepath.Join(project, ".apc")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("read touched the state directory: %v", err)
+	}
+
+	first := initialize(t, project)
+	if !regexp.MustCompile("^[0-9a-f]{32}$").MatchString(first.ID) {
+		t.Fatalf("invalid project ID %q", first.ID)
+	}
+	moved := filepath.Join(dir, "moved")
+	if err := os.Rename(project, moved); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Read(moved)
+	if err != nil || got.ID != first.ID {
+		t.Fatalf("read after move = %q, %v; want %q", got.ID, err, first.ID)
+	}
+	if err := os.Mkdir(project, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(project, "apc.toml"), "same configuration")
+	if fresh := initialize(t, project); fresh.ID == first.ID {
+		t.Fatalf("fresh copy reused project ID %q", fresh.ID)
+	}
+}
+
+func initialize(t *testing.T, dir string) Snapshot {
+	t.Helper()
+	var snapshot Snapshot
+	err := WithLock(t.Context(), dir, func(locked *Locked) error {
+		var err error
+		snapshot, err = locked.Initialize()
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return snapshot
+}
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInvalidStateIsPreserved(t *testing.T) {
+	const id = "0123456789abcdef0123456789abcdef"
+	for _, tt := range []struct {
+		name, data, diagnostic string
+	}{
+		{"broken JSON", "{", "malformed state"},
+		{"invalid encoding", "{\"version\":1,\"\xff\":null}", "malformed state"},
+		{"trailing data", "{}{}", "malformed state"},
+		{"no version", "{}", "version must be an integer"},
+		{"null version", `{"version":null}`, "version must be an integer"},
+		{"future version", `{"version":2,"future_field":{"data":true}}`, "unsupported state version 2; a newer APC may be needed"},
+		{"missing ID", `{"version":1}`, "project_id"},
+		{"uppercase ID", `{"version":1,"project_id":"0123456789abcdef0123456789ABCDEF"}`, "project_id"},
+		{"duplicate ID", `{"version":1,"project_id":"` + id + `","project_id":"` + id + `"}`, "repeated field"},
+		{"unknown field", `{"version":1,"project_id":"` + id + `","future_record":true}`, "unexpected field"},
+		{"invalid records", `{"version":1,"project_id":"` + id + `","ownership":[]}`, "ownership must be an object"},
+		{"null records", `{"version":1,"project_id":"` + id + `","recovery":null}`, "recovery must be an object"},
+		{"duplicate records", `{"version":1,"project_id":"` + id + `","recovery":{"downloads":{},"downloads":{}}}`, "recovery must be an object with unique keys"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, stateDir, stateFile)
+			if err := os.Mkdir(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, path, tt.data)
+			_, err := Read(dir)
+			assertStateDiagnostic(t, err, tt.diagnostic)
+			err = WithLock(t.Context(), dir, func(*Locked) error {
+				t.Error("attempted operation with invalid state")
+				return nil
+			})
+			assertStateDiagnostic(t, err, tt.diagnostic)
+			if data, err := os.ReadFile(path); err != nil || string(data) != tt.data {
+				t.Fatalf("invalid state changed: %q, %v", data, err)
+			}
+		})
+	}
+}
+
+func TestUnreadableStateIsDistinctFromMissing(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Unix file permissions")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, stateDir, stateFile)
+	if err := os.Mkdir(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, path, "{}")
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.ReadFile(path); err == nil {
+		t.Skip("filesystem or process permits reading the file despite mode 000")
+	}
+	_, err := Read(dir)
+	if !errors.Is(err, os.ErrPermission) || errors.Is(err, ErrMissing) || !strings.Contains(err.Error(), stateFile) {
+		t.Fatalf("got %v, want state file permission error", err)
+	}
+}
+
+func TestStatePathMustBeRegularAndUnaliased(t *testing.T) {
+	for _, name := range []string{"directory", "dangling symlink", "hard link"} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.Mkdir(filepath.Join(dir, stateDir), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, stateDir, stateFile)
+			diagnostic := "expected a regular file"
+			switch name {
+			case "directory":
+				if err := os.Mkdir(path, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			case "dangling symlink":
+				if err := os.Symlink(filepath.Join(dir, "absent"), path); err != nil {
+					t.Skipf("symlink unavailable: %v", err)
+				}
+			case "hard link":
+				original := filepath.Join(dir, "original")
+				writeFile(t, original, "preserve me")
+				if err := os.Link(original, path); err != nil {
+					t.Skipf("hard link unavailable: %v", err)
+				}
+				diagnostic = "hard links to project state files are unsupported"
+			}
+			_, err := Read(dir)
+			assertStateDiagnostic(t, err, diagnostic)
+			err = WithLock(t.Context(), dir, func(*Locked) error {
+				t.Error("attempted operation through an invalid state path")
+				return nil
+			})
+			assertStateDiagnostic(t, err, diagnostic)
+			if _, err := os.Lstat(path); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+
+	t.Run("state directory symlink", func(t *testing.T) {
+		dir, target := t.TempDir(), t.TempDir()
+		if err := os.Symlink(target, filepath.Join(dir, stateDir)); err != nil {
+			t.Skipf("symlink unavailable: %v", err)
+		}
+		_, err := Read(dir)
+		assertStateDiagnostic(t, err, ".apc must be a directory entry")
+		err = WithLock(t.Context(), dir, func(*Locked) error {
+			t.Error("attempted operation through a state directory symlink")
+			return nil
+		})
+		if err == nil || !strings.Contains(err.Error(), ".apc must be a directory entry") {
+			t.Fatalf("unexpected lock error: %v", err)
+		}
+		if entries, err := os.ReadDir(target); err != nil || len(entries) != 0 {
+			t.Fatalf("target changed: %v, %v", entries, err)
+		}
+	})
+}
+
+func TestFailedPublicationPreservesSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	first := initialize(t, dir)
+	path := filepath.Join(dir, stateDir, stateFile)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = WithLock(t.Context(), dir, func(locked *Locked) error {
+		if err := locked.Publish(Records{Recovery: map[string]json.RawMessage{"downloads": []byte("{")}}); err == nil {
+			t.Error("published invalid records")
+		}
+		return locked.publish(Records{}, func(*os.Root, string, string) error {
+			return os.ErrPermission
+		})
+	})
+	if !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("got %v, want permission error", err)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != string(before) {
+		t.Fatalf("published state changed: %q, %v", data, err)
+	}
+	if got, err := Read(dir); err != nil || got.ID != first.ID {
+		t.Fatalf("read = %q, %v; want %q", got.ID, err, first.ID)
+	}
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("expected only state and lock files: %v, %v", entries, err)
+	}
+}
+
+func TestPrecancelledAcquisitionCreatesNothing(t *testing.T) {
+	dir := t.TempDir()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	err := WithLock(ctx, dir, func(*Locked) error {
+		t.Error("attempted operation with cancelled context")
+		return nil
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected cancellation, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, stateDir)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("acquisition touched the state directory: %v", err)
+	}
+}
+
+func assertStateDiagnostic(t *testing.T, err error, diagnostic string) {
+	t.Helper()
+	if err == nil || errors.Is(err, ErrMissing) || !strings.Contains(err.Error(), stateFile) ||
+		!strings.Contains(err.Error(), diagnostic) {
+		t.Fatalf("got %v, want state file diagnostic containing %q", err, diagnostic)
+	}
+}

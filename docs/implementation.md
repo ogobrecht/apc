@@ -44,6 +44,10 @@ Use the Cobra adapter's built-in command inventory for registration and for the 
 - Publish state atomically. After a failed or interrupted write, use the last complete published state, including any recovery records it contains. Temporary files do not establish that an update was published.
 - Bound the wait for the state lock and allow cancellation, including `Ctrl+C`. A waiter that is cancelled or times out reports the failure and exits the guarded operation before changing managed resources. A live owner retains the lock until release. An interrupted owner's lock becomes available when its process exits.
 
+The internal version 1 snapshot has required `version` and `project_id` fields and optional `ownership` and `recovery` objects. Each object maps a workflow key to that workflow's JSON record. Callers hold the lock while reading, modifying, and publishing a complete record set. To publish an intermediate recovery record, update the current record set and publish it while keeping the lock for subsequent work.
+
+Writers hold an OS lock on the stable sibling `.apc/state.lock` with a ten-second acquisition limit or the caller's earlier deadline. Keep the lock file in place. The state directory and its managed files use their own directory entries, and alternate paths to the project directory use the same lock. Symbolic links at the state directory or files and hard links to the state files are rejected. Writers stage, sync, and close complete snapshots before a same-directory rename. See the [state filesystem verification](experiments/config-filesystem.md#project-state-filesystem-verification).
+
 ## Pod and container names
 
 - Create project pods with the labels `managed_by=apc` and `apc.project_id=<project ID>`. Obtain the ID according to the [project state rules](#project-state).
@@ -172,7 +176,7 @@ The whole project is intended for local development and prototyping, not product
 ## Open decisions
 
 - Verify the cross-platform mechanisms for configuration file alias detection and atomic JSON publication. See the [config filesystem probe results](experiments/config-filesystem.md#observations) and [remaining gaps](experiments/config-filesystem.md#remaining-gaps), including Windows replacement and behavior on shared volumes.
-- Verify cross-platform state publication and process locking, including file aliases, cancellation, timeout, and lock release after process exit.
+- Repeat the [state filesystem verification](experiments/config-filesystem.md#project-state-filesystem-verification) on local APFS, XFS, and NTFS, and on shared volumes with writers crossing host or VM boundaries.
 - Resource ownership: define detailed container recognition checks and the exact manual CA recovery procedure once the state format is implemented.
 - Ownership and drift inspection: use the [rootless Linux capture](experiments/podman-inspect.md) as evidence for ownership fields and observed equivalences. Resolve the [verification gaps](experiments/podman-inspect.md#remaining-gaps) for original image references, command defaults, environment provenance, mount paths and options, and port forms. Repeat on current Podman releases and macOS and Windows Podman machines.
 - Determine how to share the lifecycle lock between local copies that have the same project identity.

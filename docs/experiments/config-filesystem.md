@@ -41,3 +41,19 @@ All five runs passed on each combination below with Go 1.27.4. On all three file
 - Confirm results on other relevant volumes, including Linux ext4 and network or VM-shared project directories. Test competing processes and hold an open read handle across replacement.
 - Distinguish a dangling export symlink from an absent export. The static alias check does not cover a path changed between the identity check and the rename. Determine what safeguards the loader needs for concurrent path changes.
 - The injected rename failure covers a directory/file mismatch. Other failure modes, abrupt process termination, and power-loss durability were outside the probe.
+
+## Project state filesystem verification
+
+The [project state tests](../../internal/projectstate/process_test.go) launch independent processes to initialize and update a single project through directory aliases. They exercise cancelled and timed-out waits, acquisition after the lock owner is killed, and interruption with a complete staged file both before and after the replacement. They also keep a read handle open across replacement, check concurrent reads for complete snapshots, and verify that an earlier recovery record survives both interruption cases.
+
+Run the package repeatedly on the target filesystem by pointing the OS temporary directory at a writable directory on that volume. Keep the Go build directory on an executable filesystem. On Linux and macOS, set `TMPDIR` and use:
+
+```sh
+TMPDIR=/path/on/test/volume GOTMPDIR=/tmp go test -count=5 -timeout=90s ./internal/projectstate
+```
+
+In PowerShell, set `$env:TMP` to a directory on the test volume and run `go test -count=5 -timeout=90s ./internal/projectstate`. Record the Go version, OS, filesystem, and any skipped link cases.
+
+Five runs passed on each of overlay (`/tmp`), tmpfs (`/dev/shm`), and the workspace's virtiofs mount. All processes ran in the same arm64 Linux environment using Debian 12 userspace, kernel 6.12.13, and Go 1.27.4. The workspace run exercises guest processes using the share. Native APFS, XFS, and NTFS runs and locking between host and guest processes remain pending. The tests exercise process termination. Power-loss durability is outside this verification.
+
+The Unix implementation uses nonblocking `flock`, and the Windows implementation uses a nonblocking exclusive `LockFileEx` byte-range lock. Publication uses Go's directory-relative `os.Root.Rename`. On Windows, Go attempts replacement with POSIX semantics, which allows existing reader handles to continue reading the previous file. Native verification of that behavior remains pending. [LockFileEx](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-lockfileex) · [Windows rename semantics](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_rename_information)

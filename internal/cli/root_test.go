@@ -65,6 +65,17 @@ func TestRootCommand(t *testing.T) {
 			wantExport:      "selected/apc.json",
 		},
 		{
+			name: "root help works with corrupt state",
+			args: []string{"--help"},
+			files: map[string]string{
+				"apc.toml":                          custom,
+				filepath.Join(".apc", "state.json"): "{",
+			},
+			wantRootHelp:    true,
+			wantCommandList: "\n  greet\n",
+			wantExport:      "apc.json",
+		},
+		{
 			name:         "root help with no custom commands",
 			args:         []string{"--help"},
 			files:        map[string]string{"apc.toml": project},
@@ -180,6 +191,18 @@ func TestRootCommand(t *testing.T) {
 				} else if !errors.Is(err, os.ErrNotExist) {
 					t.Errorf("unexpected default export status: %v", err)
 				}
+			}
+			statePath := filepath.Join(".apc", "state.json")
+			if want, exists := tt.files[statePath]; exists {
+				data, err := os.ReadFile(statePath)
+				if err != nil || string(data) != want {
+					t.Errorf("state changed: %q, %v", data, err)
+				}
+			} else if _, err := os.Stat(".apc"); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("unexpected project state status: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join("selected", ".apc")); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("unexpected selected project state status: %v", err)
 			}
 		})
 	}

@@ -1,0 +1,336 @@
+package projectstate
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"time"
+)
+
+const pendingRecord = `{"phase":"pending"}`
+const nextRecord = `{"phase":"published"}`
+
+func TestCompetingStateProcesses(t *testing.T) {
+	dir := t.TempDir()
+	alias := alternatePath(t, dir)
+	var peers []*statePeer
+	for i := range 8 {
+		path := dir
+		if i%2 == 1 {
+			path = alias
+		}
+		peers = append(peers, startPeer(t, "update", path, fmt.Sprint(i)))
+	}
+
+	stop := make(chan struct{})
+	reader := make(chan error, 1)
+	go func() {
+		published := false
+		for {
+			select {
+			case <-stop:
+				reader <- nil
+				return
+			case <-t.Context().Done():
+				return
+			default:
+			}
+			snapshot, err := Read(dir)
+			if errors.Is(err, ErrMissing) && !published {
+				continue
+			}
+			if err != nil {
+				reader <- err
+				return
+			}
+			published = true
+			for key, value := range snapshot.Ownership {
+				if string(value) != fmt.Sprintf("%q", snapshot.ID) {
+					reader <- fmt.Errorf("snapshot %q has inconsistent identity in record %q", snapshot.ID, key)
+					return
+				}
+			}
+		}
+	}()
+
+	for _, peer := range peers {
+		peer.goAhead(t)
+	}
+	for _, peer := range peers {
+		peer.wait(t)
+	}
+	close(stop)
+	if err := <-reader; err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := Read(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Ownership) != len(peers) {
+		t.Fatalf("concurrent writers lost records: %v", snapshot.Ownership)
+	}
+	for i := range peers {
+		if got := string(snapshot.Ownership[fmt.Sprint(i)]); got != fmt.Sprintf("%q", snapshot.ID) {
+			t.Fatalf("process %d saw a different identity: %q, want %q", i, got, snapshot.ID)
+		}
+	}
+}
+
+func TestStateLockWaitAndOwnerExit(t *testing.T) {
+	dir := t.TempDir()
+	alias := alternatePath(t, dir)
+	owner := startPeer(t, "hold", dir, "")
+	owner.goAhead(t)
+	owner.ready(t)
+	blocked := func(*Locked) error {
+		t.Error("waiter entered callback while another process held the lock")
+		return nil
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Millisecond)
+	err := WithLock(ctx, alias, blocked)
+	cancel()
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected timed-out wait, got %v", err)
+	}
+
+	ctx, cancel = context.WithCancel(t.Context())
+	timer := time.AfterFunc(80*time.Millisecond, cancel)
+	err = WithLock(ctx, alias, blocked)
+	timer.Stop()
+	cancel()
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected cancelled wait, got %v", err)
+	}
+
+	if _, err := Read(dir); !errors.Is(err, ErrMissing) {
+		t.Fatalf("waiting processes changed state: %v", err)
+	}
+	owner.kill(t)
+	initialize(t, alias)
+}
+
+func TestInterruptedStatePublication(t *testing.T) {
+	for _, tt := range []struct {
+		mode string
+		want string
+	}{
+		{"before-replace", ""},
+		{"after-replace", nextRecord},
+	} {
+		t.Run(tt.mode, func(t *testing.T) {
+			dir := t.TempDir()
+			first := initialize(t, dir)
+			if err := WithLock(t.Context(), dir, func(locked *Locked) error {
+				return locked.Publish(Records{Recovery: map[string]json.RawMessage{
+					"downloads": json.RawMessage(pendingRecord),
+				}})
+			}); err != nil {
+				t.Fatal(err)
+			}
+			root, err := openStateDir(dir, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			previous, err := root.Open(stateFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer previous.Close()
+
+			writer := startPeer(t, tt.mode, dir, "")
+			writer.goAhead(t)
+			writer.ready(t)
+			assertRecovery(t, dir, first.ID, tt.want)
+			writer.kill(t)
+			assertRecovery(t, dir, first.ID, tt.want)
+
+			data, err := io.ReadAll(previous)
+			if err != nil {
+				t.Fatal(err)
+			}
+			held, err := decodeSnapshot(data)
+			if err != nil || string(held.Recovery["downloads"]) != pendingRecord || len(held.Recovery) != 1 {
+				t.Fatalf("open reader lost its old snapshot: %s, %v", data, err)
+			}
+
+			// A later writer can proceed while preserving the previous workflow's recovery.
+			if err := WithLock(t.Context(), dir, func(locked *Locked) error {
+				snapshot, err := locked.Read()
+				if err != nil {
+					return err
+				}
+				snapshot.Recovery["certificates"] = json.RawMessage(nextRecord)
+				return locked.Publish(snapshot.Records)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			assertRecovery(t, dir, first.ID, nextRecord)
+		})
+	}
+}
+
+func assertRecovery(t *testing.T, dir, id, want string) {
+	t.Helper()
+	got, err := Read(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != id || string(got.Recovery["downloads"]) != pendingRecord ||
+		string(got.Recovery["certificates"]) != want {
+		t.Fatalf("unexpected recovery snapshot: %+v", got)
+	}
+}
+
+func alternatePath(t *testing.T, dir string) string {
+	t.Helper()
+	parent := t.TempDir()
+	alias := filepath.Join(parent, "alias")
+	if err := os.Symlink(dir, alias); err == nil {
+		return alias
+	} else if runtime.GOOS != "windows" {
+		t.Fatalf("create alternate project path: %v", err)
+	}
+	t.Log("directory symlink unavailable; using a path with a redundant component")
+	return dir + string(filepath.Separator) + "."
+}
+
+type statePeer struct {
+	cmd    *exec.Cmd
+	stdin  io.WriteCloser
+	stdout *bufio.Reader
+	stderr bytes.Buffer
+}
+
+func startPeer(t *testing.T, mode, dir, key string) *statePeer {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	t.Cleanup(cancel)
+	peer := &statePeer{cmd: exec.CommandContext(ctx, exe, "-test.run=^TestStatePeer$", "--", mode, dir, key)}
+	peer.cmd.Stderr = &peer.stderr
+	peer.stdin, err = peer.cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := peer.cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer.stdout = bufio.NewReader(stdout)
+	if err := peer.cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if peer.cmd.ProcessState == nil {
+			_ = peer.cmd.Process.Kill()
+			_ = peer.cmd.Wait()
+		}
+	})
+	return peer
+}
+
+func (p *statePeer) goAhead(t *testing.T) {
+	t.Helper()
+	if _, err := p.stdin.Write([]byte("g")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (p *statePeer) ready(t *testing.T) {
+	t.Helper()
+	line, err := p.stdout.ReadString('\n')
+	if err != nil || line != "ready\n" {
+		rest, _ := io.ReadAll(p.stdout)
+		t.Fatalf("peer did not reach checkpoint: %q (%v)", line+string(rest), err)
+	}
+}
+
+func (p *statePeer) wait(t *testing.T) {
+	t.Helper()
+	output, err := io.ReadAll(p.stdout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.cmd.Wait(); err != nil {
+		t.Fatalf("peer failed: %v\n%s%s", err, output, &p.stderr)
+	}
+}
+
+func (p *statePeer) kill(t *testing.T) {
+	t.Helper()
+	if err := p.cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	var exit *exec.ExitError
+	if err := p.cmd.Wait(); !errors.As(err, &exit) {
+		t.Fatalf("expected a killed process, got %v", err)
+	}
+}
+
+func TestStatePeer(t *testing.T) {
+	args := os.Args
+	if len(args) != 6 || args[2] != "--" {
+		return
+	}
+	mode, dir, key := args[3], args[4], args[5]
+	stdin := bufio.NewReader(os.Stdin)
+	if _, err := stdin.ReadByte(); err != nil {
+		t.Fatal(err)
+	}
+	pause := func() error {
+		fmt.Println("ready")
+		_, err := stdin.ReadByte()
+		return err
+	}
+	err := WithLock(t.Context(), dir, func(locked *Locked) error {
+		switch mode {
+		case "hold":
+			return pause()
+		case "update":
+			snapshot, err := locked.Initialize()
+			if err != nil {
+				return err
+			}
+			if snapshot.Ownership == nil {
+				snapshot.Ownership = make(map[string]json.RawMessage)
+			}
+			snapshot.Ownership[key] = json.RawMessage(fmt.Sprintf("%q", snapshot.ID))
+			return locked.Publish(snapshot.Records)
+		case "before-replace", "after-replace":
+			snapshot, err := locked.Read()
+			if err != nil {
+				return err
+			}
+			snapshot.Recovery["certificates"] = json.RawMessage(nextRecord)
+			return locked.publish(snapshot.Records, func(root *os.Root, staged, target string) error {
+				if mode == "before-replace" {
+					return pause()
+				}
+				if err := root.Rename(staged, target); err != nil {
+					return err
+				}
+				return pause()
+			})
+		default:
+			return fmt.Errorf("unknown peer mode %q", mode)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

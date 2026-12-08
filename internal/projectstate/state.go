@@ -1,0 +1,290 @@
+// Package projectstate manages APC's persistent identity and workflow records.
+package projectstate
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"unicode/utf8"
+)
+
+const (
+	stateDir     = ".apc"
+	stateFile    = "state.json"
+	stateVersion = 1
+	idBytes      = 16
+)
+
+// ErrMissing indicates that no project snapshot has been published.
+var ErrMissing = errors.New("project state is missing")
+
+// Records holds ownership and recovery data keyed by workflow. The workflow
+// that owns a record defines and validates its JSON payload.
+type Records struct {
+	Ownership map[string]json.RawMessage `json:"ownership,omitempty"`
+	Recovery  map[string]json.RawMessage `json:"recovery,omitempty"`
+}
+
+// Snapshot contains a project's immutable identity and its published records.
+type Snapshot struct {
+	ID string `json:"project_id"`
+	Records
+}
+
+// Read reads the last complete snapshot without locking or creating files.
+func Read(configDir string) (Snapshot, error) {
+	dir, err := openStateDir(configDir, false)
+	if err != nil {
+		return Snapshot{}, stateError(filepath.Join(configDir, stateDir, stateFile), err)
+	}
+	defer dir.Close()
+	return read(dir)
+}
+
+func openStateDir(configDir string, create bool) (*os.Root, error) {
+	project, err := os.OpenRoot(configDir)
+	if err != nil {
+		return nil, err
+	}
+	defer project.Close()
+	if create {
+		if err := project.Mkdir(stateDir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+			return nil, err
+		}
+	}
+	info, err := project.Lstat(stateDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, ErrMissing
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, errors.New(".apc must be a directory entry in the project")
+	}
+	return project.OpenRoot(stateDir)
+}
+
+func read(dir *os.Root) (Snapshot, error) {
+	snapshot, err := readSnapshot(dir)
+	if err != nil {
+		return Snapshot{}, stateError(filepath.Join(dir.Name(), stateFile), err)
+	}
+	return snapshot, nil
+}
+
+func readSnapshot(dir *os.Root) (Snapshot, error) {
+	if err := checkRegular(dir, stateFile); errors.Is(err, os.ErrNotExist) {
+		return Snapshot{}, ErrMissing
+	} else if err != nil {
+		return Snapshot{}, err
+	}
+	file, err := dir.OpenFile(stateFile, os.O_RDONLY|nonblock, 0)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if err := checkOpenedFile(file, info); err != nil {
+		return Snapshot{}, err
+	}
+	data, err := io.ReadAll(file)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	return decodeSnapshot(data)
+}
+
+func checkRegular(dir *os.Root, name string) error {
+	info, err := dir.Lstat(name)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("expected a regular file")
+	}
+	return nil
+}
+
+func checkOpenedFile(file *os.File, info os.FileInfo) error {
+	if !info.Mode().IsRegular() {
+		return errors.New("expected a regular file")
+	}
+	links, err := linkCount(file, info)
+	if err != nil {
+		return err
+	}
+	// Zero links is valid: a reader may hold the old snapshot after replacement.
+	if links > 1 {
+		return errors.New("hard links to project state files are unsupported")
+	}
+	return nil
+}
+
+func decodeSnapshot(data []byte) (Snapshot, error) {
+	fields, err := decodeFields(data)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	var version *int
+	if err := json.Unmarshal(fields["version"], &version); err != nil || version == nil {
+		return Snapshot{}, errors.New("malformed state: version must be an integer")
+	}
+	if *version != stateVersion {
+		return Snapshot{}, fmt.Errorf("unsupported state version %d; a newer APC may be needed", *version)
+	}
+	var snapshot Snapshot
+	if err := json.Unmarshal(fields["project_id"], &snapshot.ID); err != nil || !validID(snapshot.ID) {
+		return Snapshot{}, errors.New("malformed state: project_id must contain 32 lowercase hexadecimal digits")
+	}
+	for key, raw := range fields {
+		var records *map[string]json.RawMessage
+		switch key {
+		case "version", "project_id":
+			continue
+		case "ownership":
+			records = &snapshot.Ownership
+		case "recovery":
+			records = &snapshot.Recovery
+		default:
+			return Snapshot{}, errors.New("malformed state: unexpected field")
+		}
+		entries, err := decodeFields(raw)
+		if err != nil {
+			return Snapshot{}, fmt.Errorf("malformed state: %s must be an object with unique keys", key)
+		}
+		*records = entries
+	}
+	return snapshot, nil
+}
+
+func decodeFields(data []byte) (map[string]json.RawMessage, error) {
+	// Check the entire document and require an object with unique field names.
+	if !utf8.Valid(data) || !json.Valid(data) || bytes.TrimSpace(data)[0] != '{' {
+		return nil, errors.New("malformed state: expected a JSON object")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	_, _ = decoder.Token() // Validated opening brace.
+	fields := make(map[string]json.RawMessage)
+	for decoder.More() {
+		token, err := decoder.Token()
+		if err != nil {
+			return nil, errors.New("malformed state: invalid field name")
+		}
+		key := token.(string)
+		if _, exists := fields[key]; exists {
+			return nil, errors.New("malformed state: repeated field name")
+		}
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return nil, errors.New("malformed state: invalid field value")
+		}
+		fields[key] = value
+	}
+	return fields, nil
+}
+
+func validID(id string) bool {
+	if len(id) != hex.EncodedLen(idBytes) || strings.ToLower(id) != id {
+		return false
+	}
+	var decoded [idBytes]byte
+	_, err := hex.Decode(decoded[:], []byte(id))
+	return err == nil
+}
+
+func stateError(path string, err error) error {
+	return fmt.Errorf("project state %q: %w", path, err)
+}
+
+// Locked offers state operations for the duration of a WithLock callback.
+// Use it serially and only within that callback.
+type Locked struct {
+	ctx context.Context
+	dir *os.Root
+}
+
+// Read returns the latest snapshot under the state lock.
+func (l *Locked) Read() (Snapshot, error) {
+	return read(l.dir)
+}
+
+// Initialize returns the existing snapshot or publishes a new identity.
+// The caller must establish that it can proceed without adopting resources
+// before initializing a project whose state is missing.
+func (l *Locked) Initialize() (Snapshot, error) {
+	snapshot, err := l.Read()
+	if !errors.Is(err, ErrMissing) {
+		return snapshot, err
+	}
+	var id [idBytes]byte
+	rand.Read(id[:])
+	snapshot.ID = hex.EncodeToString(id[:])
+	if err := l.write(snapshot, (*os.Root).Rename); err != nil {
+		return Snapshot{}, err
+	}
+	return snapshot, nil
+}
+
+// Publish replaces the complete record set while preserving the project ID.
+// Call Initialize first if the state is missing.
+func (l *Locked) Publish(records Records) error {
+	return l.publish(records, (*os.Root).Rename)
+}
+
+func (l *Locked) publish(records Records, replace func(*os.Root, string, string) error) error {
+	snapshot, err := l.Read()
+	if err != nil {
+		return err
+	}
+	snapshot.Records = records
+	return l.write(snapshot, replace)
+}
+
+func (l *Locked) write(snapshot Snapshot, replace func(*os.Root, string, string) error) error {
+	if err := l.writeSnapshot(snapshot, replace); err != nil {
+		return stateError(filepath.Join(l.dir.Name(), stateFile), fmt.Errorf("publish: %w", err))
+	}
+	return nil
+}
+
+func (l *Locked) writeSnapshot(snapshot Snapshot, replace func(*os.Root, string, string) error) error {
+	if err := l.ctx.Err(); err != nil {
+		return err
+	}
+	data, err := json.Marshal(struct {
+		Version int `json:"version"`
+		Snapshot
+	}{Version: stateVersion, Snapshot: snapshot})
+	if err != nil || !utf8.Valid(data) {
+		return errors.New("records must contain valid JSON")
+	}
+	staged := ".state-" + rand.Text()
+	file, err := l.dir.OpenFile(staged, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	defer l.dir.Remove(staged)
+	_, err = file.Write(append(data, '\n'))
+	if err == nil {
+		err = file.Sync()
+	}
+	if err := errors.Join(err, file.Close()); err != nil {
+		return fmt.Errorf("stage snapshot: %w", err)
+	}
+	if err := l.ctx.Err(); err != nil {
+		return err
+	}
+	return replace(l.dir, staged, stateFile)
+}
