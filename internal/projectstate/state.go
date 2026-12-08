@@ -262,6 +262,10 @@ func (l *Locked) Read() (Snapshot, error) {
 // The caller must establish that it can proceed without adopting resources
 // before initializing a project whose state is missing.
 func (l *Locked) Initialize() (Snapshot, error) {
+	return l.initialize((*os.Root).Rename)
+}
+
+func (l *Locked) initialize(replace func(*os.Root, string, string) error) (Snapshot, error) {
 	snapshot, err := l.Read()
 	if !errors.Is(err, ErrMissing) {
 		return snapshot, err
@@ -269,7 +273,7 @@ func (l *Locked) Initialize() (Snapshot, error) {
 	var id [idBytes]byte
 	rand.Read(id[:])
 	snapshot.ID = hex.EncodeToString(id[:])
-	if err := l.write(snapshot, (*os.Root).Rename); err != nil {
+	if err := l.write(snapshot, replace); err != nil {
 		return Snapshot{}, err
 	}
 	return snapshot, nil

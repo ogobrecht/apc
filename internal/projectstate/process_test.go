@@ -202,6 +202,55 @@ func TestInterruptedStatePublication(t *testing.T) {
 	}
 }
 
+func TestInterruptedInitializationLeavesStateMissing(t *testing.T) {
+	dir := t.TempDir()
+	writer := startPeer(t, "before-initialize", dir, "")
+	writer.goAhead(t)
+	writer.ready(t)
+
+	stagingDir := filepath.Join(dir, stateDir)
+	entries, err := os.ReadDir(stagingDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("expected the lock and staged snapshot, got %v", entries)
+	}
+	var stagedPath string
+	for _, entry := range entries {
+		if entry.Name() != lockFile {
+			stagedPath = filepath.Join(stagingDir, entry.Name())
+			break
+		}
+	}
+	data, err := os.ReadFile(stagedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staged, err := decodeSnapshot(data)
+	if err != nil {
+		t.Fatalf("expected a complete staged identity: %v", err)
+	}
+	if _, err := Read(dir); !errors.Is(err, ErrMissing) {
+		t.Fatalf("read before publication = %v, want missing state", err)
+	}
+
+	writer.kill(t)
+	if abandoned, err := os.ReadFile(stagedPath); err != nil || !bytes.Equal(abandoned, data) {
+		t.Fatalf("complete staged file did not survive process termination: %v", err)
+	}
+	if _, err := Read(dir); !errors.Is(err, ErrMissing) {
+		t.Fatalf("read after interrupted initialization = %v, want missing state", err)
+	}
+	fresh := initialize(t, dir)
+	if fresh.ID == staged.ID {
+		t.Fatalf("retry reused the staged identity %q", staged.ID)
+	}
+	if got, err := Read(dir); err != nil || got.ID != fresh.ID {
+		t.Fatalf("read after retry = %q, %v; want %q", got.ID, err, fresh.ID)
+	}
+}
+
 func assertRecovery(t *testing.T, dir, id, want string) {
 	t.Helper()
 	got, err := Read(dir)
@@ -322,6 +371,11 @@ func TestStatePeer(t *testing.T) {
 		switch mode {
 		case "hold":
 			return pause()
+		case "before-initialize":
+			_, err := locked.initialize(func(*os.Root, string, string) error {
+				return pause()
+			})
+			return err
 		case "update":
 			snapshot, err := locked.Initialize()
 			if err != nil {

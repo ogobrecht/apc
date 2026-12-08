@@ -46,6 +46,8 @@ All five runs passed on each combination below with Go 1.27.4. On all three file
 
 The [project state tests](../../internal/projectstate/process_test.go) launch independent processes to initialize and update a single project through directory aliases. They exercise cancelled waits, caller deadlines, APC's default ten-second deadline, acquisition after the lock owner is killed, and interruption with a complete staged file both before and after replacement. The default deadline test advances the waiting process's clock while a separate process holds the actual filesystem lock. The tests also keep a read handle open across replacement, check concurrent reads for complete snapshots, and verify that an earlier recovery record survives both interruption cases.
 
+The first-initialization interruption test kills the writer after staging a complete identity and before publication. Reads report missing state before and after termination, even with the staged file present. Retrying initialization publishes a fresh identity.
+
 Run the package repeatedly on the target filesystem by pointing the OS temporary directory at a writable directory on that volume. Keep the Go build directory on an executable filesystem. On Linux and macOS, set `TMPDIR` and use:
 
 ```sh
@@ -73,5 +75,7 @@ Five runs passed on each of overlay (`/tmp`), tmpfs (`/dev/shm`), and the worksp
 Five runs on each of the same three filesystems also passed after adding the Unicode key, out-of-range version, and excessive snapshot nesting regressions. The link cases ran on all three filesystems. The nesting regression also passed with Go 1.26.0, whose JSON encoder previously accepted the snapshot that its decoder would reject. The project state test binaries cross-compiled for macOS arm64 and Windows amd64.
 
 With the automated default deadline check, the state suite passed five runs each on Linux overlay, tmpfs, and virtiofs with Go 1.27.4. All link cases ran. The state suite also passed on Linux with Go 1.26.0, and the macOS arm64 and Windows amd64 state test binaries cross-compiled again.
+
+With the initial publication interruption test, five more runs passed on each of overlay, tmpfs, and virtiofs with Go 1.27.4 and no skips. Linux tests also passed with Go 1.26.0. The macOS arm64 and Windows amd64 state test binaries cross-compiled.
 
 The Unix implementation uses nonblocking `flock`, and the Windows implementation uses a nonblocking exclusive `LockFileEx` byte-range lock. Publication uses Go's directory-relative `os.Root.Rename`. On Windows, Go attempts replacement with POSIX semantics, which allows existing reader handles to continue reading the previous file. Native verification of that behavior remains pending. [LockFileEx](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-lockfileex) · [Windows rename semantics](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_rename_information)
