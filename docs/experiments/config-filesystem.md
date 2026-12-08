@@ -134,4 +134,6 @@ A separate run exported an overlay-backed directory from the Linux QEMU host to 
 
 The share probe's explicit contention check passed on the workspace VirtioFS mount with both processes in one Linux guest. It timed out after ten seconds, left state absent, and published the expected ownership record on retry after the holder was killed. Control runs failed the contention check when the holder was absent and when the snapshot was malformed. The macOS arm64 and Windows amd64 probe binaries cross-compiled.
 
+The snapshot-open regression moves a regular snapshot aside after inspection and puts a relative symlink to it at the published path. APC now rejects that path after opening. The state suite passed five runs each on overlay, tmpfs, workspace VirtioFS, and the Alpine guest's XFS device with Go 1.27.4 and no skips. The competing-process test passed 100 consecutive runs on workspace VirtioFS. macOS arm64 and Windows amd64 state test binaries cross-compiled.
+
 Native APFS and NTFS runs and host/guest contention tests on the milestone's actual Podman machine shares remain pending.

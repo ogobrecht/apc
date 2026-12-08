@@ -28,6 +28,8 @@ const (
 // ErrMissing indicates that no project snapshot has been published.
 var ErrMissing = errors.New("project state is missing")
 
+var errSnapshotChanged = errors.New("snapshot changed while opening")
+
 // Records holds ownership and recovery data keyed by workflow. The workflow
 // that owns a record defines and validates its JSON payload.
 type Records struct {
@@ -130,21 +132,29 @@ func read(dir *os.Root) (Snapshot, *snapshotFile, error) {
 }
 
 func readSnapshotFile(dir *os.Root) (*snapshotFile, error) {
-	if err := checkRegular(dir, stateFile); errors.Is(err, os.ErrNotExist) {
+	entry, err := regularEntry(dir, stateFile)
+	if errors.Is(err, os.ErrNotExist) {
 		return nil, ErrMissing
-	} else if err != nil {
+	}
+	if err != nil {
 		return nil, err
 	}
-	file, err := dir.OpenFile(stateFile, os.O_RDONLY|nonblock, 0)
-	if errors.Is(err, os.ErrNotExist) {
-		// During concurrent publication on VirtioFS, an open can briefly
-		// report a missing file after a lookup has found a regular entry.
-		// A snapshot was already observed, so do not report ErrMissing here.
-		if err := checkRegular(dir, stateFile); err != nil {
-			return nil, err
-		}
-		file, err = dir.OpenFile(stateFile, os.O_RDONLY|nonblock, 0)
+	snapshot, err := readSnapshotEntry(dir, entry)
+	if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, errSnapshotChanged) {
+		return snapshot, err
 	}
+	// A rename can race with the open. On VirtioFS even the open itself
+	// may report a transient missing file. A snapshot was already observed,
+	// so a failed retry must remain distinct from ErrMissing.
+	entry, err = regularEntry(dir, stateFile)
+	if err != nil {
+		return nil, err
+	}
+	return readSnapshotEntry(dir, entry)
+}
+
+func readSnapshotEntry(dir *os.Root, entry os.FileInfo) (*snapshotFile, error) {
+	file, err := dir.OpenFile(stateFile, os.O_RDONLY|nonblock, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -156,6 +166,16 @@ func readSnapshotFile(dir *os.Root) (*snapshotFile, error) {
 	if err := checkOpenedFile(file, info); err != nil {
 		return nil, err
 	}
+	// OpenFile can follow an in-root symlink introduced after inspection.
+	// Require a regular current entry and match either generation so readers
+	// can still use a complete old snapshot during ordinary publication.
+	current, err := regularEntry(dir, stateFile)
+	if err != nil {
+		return nil, err
+	}
+	if !os.SameFile(entry, info) && !os.SameFile(current, info) {
+		return nil, errSnapshotChanged
+	}
 	data, err := io.ReadAll(file)
 	if err != nil {
 		return nil, err
@@ -163,15 +183,15 @@ func readSnapshotFile(dir *os.Root) (*snapshotFile, error) {
 	return &snapshotFile{info: info, data: data}, nil
 }
 
-func checkRegular(dir *os.Root, name string) error {
+func regularEntry(dir *os.Root, name string) (os.FileInfo, error) {
 	info, err := dir.Lstat(name)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !info.Mode().IsRegular() {
-		return errors.New("expected a regular file")
+		return nil, errors.New("expected a regular file")
 	}
-	return nil
+	return info, nil
 }
 
 func checkOpenedFile(file *os.File, info os.FileInfo) error {

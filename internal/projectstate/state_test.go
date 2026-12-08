@@ -222,6 +222,38 @@ func TestStatePathMustBeRegularAndUnaliased(t *testing.T) {
 	})
 }
 
+func TestReadRejectsSnapshotSymlinkIntroducedAfterInspection(t *testing.T) {
+	dir := t.TempDir()
+	snapshot := initialize(t, dir)
+	root, err := os.OpenRoot(filepath.Join(dir, stateDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	entry, err := regularEntry(root, stateFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const displaced = "displaced.json"
+	if err := root.Rename(stateFile, displaced); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(displaced, filepath.Join(root.Name(), stateFile)); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if got, err := readSnapshotEntry(root, entry); got != nil || err == nil || !strings.Contains(err.Error(), "expected a regular file") {
+		t.Fatalf("read snapshot through symlink after inspection: %v, %v", got, err)
+	}
+	data, err := root.ReadFile(displaced)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preserved, err := decodeSnapshot(data)
+	if err != nil || preserved.ID != snapshot.ID {
+		t.Fatalf("displaced snapshot changed: %s, %v", data, err)
+	}
+}
+
 func TestOpenStateDirRejectsReplacementAfterInspection(t *testing.T) {
 	for _, replacement := range []string{"directory", "symlink to original"} {
 		t.Run(replacement, func(t *testing.T) {

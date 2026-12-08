@@ -37,7 +37,7 @@ func WithLock(ctx context.Context, configDir string, fn func(*Locked) error) err
 		return lockError(path, err)
 	}
 	defer dir.Close()
-	if err := checkRegular(dir, lockFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if _, err := regularEntry(dir, lockFile); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return lockError(path, err)
 	}
 	file, err := dir.OpenFile(lockFile, os.O_RDWR|os.O_CREATE|nonblock, 0o600)
