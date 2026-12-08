@@ -449,13 +449,20 @@ func (p *statePeer) kill(t *testing.T) {
 
 func TestStatePeer(t *testing.T) {
 	args := os.Args
-	if len(args) != 6 || args[2] != "--" {
+	if len(args) < 3 || args[2] != "--" {
 		return
+	}
+	if len(args) != 6 {
+		t.Fatal("expected peer arguments: mode, project directory, record key")
 	}
 	mode, dir, key := args[3], args[4], args[5]
 	stdin := bufio.NewReader(os.Stdin)
-	if _, err := stdin.ReadByte(); err != nil {
-		t.Fatal(err)
+	// The manual share probe runs from two independent terminals. Regular
+	// subprocess tests still use the initial byte to synchronize their peers.
+	if mode != "probe-hold" && mode != "probe-blocked" {
+		if _, err := stdin.ReadByte(); err != nil {
+			t.Fatal(err)
+		}
 	}
 	pause := func() error {
 		fmt.Println("ready")
@@ -464,14 +471,14 @@ func TestStatePeer(t *testing.T) {
 	}
 	err := WithLock(t.Context(), dir, func(locked *Locked) error {
 		switch mode {
-		case "hold":
+		case "hold", "probe-hold":
 			return pause()
 		case "before-initialize":
 			_, err := locked.initialize(func(*os.Root, string, string) error {
 				return pause()
 			})
 			return err
-		case "update":
+		case "update", "probe-blocked":
 			snapshot, err := locked.Initialize()
 			if err != nil {
 				return err
@@ -500,6 +507,15 @@ func TestStatePeer(t *testing.T) {
 			return fmt.Errorf("unknown peer mode %q", mode)
 		}
 	})
+	if mode == "probe-blocked" {
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("expected the state lock deadline while the peer holds the lock, got %v", err)
+		}
+		if _, err := Read(dir); !errors.Is(err, ErrMissing) {
+			t.Fatalf("expected state to remain missing while the peer holds the lock, got %v", err)
+		}
+		return
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

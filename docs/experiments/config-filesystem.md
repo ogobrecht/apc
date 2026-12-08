@@ -56,19 +56,45 @@ TMPDIR=/path/on/test/volume GOTMPDIR=/tmp go test -count=5 -timeout=90s ./intern
 
 In PowerShell, set `$env:TMP` to a directory on the test volume and run `go test -count=5 -timeout=90s ./internal/projectstate`. Record the Go version, OS, filesystem, and any skipped link cases.
 
-To check locking between a Unix host and guest, build the test binary for each OS and architecture with `go test -c -o /tmp/projectstate.test ./internal/projectstate`. Keep each binary on a volume that allows execution. In each shell, set `project` to its local path to the same disposable project directory on the share. In the first environment, hold the lock and wait for `ready`.
+### Podman machine share probe
+
+Use the [Podman machine setup notes](podman-machine-mounts.md#set-up-the-backend-for-verification) to identify the provider and guest path for the host share. Build the state test binary for each OS and architecture with `go test -c -o <binary> ./internal/projectstate`. For example, use `/tmp/projectstate.test` on Unix or `projectstate.test.exe` on Windows. Keep each binary on a volume that allows execution. In each shell, set `project` to its local path to the same empty, disposable project directory on the share.
+
+Run the holder in one terminal and wait for `ready`.
 
 ```sh
-(printf g; cat) | /tmp/projectstate.test -test.run='^TestStatePeer$' -- hold "$project" ''
+/tmp/projectstate.test -test.run='^TestStatePeer$' -- probe-hold "$project" peer
 ```
 
-While the holder is still running, try updating the project from the other environment.
+```powershell
+& .\projectstate.test.exe '-test.run=^TestStatePeer$' '--' probe-hold $project peer
+```
+
+In the other environment, run the contention check while the holder is still running.
+
+```sh
+/tmp/projectstate.test -test.run='^TestStatePeer$' -- probe-blocked "$project" peer
+```
+
+```powershell
+& .\projectstate.test.exe '-test.run=^TestStatePeer$' '--' probe-blocked $project peer
+```
+
+The check passes only if the update reaches the lock deadline and state remains absent. If the update publishes while the holder is running, the check fails and leaves the snapshot as evidence. Stop the holder with `Ctrl+C`. Retry from the waiting environment and inspect the published state. The `peer` ownership record should contain the published project ID.
 
 ```sh
 printf g | /tmp/projectstate.test -test.run='^TestStatePeer$' -- update "$project" peer
+cat "$project/.apc/state.json"
 ```
 
-The update should fail with a lock deadline after ten seconds and leave `.apc/state.json` absent. Interrupt the holder with `Ctrl+C` and retry the update. It should succeed and publish the `peer` ownership record in `.apc/state.json`. Repeat with the host and guest roles reversed, using a fresh disposable directory. Record the share provider, filesystem, and outcome in both directions.
+```powershell
+'g' | & .\projectstate.test.exe '-test.run=^TestStatePeer$' '--' update $project peer
+Get-Content -LiteralPath (Join-Path $project '.apc/state.json')
+```
+
+Repeat with the host and guest roles reversed, using a fresh disposable directory. Record the share provider, filesystem, contention result, and outcome after holder exit in both directions.
+
+### Single-guest and local filesystem results
 
 Five runs passed on each of overlay (`/tmp`), tmpfs (`/dev/shm`), and the workspace's virtiofs mount. All processes ran in the same arm64 Linux environment using Debian 12 userspace, kernel 6.12.13, and Go 1.27.4. The workspace run exercises guest processes using the share. The tests exercise process termination. Power-loss durability is outside this verification.
 
@@ -95,5 +121,7 @@ The Unix implementation uses nonblocking `flock`, and the Windows implementation
 The full project state suite passed five runs with no skips on an XFS virtio block device inside an arm64 QEMU 10.0.0 VM. The guest used Alpine Linux 3.22 and kernel 6.12.121-0-virt. The volume was created with `mkfs.xfs` from xfsprogs 6.14.0. The statically linked Go 1.27.4 state test binary ran as an unprivileged user with `TMPDIR` on XFS and `-test.count=5 -test.timeout=90s -test.v`.
 
 A separate run exported an overlay-backed directory from the Linux QEMU host to that guest using virtiofsd 1.13.1 with `--cache never`. The two-direction hold/update probe above allowed the guest updater to publish while the host held the lock and allowed the host updater to publish while the guest held the lock. The snapshot appeared during the hold in both directions. Each updater also succeeded after the holder exited. The tested setup cannot serialize APC writers across the VM boundary. The same-guest VirtioFS results apply to processes sharing one guest kernel.
+
+The share probe's explicit contention check passed on the workspace VirtioFS mount with both processes in one Linux guest. It timed out after ten seconds, left state absent, and published the expected ownership record on retry after the holder was killed. Control runs failed the contention check when the holder was absent and when the snapshot was malformed. The macOS arm64 and Windows amd64 probe binaries cross-compiled.
 
 Native APFS and NTFS runs and host/guest contention tests on the milestone's actual Podman machine shares remain pending.
