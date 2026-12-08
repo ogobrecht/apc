@@ -55,17 +55,18 @@ func (cli CLI) run(ctx context.Context, timeout time.Duration, args ...string) e
 	}
 	cmd := command(ctx, args...)
 	cmd.WaitDelay = 2 * time.Second
-	if _, err := cmd.Output(); err != nil {
-		if ctx.Err() != nil {
-			err = ctx.Err()
-		}
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			if stderr := strings.TrimSpace(string(exitErr.Stderr)); stderr != "" {
-				return fmt.Errorf("podman %q: %w: %s", args, err, stderr)
-			}
-		}
-		return fmt.Errorf("podman %q: %w", args, err)
+	_, err := cmd.Output()
+	if err == nil {
+		return nil
 	}
-	return nil
+	if contextErr := ctx.Err(); contextErr != nil {
+		err = contextErr
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		if stderr := strings.TrimSpace(string(exitErr.Stderr)); stderr != "" {
+			return fmt.Errorf("podman %q: %w: %s", args, err, stderr)
+		}
+	}
+	return fmt.Errorf("podman %q: %w", args, err)
 }

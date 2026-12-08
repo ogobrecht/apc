@@ -17,9 +17,9 @@ func TestPullImages(t *testing.T) {
 	const shared = "example.org/shared:latest"
 	const clientOnly = "example.org/tool:1"
 	const serviceOnly = "example.org/web:1"
-	pullErr := errors.New("registry unavailable")
-	secondErr := errors.New("access denied")
-	adapter := &fakeImages{pullErrors: map[string]error{shared: pullErr, serviceOnly: secondErr}}
+	registryErr := errors.New("registry unavailable")
+	accessErr := errors.New("access denied")
+	adapter := &fakeImages{pullErrors: map[string]error{shared: registryErr, serviceOnly: accessErr}}
 	project := &config.Project{
 		Services: map[string]config.Container{
 			"db":  {Image: shared},
@@ -33,7 +33,7 @@ func TestPullImages(t *testing.T) {
 	}
 
 	results, err := service.PullImages(t.Context(), adapter, project)
-	if !errors.Is(err, pullErr) || !errors.Is(err, secondErr) {
+	if !errors.Is(err, registryErr) || !errors.Is(err, accessErr) {
 		t.Fatalf("PullImages error = %v, want both pull errors", err)
 	}
 	wantCalls := []imageCall{
@@ -44,22 +44,22 @@ func TestPullImages(t *testing.T) {
 	if !slices.Equal(adapter.calls, wantCalls) {
 		t.Fatalf("Podman calls = %v, want %v", adapter.calls, wantCalls)
 	}
-	want := []service.ImagePullResult{
-		{Reference: shared, Services: []string{"api", "db"}, Clients: []string{"shell"}},
+	wantResults := []service.ImagePullResult{
+		{Reference: shared, Services: []string{"api", "db"}, Clients: []string{"shell"}, Err: registryErr},
 		{Reference: clientOnly, Clients: []string{"tool"}},
-		{Reference: serviceOnly, Services: []string{"web"}},
+		{Reference: serviceOnly, Services: []string{"web"}, Err: accessErr},
 	}
-	if len(results) != len(want) {
-		t.Fatalf("results = %+v, want %d", results, len(want))
+	if len(results) != len(wantResults) {
+		t.Fatalf("results = %+v, want %d", results, len(wantResults))
 	}
-	for i, wantErr := range []error{pullErr, nil, secondErr} {
+	for i, want := range wantResults {
 		result := results[i]
-		if !errors.Is(result.Err, wantErr) {
-			t.Errorf("%s result error = %v, want %v", result.Reference, result.Err, wantErr)
+		if !errors.Is(result.Err, want.Err) {
+			t.Errorf("%s result error = %v, want %v", result.Reference, result.Err, want.Err)
 		}
-		result.Err = nil
-		if !reflect.DeepEqual(result, want[i]) {
-			t.Errorf("result = %+v, want %+v", result, want[i])
+		result.Err, want.Err = nil, nil
+		if !reflect.DeepEqual(result, want) {
+			t.Errorf("result = %+v, want %+v", result, want)
 		}
 	}
 }

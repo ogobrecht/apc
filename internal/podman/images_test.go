@@ -43,15 +43,14 @@ func TestImageExists(t *testing.T) {
 }
 
 func TestPullImage(t *testing.T) {
+	const reference = "example.org/web:latest"
 	t.Run("always", func(t *testing.T) {
-		const reference = "example.org/web:latest"
 		cli := fixtureCLI(t, 0, "pull", "--policy=always", "--", reference)
 		if err := cli.PullImage(t.Context(), reference, PullAlways); err != nil {
 			t.Fatal(err)
 		}
 	})
 	t.Run("missing policy failure", func(t *testing.T) {
-		const reference = "example.org/web:latest"
 		cli := fixtureCLI(t, 125, "pull", "--policy=missing", "--", reference)
 		err := cli.PullImage(t.Context(), reference, PullMissing)
 		var exitErr *exec.ExitError
@@ -60,7 +59,6 @@ func TestPullImage(t *testing.T) {
 		}
 	})
 	t.Run("canceled", func(t *testing.T) {
-		const reference = "example.org/web:latest"
 		cli := fixtureCLI(t, 0, "pull", "--policy=always", "--", reference)
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
@@ -68,6 +66,15 @@ func TestPullImage(t *testing.T) {
 			t.Fatalf("PullImage error = %v, want context cancellation", err)
 		}
 	})
+}
+
+func TestImageExistsWithoutPodman(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	var cli CLI
+	exists, err := cli.ImageExists(t.Context(), "example.org/web:latest")
+	if exists || !errors.Is(err, exec.ErrNotFound) {
+		t.Fatalf("ImageExists = %v, %v, want false and an executable lookup error", exists, err)
+	}
 }
 
 func fixtureCLI(t *testing.T, exitCode int, wantArgs ...string) CLI {
