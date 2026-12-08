@@ -140,4 +140,6 @@ The lock-open regressions introduce a dangling symlink after inspection of a mis
 
 The lock-open replacement regression substitutes a different regular file after inspection. APC now reports the changed lock by comparing the opened handle with the inspected entry and the current entry. The state suite passed five runs each on overlay, tmpfs, workspace VirtioFS, and the Alpine guest's XFS device with Go 1.27.4 and no skips. The competing-process test and lock-open regressions passed 100 consecutive runs on workspace VirtioFS. The macOS arm64 and Windows amd64 state test binaries cross-compiled.
 
+The staged snapshot regression substitutes a new file or edits the existing file in place while preserving its size and restoring its modification time. Both cases previously overwrote the published snapshot. APC now verifies the staged file and preserves the published bytes. With Go 1.27.4, the state suite passed five runs each on overlay, tmpfs, workspace VirtioFS, and the Alpine guest's XFS device with no skips. The competing-process and staged snapshot tests passed 100 consecutive runs on workspace VirtioFS. The macOS arm64 and Windows amd64 state test binaries cross-compiled.
+
 Native APFS and NTFS runs and host/guest contention tests on the milestone's actual Podman machine shares remain pending.

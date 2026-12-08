@@ -337,7 +337,7 @@ func TestReadRejectsSnapshotSymlinkIntroducedAfterInspection(t *testing.T) {
 	if err := os.Symlink(displaced, filepath.Join(root.Name(), stateFile)); err != nil {
 		t.Skipf("symlink unavailable: %v", err)
 	}
-	if got, err := readSnapshotEntry(root, entry); got != nil || err == nil || !strings.Contains(err.Error(), "expected a regular file") {
+	if got, err := readSnapshotEntry(root, stateFile, entry); got != nil || err == nil || !strings.Contains(err.Error(), "expected a regular file") {
 		t.Fatalf("read snapshot through symlink after inspection: %v, %v", got, err)
 	}
 	data, err := root.ReadFile(displaced)
@@ -488,6 +488,52 @@ func TestPublicationPreservesSameSizeEditWithRestoredModTime(t *testing.T) {
 		t.Fatalf("changed snapshot was overwritten: %q, %v", data, readErr)
 	}
 	assertStateDiagnostic(t, err, "snapshot changed")
+}
+
+func TestPublicationRejectsChangedStagedSnapshot(t *testing.T) {
+	for _, change := range []string{"replacement", "in-place edit"} {
+		t.Run(change, func(t *testing.T) {
+			dir := t.TempDir()
+			initialize(t, dir)
+			path := filepath.Join(dir, stateDir, stateFile)
+			original, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = WithLock(t.Context(), dir, func(locked *Locked) error {
+				_, previous, err := locked.read()
+				if err != nil {
+					return err
+				}
+				const staged = ".state-test"
+				stagedPath := filepath.Join(dir, stateDir, staged)
+				writeFile(t, stagedPath, string(original))
+				info, err := locked.dir.Lstat(staged)
+				if err != nil {
+					return err
+				}
+				changed := strings.Replace(string(original), `"version":1`, `"version":2`, 1)
+				if change == "replacement" {
+					writeFile(t, stagedPath+".replacement", changed)
+					if err := locked.dir.Rename(staged+".replacement", staged); err != nil {
+						return err
+					}
+				} else {
+					writeFile(t, stagedPath, changed)
+					if err := os.Chtimes(stagedPath, info.ModTime(), info.ModTime()); err != nil {
+						return err
+					}
+				}
+				return locked.publishStagedSnapshot(staged, &snapshotFile{info: info, data: original}, previous, (*os.Root).Rename)
+			})
+			if data, readErr := os.ReadFile(path); readErr != nil || string(data) != string(original) {
+				t.Fatalf("published state was overwritten: %q, %v", data, readErr)
+			}
+			if err == nil || !strings.Contains(err.Error(), "staged snapshot changed") {
+				t.Fatalf("publication error = %v, want staged snapshot changed", err)
+			}
+		})
+	}
 }
 
 func TestInvalidRecordKeysPreserveSnapshot(t *testing.T) {

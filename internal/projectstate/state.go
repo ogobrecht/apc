@@ -120,7 +120,7 @@ type snapshotFile struct {
 
 func read(dir *os.Root) (Snapshot, *snapshotFile, error) {
 	path := filepath.Join(dir.Name(), stateFile)
-	published, err := readSnapshotFile(dir)
+	published, err := readSnapshotFile(dir, stateFile)
 	if err != nil {
 		return Snapshot{}, nil, stateError(path, err)
 	}
@@ -131,30 +131,30 @@ func read(dir *os.Root) (Snapshot, *snapshotFile, error) {
 	return snapshot, published, nil
 }
 
-func readSnapshotFile(dir *os.Root) (*snapshotFile, error) {
-	entry, err := regularEntry(dir, stateFile)
+func readSnapshotFile(dir *os.Root, name string) (*snapshotFile, error) {
+	entry, err := regularEntry(dir, name)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, ErrMissing
 	}
 	if err != nil {
 		return nil, err
 	}
-	snapshot, err := readSnapshotEntry(dir, entry)
+	snapshot, err := readSnapshotEntry(dir, name, entry)
 	if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, errSnapshotChanged) {
 		return snapshot, err
 	}
 	// A rename can race with the open. On VirtioFS even the open itself
 	// may report a transient missing file. A snapshot was already observed,
 	// so a failed retry must remain distinct from ErrMissing.
-	entry, err = regularEntry(dir, stateFile)
+	entry, err = regularEntry(dir, name)
 	if err != nil {
 		return nil, err
 	}
-	return readSnapshotEntry(dir, entry)
+	return readSnapshotEntry(dir, name, entry)
 }
 
-func readSnapshotEntry(dir *os.Root, entry os.FileInfo) (*snapshotFile, error) {
-	file, err := dir.OpenFile(stateFile, os.O_RDONLY|nonblock, 0)
+func readSnapshotEntry(dir *os.Root, name string, entry os.FileInfo) (*snapshotFile, error) {
+	file, err := dir.OpenFile(name, os.O_RDONLY|nonblock, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -169,7 +169,7 @@ func readSnapshotEntry(dir *os.Root, entry os.FileInfo) (*snapshotFile, error) {
 	// OpenFile can follow an in-root symlink introduced after inspection.
 	// Require a regular current entry and match either generation so readers
 	// can still use a complete old snapshot during ordinary publication.
-	current, err := regularEntry(dir, stateFile)
+	current, err := regularEntry(dir, name)
 	if err != nil {
 		return nil, err
 	}
@@ -410,16 +410,32 @@ func (l *Locked) writeSnapshot(snapshot Snapshot, previous *snapshotFile, replac
 	if err != nil {
 		return err
 	}
-	defer l.dir.Remove(staged)
-	_, err = file.Write(append(data, '\n'))
+	data = append(data, '\n')
+	_, err = file.Write(data)
 	if err == nil {
 		err = file.Sync()
 	}
-	if err := errors.Join(err, file.Close()); err != nil {
+	info, statErr := file.Stat()
+	if statErr == nil {
+		defer func() {
+			// Leave a substituted entry alone when cleaning up the staged file.
+			if current, err := l.dir.Lstat(staged); err == nil && os.SameFile(info, current) {
+				_ = l.dir.Remove(staged)
+			}
+		}()
+	}
+	if err := errors.Join(err, statErr, file.Close()); err != nil {
 		return fmt.Errorf("stage snapshot: %w", err)
 	}
-	if err := checkSnapshotUnchanged(l.dir, previous); err != nil {
+	return l.publishStagedSnapshot(staged, &snapshotFile{info: info, data: data}, previous, replace)
+}
+
+func (l *Locked) publishStagedSnapshot(staged string, source, previous *snapshotFile, replace func(*os.Root, string, string) error) error {
+	if err := checkSnapshotUnchanged(l.dir, stateFile, previous); err != nil {
 		return err
+	}
+	if err := checkSnapshotUnchanged(l.dir, staged, source); err != nil {
+		return fmt.Errorf("staged snapshot changed: %w", err)
 	}
 	if err := l.checkLock(); err != nil {
 		return err
@@ -431,9 +447,9 @@ func (l *Locked) writeSnapshot(snapshot Snapshot, previous *snapshotFile, replac
 }
 
 // A nil previous entry means the writer saw missing state.
-func checkSnapshotUnchanged(dir *os.Root, previous *snapshotFile) error {
+func checkSnapshotUnchanged(dir *os.Root, name string, previous *snapshotFile) error {
 	if previous == nil {
-		_, err := dir.Lstat(stateFile)
+		_, err := dir.Lstat(name)
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
@@ -442,7 +458,7 @@ func checkSnapshotUnchanged(dir *os.Root, previous *snapshotFile) error {
 		}
 		return errors.New("snapshot changed since it was read")
 	}
-	observed, err := readSnapshotFile(dir)
+	observed, err := readSnapshotFile(dir, name)
 	if errors.Is(err, ErrMissing) {
 		return fmt.Errorf("snapshot changed since it was read: %w", err)
 	}
@@ -450,7 +466,7 @@ func checkSnapshotUnchanged(dir *os.Root, previous *snapshotFile) error {
 		return err
 	}
 	// The file may have been replaced while its contents were being read.
-	current, err := dir.Lstat(stateFile)
+	current, err := dir.Lstat(name)
 	if errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("snapshot changed since it was read: %w", err)
 	}
