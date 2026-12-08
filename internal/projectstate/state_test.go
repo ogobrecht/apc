@@ -285,6 +285,35 @@ func TestInvalidRecordKeysPreserveSnapshot(t *testing.T) {
 	}
 }
 
+func TestExcessiveSnapshotNestingPreservesState(t *testing.T) {
+	dir := t.TempDir()
+	first := initialize(t, dir)
+	if err := WithLock(t.Context(), dir, func(locked *Locked) error {
+		return locked.Publish(Records{Recovery: map[string]json.RawMessage{"downloads": json.RawMessage(pendingRecord)}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, stateDir, stateFile)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// This record is valid on its own, but the snapshot adds two object levels.
+	const depth = 9999
+	record := json.RawMessage(strings.Repeat("[", depth) + "0" + strings.Repeat("]", depth))
+	if !json.Valid(record) {
+		t.Fatal("expected the standalone record to be valid")
+	}
+	err = WithLock(t.Context(), dir, func(locked *Locked) error {
+		return locked.Publish(Records{Recovery: map[string]json.RawMessage{"downloads": record}})
+	})
+	assertStateDiagnostic(t, err, "snapshot must contain valid JSON")
+	if after, err := os.ReadFile(path); err != nil || string(after) != string(before) {
+		t.Fatalf("published state changed (before %d bytes, after %d bytes): %v", len(before), len(after), err)
+	}
+	assertRecovery(t, dir, first.ID, "")
+}
+
 func TestPrecancelledAcquisitionCreatesNothing(t *testing.T) {
 	dir := t.TempDir()
 	ctx, cancel := context.WithCancel(t.Context())

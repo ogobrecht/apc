@@ -311,8 +311,10 @@ func (l *Locked) writeSnapshot(snapshot Snapshot, replace func(*os.Root, string,
 		Version int `json:"version"`
 		Snapshot
 	}{Version: stateVersion, Snapshot: snapshot})
-	if err != nil || !utf8.Valid(data) {
-		return errors.New("records must contain valid JSON")
+	// RawMessage payloads can marshal individually but exceed the decoder's
+	// nesting limit once embedded in the snapshot.
+	if err != nil || !utf8.Valid(data) || !json.Valid(data) {
+		return errors.New("snapshot must contain valid JSON")
 	}
 	staged := ".state-" + rand.Text()
 	file, err := l.dir.OpenFile(staged, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
