@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -138,12 +139,12 @@ func decodeSnapshot(data []byte) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	var version *int
+	var version *big.Int
 	if err := json.Unmarshal(fields["version"], &version); err != nil || version == nil {
 		return Snapshot{}, errors.New("malformed state: version must be an integer")
 	}
-	if *version != stateVersion {
-		return Snapshot{}, fmt.Errorf("unsupported state version %d; a newer APC may be needed", *version)
+	if !version.IsInt64() || version.Int64() != stateVersion {
+		return Snapshot{}, fmt.Errorf("unsupported state version %s; a newer APC may be needed", version)
 	}
 	var snapshot Snapshot
 	if err := json.Unmarshal(fields["project_id"], &snapshot.ID); err != nil || !validID(snapshot.ID) {

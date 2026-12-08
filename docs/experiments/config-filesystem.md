@@ -70,6 +70,6 @@ The update should fail with a lock deadline after ten seconds and leave `.apc/st
 
 Five runs passed on each of overlay (`/tmp`), tmpfs (`/dev/shm`), and the workspace's virtiofs mount. All processes ran in the same arm64 Linux environment using Debian 12 userspace, kernel 6.12.13, and Go 1.27.4. The workspace run exercises guest processes using the share. Native APFS, XFS, and NTFS runs and locking between host and guest processes remain pending. The tests exercise process termination. Power-loss durability is outside this verification.
 
-After adding the malformed Unicode key regression, five more runs passed on each of the same three filesystems. The project state test binaries also cross-compiled for macOS arm64 and Windows amd64.
+Five runs on each of the same three filesystems also passed after adding the Unicode key and out-of-range version regressions. The project state test binaries cross-compiled for macOS arm64 and Windows amd64.
 
 The Unix implementation uses nonblocking `flock`, and the Windows implementation uses a nonblocking exclusive `LockFileEx` byte-range lock. Publication uses Go's directory-relative `os.Root.Rename`. On Windows, Go attempts replacement with POSIX semantics, which allows existing reader handles to continue reading the previous file. Native verification of that behavior remains pending. [LockFileEx](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-lockfileex) · [Windows rename semantics](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_rename_information)
