@@ -222,6 +222,76 @@ func TestStatePathMustBeRegularAndUnaliased(t *testing.T) {
 	})
 }
 
+func TestOpenLockDoesNotCreateThroughSymlink(t *testing.T) {
+	for _, name := range []string{"missing lock", "existing lock"} {
+		t.Run(name, func(t *testing.T) {
+			path := t.TempDir()
+			dir, err := os.OpenRoot(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer dir.Close()
+
+			var entry os.FileInfo
+			if name == "existing lock" {
+				writeFile(t, filepath.Join(path, lockFile), "")
+				entry, err = regularEntry(dir, lockFile)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := dir.Remove(lockFile); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			const target = "unrelated"
+			if err := os.Symlink(target, filepath.Join(path, lockFile)); err != nil {
+				if runtime.GOOS == "windows" {
+					t.Skipf("symlink unavailable: %v", err)
+				}
+				t.Fatal(err)
+			}
+			file, err := openLockEntry(dir, entry)
+			if file != nil {
+				file.Close()
+			}
+			if _, err := dir.Lstat(target); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("opening the lock changed the symlink target: %v", err)
+			}
+			if err == nil {
+				t.Fatal("opened a lock through a dangling symlink")
+			}
+		})
+	}
+}
+
+func TestOpenLockUsesConcurrentCreation(t *testing.T) {
+	path := t.TempDir()
+	dir, err := os.OpenRoot(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+
+	writeFile(t, filepath.Join(path, lockFile), "")
+	entry, err := regularEntry(dir, lockFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := openLockEntry(dir, nil) // The waiter previously observed a missing entry.
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(info, entry) {
+		t.Fatal("opened a different lock file")
+	}
+}
+
 func TestReadRejectsSnapshotSymlinkIntroducedAfterInspection(t *testing.T) {
 	dir := t.TempDir()
 	snapshot := initialize(t, dir)

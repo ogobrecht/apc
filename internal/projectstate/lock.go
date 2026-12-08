@@ -37,10 +37,11 @@ func WithLock(ctx context.Context, configDir string, fn func(*Locked) error) err
 		return lockError(path, err)
 	}
 	defer dir.Close()
-	if _, err := regularEntry(dir, lockFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+	entry, err := regularEntry(dir, lockFile)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return lockError(path, err)
 	}
-	file, err := dir.OpenFile(lockFile, os.O_RDWR|os.O_CREATE|nonblock, 0o600)
+	file, err := openLockEntry(dir, entry)
 	if err != nil {
 		return lockError(path, err)
 	}
@@ -59,6 +60,22 @@ func WithLock(ctx context.Context, configDir string, fn func(*Locked) error) err
 		return lockError(path, err)
 	}
 	return fn(locked)
+}
+
+func openLockEntry(dir *os.Root, entry os.FileInfo) (*os.File, error) {
+	const flags = os.O_RDWR | nonblock
+	if entry == nil {
+		// Exclusive creation cannot follow a symlink introduced after Lstat.
+		file, err := dir.OpenFile(lockFile, flags|os.O_CREATE|os.O_EXCL, 0o600)
+		if !errors.Is(err, os.ErrExist) {
+			return file, err
+		}
+		// A competing initializer may have created the same lock.
+		if _, err := regularEntry(dir, lockFile); err != nil {
+			return nil, err
+		}
+	}
+	return dir.OpenFile(lockFile, flags, 0)
 }
 
 func (l *Locked) checkLock() error {
