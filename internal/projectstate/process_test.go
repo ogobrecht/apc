@@ -206,6 +206,10 @@ func TestStateWriterCannotPublishThroughReplacedDirectory(t *testing.T) {
 	}
 	var published []byte
 	err = WithLock(t.Context(), dir, func(locked *Locked) error {
+		_, previous, err := locked.read()
+		if err != nil {
+			t.Fatal(err)
+		}
 		if err := locked.project.Rename(stateDir, stateDir+".old"); err != nil {
 			t.Fatal(err)
 		}
@@ -213,7 +217,6 @@ func TestStateWriterCannotPublishThroughReplacedDirectory(t *testing.T) {
 		peer.goAhead(t)
 		peer.wait(t)
 
-		var err error
 		published, err = os.ReadFile(statePath)
 		if err != nil {
 			t.Fatal(err)
@@ -222,7 +225,7 @@ func TestStateWriterCannotPublishThroughReplacedDirectory(t *testing.T) {
 		assertStateDiagnostic(t, err, "state directory changed")
 		// Exercise the final guard with the identity read before displacement.
 		first.Recovery = map[string]json.RawMessage{"downloads": json.RawMessage(pendingRecord)}
-		return locked.write(first, (*os.Root).Rename)
+		return locked.write(first, previous, (*os.Root).Rename)
 	})
 	assertStateDiagnostic(t, err, "state directory changed")
 	if got, err := os.ReadFile(statePath); err != nil || !bytes.Equal(got, published) {

@@ -252,6 +252,45 @@ func TestFailedPublicationPreservesSnapshot(t *testing.T) {
 	}
 }
 
+func TestPublicationPreservesSnapshotChangedSinceRead(t *testing.T) {
+	for _, name := range []string{"initialization", "replacement", "in-place edit"} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			if name != "initialization" {
+				initialize(t, dir)
+			}
+			path := filepath.Join(dir, stateDir, stateFile)
+			const replacement = `{"version":2,"future_record":true}`
+			err := WithLock(t.Context(), dir, func(locked *Locked) error {
+				pending, previous, err := locked.read()
+				if name == "initialization" {
+					if !errors.Is(err, ErrMissing) {
+						t.Fatalf("read = %v, want missing state", err)
+					}
+					pending.ID = "0123456789abcdef0123456789abcdef"
+				} else if err != nil {
+					t.Fatal(err)
+				}
+				// Change the destination after the writer's read (or missing
+				// check) without disturbing its open state directory or lock.
+				if name == "in-place edit" {
+					writeFile(t, path, replacement)
+				} else {
+					writeFile(t, path+".replacement", replacement)
+					if err := locked.dir.Rename(stateFile+".replacement", stateFile); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return locked.write(pending, previous, (*os.Root).Rename)
+			})
+			if data, readErr := os.ReadFile(path); readErr != nil || string(data) != replacement {
+				t.Fatalf("changed snapshot was overwritten: %q, %v", data, readErr)
+			}
+			assertStateDiagnostic(t, err, "snapshot changed")
+		})
+	}
+}
+
 func TestInvalidRecordKeysPreserveSnapshot(t *testing.T) {
 	for _, category := range []string{"ownership", "recovery"} {
 		t.Run(category, func(t *testing.T) {

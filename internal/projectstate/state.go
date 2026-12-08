@@ -54,7 +54,8 @@ func Read(configDir string) (Snapshot, error) {
 		return Snapshot{}, stateError(path, err)
 	}
 	defer dir.Close()
-	return read(dir)
+	snapshot, _, err := read(dir)
+	return snapshot, err
 }
 
 func openStateDir(project *os.Root, create bool) (*os.Root, error) {
@@ -76,37 +77,38 @@ func openStateDir(project *os.Root, create bool) (*os.Root, error) {
 	return project.OpenRoot(stateDir)
 }
 
-func read(dir *os.Root) (Snapshot, error) {
-	snapshot, err := readSnapshot(dir)
+func read(dir *os.Root) (Snapshot, os.FileInfo, error) {
+	snapshot, info, err := readSnapshot(dir)
 	if err != nil {
-		return Snapshot{}, stateError(filepath.Join(dir.Name(), stateFile), err)
+		return Snapshot{}, nil, stateError(filepath.Join(dir.Name(), stateFile), err)
 	}
-	return snapshot, nil
+	return snapshot, info, nil
 }
 
-func readSnapshot(dir *os.Root) (Snapshot, error) {
+func readSnapshot(dir *os.Root) (Snapshot, os.FileInfo, error) {
 	if err := checkRegular(dir, stateFile); errors.Is(err, os.ErrNotExist) {
-		return Snapshot{}, ErrMissing
+		return Snapshot{}, nil, ErrMissing
 	} else if err != nil {
-		return Snapshot{}, err
+		return Snapshot{}, nil, err
 	}
 	file, err := dir.OpenFile(stateFile, os.O_RDONLY|nonblock, 0)
 	if err != nil {
-		return Snapshot{}, err
+		return Snapshot{}, nil, err
 	}
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil {
-		return Snapshot{}, err
+		return Snapshot{}, nil, err
 	}
 	if err := checkOpenedFile(file, info); err != nil {
-		return Snapshot{}, err
+		return Snapshot{}, nil, err
 	}
 	data, err := io.ReadAll(file)
 	if err != nil {
-		return Snapshot{}, err
+		return Snapshot{}, nil, err
 	}
-	return decodeSnapshot(data)
+	snapshot, err := decodeSnapshot(data)
+	return snapshot, info, err
 }
 
 func checkRegular(dir *os.Root, name string) error {
@@ -258,8 +260,13 @@ type Locked struct {
 
 // Read returns the latest snapshot under the state lock.
 func (l *Locked) Read() (Snapshot, error) {
+	snapshot, _, err := l.read()
+	return snapshot, err
+}
+
+func (l *Locked) read() (Snapshot, os.FileInfo, error) {
 	if err := l.checkLock(); err != nil {
-		return Snapshot{}, stateError(filepath.Join(l.dir.Name(), stateFile), err)
+		return Snapshot{}, nil, stateError(filepath.Join(l.dir.Name(), stateFile), err)
 	}
 	return read(l.dir)
 }
@@ -272,14 +279,14 @@ func (l *Locked) Initialize() (Snapshot, error) {
 }
 
 func (l *Locked) initialize(replace func(*os.Root, string, string) error) (Snapshot, error) {
-	snapshot, err := l.Read()
+	snapshot, previous, err := l.read()
 	if !errors.Is(err, ErrMissing) {
 		return snapshot, err
 	}
 	var id [idBytes]byte
 	rand.Read(id[:])
 	snapshot.ID = hex.EncodeToString(id[:])
-	if err := l.write(snapshot, replace); err != nil {
+	if err := l.write(snapshot, previous, replace); err != nil {
 		return Snapshot{}, err
 	}
 	return snapshot, nil
@@ -292,22 +299,22 @@ func (l *Locked) Publish(records Records) error {
 }
 
 func (l *Locked) publish(records Records, replace func(*os.Root, string, string) error) error {
-	snapshot, err := l.Read()
+	snapshot, previous, err := l.read()
 	if err != nil {
 		return err
 	}
 	snapshot.Records = records
-	return l.write(snapshot, replace)
+	return l.write(snapshot, previous, replace)
 }
 
-func (l *Locked) write(snapshot Snapshot, replace func(*os.Root, string, string) error) error {
-	if err := l.writeSnapshot(snapshot, replace); err != nil {
+func (l *Locked) write(snapshot Snapshot, previous os.FileInfo, replace func(*os.Root, string, string) error) error {
+	if err := l.writeSnapshot(snapshot, previous, replace); err != nil {
 		return stateError(filepath.Join(l.dir.Name(), stateFile), fmt.Errorf("publish: %w", err))
 	}
 	return nil
 }
 
-func (l *Locked) writeSnapshot(snapshot Snapshot, replace func(*os.Root, string, string) error) error {
+func (l *Locked) writeSnapshot(snapshot Snapshot, previous os.FileInfo, replace func(*os.Root, string, string) error) error {
 	if err := l.ctx.Err(); err != nil {
 		return err
 	}
@@ -339,6 +346,9 @@ func (l *Locked) writeSnapshot(snapshot Snapshot, replace func(*os.Root, string,
 	if err := errors.Join(err, file.Close()); err != nil {
 		return fmt.Errorf("stage snapshot: %w", err)
 	}
+	if err := checkSnapshotUnchanged(l.dir, previous); err != nil {
+		return err
+	}
 	if err := l.checkLock(); err != nil {
 		return err
 	}
@@ -346,6 +356,26 @@ func (l *Locked) writeSnapshot(snapshot Snapshot, replace func(*os.Root, string,
 		return err
 	}
 	return replace(l.dir, staged, stateFile)
+}
+
+// A nil previous entry means the writer saw missing state.
+func checkSnapshotUnchanged(dir *os.Root, previous os.FileInfo) error {
+	current, err := dir.Lstat(stateFile)
+	if errors.Is(err, os.ErrNotExist) {
+		if previous == nil {
+			return nil
+		}
+		return fmt.Errorf("snapshot changed since it was read: %w", err)
+	}
+	if err != nil {
+		return err
+	}
+	if previous == nil || !current.Mode().IsRegular() || !os.SameFile(previous, current) ||
+		previous.Size() != current.Size() || !previous.ModTime().Equal(current.ModTime()) ||
+		previous.Mode() != current.Mode() {
+		return errors.New("snapshot changed since it was read")
+	}
+	return nil
 }
 
 func validateRecordKeys(category string, records map[string]json.RawMessage) error {
