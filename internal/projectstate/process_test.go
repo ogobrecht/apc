@@ -170,25 +170,35 @@ func TestStateLockRejectsHardLinkToLiveOwner(t *testing.T) {
 }
 
 func TestStateLockRejectsDisplacedHandle(t *testing.T) {
-	for _, duringWait := range []bool{false, true} {
-		name := "before waiting"
-		if duringWait {
-			name = "while waiting"
-		}
-		t.Run(name, func(t *testing.T) {
-			testDisplacedLock(t, duringWait)
+	for _, tt := range []struct {
+		name       string
+		duringWait bool
+		entry      string
+		diagnostic string
+	}{
+		{"lock before waiting", false, lockFile, "lock file changed"},
+		{"lock while waiting", true, lockFile, "lock file changed"},
+		{"directory while waiting", true, stateDir, "state directory changed"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			testDisplacedLock(t, tt.duringWait, tt.entry, tt.diagnostic)
 		})
 	}
 }
 
-func testDisplacedLock(t *testing.T, duringWait bool) {
+func testDisplacedLock(t *testing.T, duringWait bool, entry, diagnostic string) {
 	t.Helper()
 	dir := t.TempDir()
 	owner := startPeer(t, "hold", dir, "")
 	owner.goAhead(t)
 	owner.ready(t)
 
-	root, err := os.OpenRoot(filepath.Join(dir, stateDir))
+	project, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer project.Close()
+	root, err := openStateDir(project, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,11 +208,21 @@ func testDisplacedLock(t *testing.T, duringWait bool) {
 		t.Fatal(err)
 	}
 	defer file.Close()
+	waiter := &Locked{project: project, dir: root, lock: file}
 
 	displace := func(t *testing.T) {
 		t.Helper()
-		if err := root.Rename(lockFile, lockFile+".old"); err != nil {
+		parent := root
+		if entry == stateDir {
+			parent = project
+		}
+		if err := parent.Rename(entry, entry+".old"); err != nil {
 			t.Fatal(err)
+		}
+		if entry == stateDir {
+			if err := parent.Mkdir(stateDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
 		}
 		writeFile(t, filepath.Join(dir, stateDir, lockFile), "")
 	}
@@ -214,19 +234,19 @@ func testDisplacedLock(t *testing.T, duringWait bool) {
 			displace(t)
 		}
 		result := make(chan error, 1)
-		go func() { result <- waitForLock(ctx, root, file) }()
+		go func() { result <- waiter.waitForLock(ctx) }()
 		if duringWait {
 			// The waiter has polled the live owner's lock and is now waiting
 			// for its next attempt. The owner keeps that lock throughout.
 			synctest.Wait()
 			displace(t)
 		}
-		if err := <-result; err == nil || !strings.Contains(err.Error(), "lock file changed") {
-			t.Fatalf("waiting on a displaced lock = %v, want lock file changed", err)
+		if err := <-result; err == nil || !strings.Contains(err.Error(), diagnostic) {
+			t.Fatalf("waiting with a displaced %s entry = %v, want %q", entry, err, diagnostic)
 		}
 	})
 	if _, err := Read(dir); !errors.Is(err, ErrMissing) {
-		t.Fatalf("waiting on a displaced lock changed state: %v", err)
+		t.Fatalf("waiting with a displaced %s entry changed state: %v", entry, err)
 	}
 }
 

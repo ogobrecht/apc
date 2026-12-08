@@ -45,10 +45,10 @@ func WithLock(ctx context.Context, configDir string, fn func(*Locked) error) err
 		return lockError(path, err)
 	}
 	defer file.Close() // Closing this handle releases the OS lock on all supported platforms.
-	if err := waitForLock(waitCtx, dir, file); err != nil {
+	locked := &Locked{ctx: ctx, project: project, dir: dir, lock: file}
+	if err := locked.waitForLock(waitCtx); err != nil {
 		return lockError(path, err)
 	}
-	locked := &Locked{ctx: ctx, project: project, dir: dir, lock: file}
 	if err := locked.checkLock(); err != nil {
 		return lockError(path, err)
 	}
@@ -86,17 +86,17 @@ func checkLockFile(dir *os.Root, file *os.File) error {
 	return checkOpenedFile(file, info)
 }
 
-func waitForLock(ctx context.Context, dir *os.Root, file *os.File) error {
+func (l *Locked) waitForLock(ctx context.Context) error {
 	ticker := time.NewTicker(lockInterval)
 	defer ticker.Stop()
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := checkLockFile(dir, file); err != nil {
+		if err := l.checkLock(); err != nil {
 			return err
 		}
-		acquired, err := tryLock(file)
+		acquired, err := tryLock(l.lock)
 		if err != nil {
 			return err
 		}

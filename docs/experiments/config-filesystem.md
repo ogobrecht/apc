@@ -124,6 +124,8 @@ A separate regression replaces the lock path after a waiter has already tried to
 
 The Unix implementation uses nonblocking `flock`, and the Windows implementation uses a nonblocking exclusive `LockFileEx` byte-range lock. Publication uses Go's directory-relative `os.Root.Rename`. On Windows, Go attempts replacement with POSIX semantics, which allows existing reader handles to continue reading the previous file. Native verification of that behavior remains pending. [LockFileEx](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-lockfileex) · [Windows rename semantics](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_rename_information)
 
+Moving the entire `.apc` directory during a wait also used to produce a deadline error. The old lock entry remained valid relative to the displaced directory's open handle. Checking the directory entry along with the lock on each poll now reports the directory replacement while the owner is alive and leaves state absent. With this regression, the state suite passed five runs each on Linux overlay, tmpfs, and workspace VirtioFS with Go 1.27.4 and no skips. The macOS arm64 and Windows amd64 state test binaries cross-compiled.
+
 ### XFS and cross-boundary VirtioFS
 
 The full project state suite passed five runs with no skips on an XFS virtio block device inside an arm64 QEMU 10.0.0 VM. The guest used Alpine Linux 3.22 and kernel 6.12.121-0-virt. The volume was created with `mkfs.xfs` from xfsprogs 6.14.0. The statically linked Go 1.27.4 state test binary ran as an unprivileged user with `TMPDIR` on XFS and `-test.count=5 -test.timeout=90s -test.v`.
