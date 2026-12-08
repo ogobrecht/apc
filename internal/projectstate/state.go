@@ -136,6 +136,15 @@ func readSnapshotFile(dir *os.Root) (*snapshotFile, error) {
 		return nil, err
 	}
 	file, err := dir.OpenFile(stateFile, os.O_RDONLY|nonblock, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		// During concurrent publication on VirtioFS, an open can briefly
+		// report a missing file after a lookup has found a regular entry.
+		// A snapshot was already observed, so do not report ErrMissing here.
+		if err := checkRegular(dir, stateFile); err != nil {
+			return nil, err
+		}
+		file, err = dir.OpenFile(stateFile, os.O_RDONLY|nonblock, 0)
+	}
 	if err != nil {
 		return nil, err
 	}

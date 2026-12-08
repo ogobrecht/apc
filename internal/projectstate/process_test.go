@@ -169,6 +169,41 @@ func TestStateLockRejectsHardLinkToLiveOwner(t *testing.T) {
 	}
 }
 
+func TestStateLockRejectsDisplacedHandleBeforeWaiting(t *testing.T) {
+	dir := t.TempDir()
+	owner := startPeer(t, "hold", dir, "")
+	owner.goAhead(t)
+	owner.ready(t)
+
+	root, err := os.OpenRoot(filepath.Join(dir, stateDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	file, err := root.OpenFile(lockFile, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+
+	// The waiter opened the same file as the live owner, but the path now
+	// names a different file.
+	if err := root.Rename(lockFile, lockFile+".old"); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, stateDir, lockFile), "")
+
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Millisecond)
+	defer cancel()
+	err = waitForLock(ctx, root, file)
+	if err == nil || !strings.Contains(err.Error(), "lock file changed") {
+		t.Fatalf("waiting on a displaced lock = %v, want lock file changed", err)
+	}
+	if _, err := Read(dir); !errors.Is(err, ErrMissing) {
+		t.Fatalf("waiting on a displaced lock changed state: %v", err)
+	}
+}
+
 func TestStateWriterCannotPublishThroughReplacedLock(t *testing.T) {
 	dir := t.TempDir()
 	first := initialize(t, dir)
