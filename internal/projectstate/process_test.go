@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -112,6 +113,26 @@ func TestStateLockWaitAndOwnerExit(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected cancelled wait, got %v", err)
 	}
+
+	t.Run("default acquisition deadline", func(t *testing.T) {
+		// The owner is a real process. Virtual time lets the waiter exercise
+		// APC's full deadline on every test volume without a ten-second pause.
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 11*time.Second)
+			defer cancel()
+			started := time.Now()
+			err := WithLock(ctx, alias, func(*Locked) error {
+				t.Error("waiter entered callback while another process held the lock")
+				return nil
+			})
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("expected the default lock deadline, got %v", err)
+			}
+			if elapsed := time.Since(started); elapsed != 10*time.Second {
+				t.Fatalf("default lock deadline elapsed after %v, want 10s", elapsed)
+			}
+		})
+	})
 
 	if _, err := Read(dir); !errors.Is(err, ErrMissing) {
 		t.Fatalf("waiting processes changed state: %v", err)
