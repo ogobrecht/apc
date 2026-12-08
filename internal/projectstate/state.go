@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -162,7 +163,7 @@ func decodeSnapshot(data []byte) (Snapshot, error) {
 		}
 		entries, err := decodeFields(raw)
 		if err != nil {
-			return Snapshot{}, fmt.Errorf("malformed state: %s must be an object with unique keys", key)
+			return Snapshot{}, fmt.Errorf("%s must be an object with unique keys: %w", key, err)
 		}
 		*records = entries
 	}
@@ -178,11 +179,15 @@ func decodeFields(data []byte) (map[string]json.RawMessage, error) {
 	_, _ = decoder.Token() // Validated opening brace.
 	fields := make(map[string]json.RawMessage)
 	for decoder.More() {
+		start := decoder.InputOffset()
 		token, err := decoder.Token()
 		if err != nil {
 			return nil, errors.New("malformed state: invalid field name")
 		}
 		key := token.(string)
+		if strings.ContainsRune(key, utf8.RuneError) && hasUnpairedSurrogate(data[start:decoder.InputOffset()]) {
+			return nil, errors.New("malformed state: field name contains an unpaired Unicode surrogate")
+		}
 		if _, exists := fields[key]; exists {
 			return nil, errors.New("malformed state: repeated field name")
 		}
@@ -193,6 +198,38 @@ func decodeFields(data []byte) (map[string]json.RawMessage, error) {
 		fields[key] = value
 	}
 	return fields, nil
+}
+
+// hasUnpairedSurrogate examines the escapes in a validated JSON field name.
+// encoding/json substitutes U+FFFD for unpaired surrogates, which would rename
+// the record the next time we publish its snapshot.
+func hasUnpairedSurrogate(raw []byte) bool {
+	for {
+		escape := bytes.IndexByte(raw, '\\')
+		if escape < 0 {
+			return false
+		}
+		raw = raw[escape+1:]
+		if raw[0] != 'u' {
+			raw = raw[1:]
+			continue
+		}
+		code, _ := strconv.ParseUint(string(raw[1:5]), 16, 16)
+		raw = raw[5:]
+		switch {
+		case code >= 0xDC00 && code <= 0xDFFF:
+			return true
+		case code >= 0xD800 && code <= 0xDBFF:
+			if len(raw) < 6 || raw[0] != '\\' || raw[1] != 'u' {
+				return true
+			}
+			low, _ := strconv.ParseUint(string(raw[2:6]), 16, 16)
+			if low < 0xDC00 || low > 0xDFFF {
+				return true
+			}
+			raw = raw[6:]
+		}
+	}
 }
 
 func validID(id string) bool {

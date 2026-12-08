@@ -87,6 +87,10 @@ func TestInvalidStateIsPreserved(t *testing.T) {
 		{"invalid records", `{"version":1,"project_id":"` + id + `","ownership":[]}`, "ownership must be an object"},
 		{"null records", `{"version":1,"project_id":"` + id + `","recovery":null}`, "recovery must be an object"},
 		{"duplicate records", `{"version":1,"project_id":"` + id + `","recovery":{"downloads":{},"downloads":{}}}`, "recovery must be an object with unique keys"},
+		{"unpaired surrogate field", `{"version":1,"project_id":"` + id + `","\ud800":{}}`, "field name contains an unpaired Unicode surrogate"},
+		{"unpaired high surrogate record key", `{"version":1,"project_id":"` + id + `","ownership":{"\ud800":{}}}`, "field name contains an unpaired Unicode surrogate"},
+		{"unpaired low surrogate record key", `{"version":1,"project_id":"` + id + `","recovery":{"\udc00":{}}}`, "field name contains an unpaired Unicode surrogate"},
+		{"invalid surrogate pair record key", `{"version":1,"project_id":"` + id + `","recovery":{"\ud800\ud800":{}}}`, "field name contains an unpaired Unicode surrogate"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -106,6 +110,30 @@ func TestInvalidStateIsPreserved(t *testing.T) {
 				t.Fatalf("invalid state changed: %q, %v", data, err)
 			}
 		})
+	}
+}
+
+func TestReadUnicodeRecordKeys(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, stateDir, stateFile)
+	if err := os.Mkdir(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, path, `{"version":1,"project_id":"0123456789abcdef0123456789abcdef",
+		"recovery":{"\uD83D\uDE00":true,"\ufffd":false,"\\ud800":null,"�":true}}`)
+	// Escaped and literal forms of the same valid key still count as duplicates.
+	_, err := Read(dir)
+	assertStateDiagnostic(t, err, "repeated field name")
+	writeFile(t, path, `{"version":1,"project_id":"0123456789abcdef0123456789abcdef",
+		"recovery":{"\uD83D\uDE00\ufffd":true,"\ufffd":false,"\\ud800�":null}}`)
+	got, err := Read(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]string{"😀�": "true", "�": "false", `\ud800�`: "null"} {
+		if value := string(got.Recovery[key]); value != want {
+			t.Errorf("recovery[%q] = %q, want %q", key, value, want)
+		}
 	}
 }
 
