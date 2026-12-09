@@ -614,6 +614,51 @@ func TestPrecancelledAcquisitionCreatesNothing(t *testing.T) {
 	}
 }
 
+func TestReadRejectsDisplacementDuringValidation(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		wantErr error
+	}{
+		{"existing state", nil},
+		{"missing state", ErrMissing},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			project := t.TempDir()
+			path := filepath.Join(project, stateDir)
+			if tt.wantErr == nil {
+				initialize(t, project)
+			} else if err := os.Mkdir(path, 0o700); err != nil {
+				t.Fatal(err)
+			}
+
+			root, err := os.OpenRoot(project)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			var replacement Snapshot
+			snapshot, err := readProject(project, func(dir *os.Root) (Snapshot, *snapshotFile, error) {
+				snapshot, file, err := read(dir)
+				if !errors.Is(err, tt.wantErr) {
+					t.Fatalf("read before displacement = %v, want %v", err, tt.wantErr)
+				}
+				if err := root.Rename(stateDir, stateDir+".displaced"); err != nil {
+					t.Fatal(err)
+				}
+				replacement = initialize(t, project)
+				return snapshot, file, err
+			})
+			assertStateDiagnostic(t, err, "state directory changed")
+			if snapshot.ID != "" {
+				t.Fatalf("returned identity from the displaced directory: %q", snapshot.ID)
+			}
+			if got, err := Read(project); err != nil || got.ID != replacement.ID {
+				t.Fatalf("read after displacement = %q, %v; want %q", got.ID, err, replacement.ID)
+			}
+		})
+	}
+}
+
 func TestLockedReadRejectsDisplacementDuringValidation(t *testing.T) {
 	for _, tt := range []struct {
 		entry, diagnostic string

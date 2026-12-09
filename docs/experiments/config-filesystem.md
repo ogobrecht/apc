@@ -144,4 +144,6 @@ The staged snapshot regression substitutes a new file or edits the existing file
 
 The locked-read regression displaces the lock after loading an existing snapshot and displaces the state directory after observing missing state. APC checks the lock and directory after both outcomes before using the result. With Go 1.27.4, the state suite passed five runs each on Linux overlay, tmpfs, and workspace VirtioFS with no skips. The macOS arm64 and Windows amd64 state test binaries cross-compiled.
 
+The unlocked-read regression replaces `.apc` after the reader sees an existing snapshot or observes missing state in the original directory. In both cases APC reports that the state directory changed. A subsequent read returns the replacement directory's identity. With Go 1.27.4, the state suite passed five runs each on Linux overlay, tmpfs, and workspace VirtioFS with no skips. The macOS arm64 and Windows amd64 state test binaries cross-compiled.
+
 Native APFS and NTFS runs and host/guest contention tests on the milestone's actual Podman machine shares remain pending.
