@@ -170,4 +170,6 @@ The open-reader probe now detects when an update drops an earlier ownership or r
 
 A separate-process regression starts the open-reader probe with valid records containing whitespace and a literal ampersand. The probe previously reported a record change when the normal writer compacted and escaped those records. The regression and dropped-record checks passed in five state suite runs each on Linux overlay, tmpfs, and workspace VirtioFS with Go 1.27.4 and no skips. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
 
+The lock setup regression moves `.apc` after creation and before inspection. The lock path reports a changed directory, while an unlocked read of a project that has never been initialized still reports missing state. The state suite passed five runs each on Linux overlay, tmpfs, and workspace VirtioFS with Go 1.27.4. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
+
 Native APFS and NTFS runs and host/guest contention tests on the milestone's actual Podman machine shares remain pending.

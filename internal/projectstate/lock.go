@@ -32,6 +32,9 @@ func WithLock(ctx context.Context, configDir string, fn func(*Locked) error) err
 		return lockError(path, err)
 	}
 	defer project.Close()
+	if err := project.Mkdir(stateDir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return lockError(path, err)
+	}
 	dir, err := openStateDir(project, true)
 	if err != nil {
 		return lockError(path, err)

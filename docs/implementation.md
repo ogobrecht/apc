@@ -52,7 +52,7 @@ APC creates a missing lock file exclusively. If another process creates the entr
 
 Before rename, APC also compares the staged file's identity, metadata, and bytes with the snapshot it wrote. A detected replacement or edit aborts publication and preserves the published snapshot. If the staged file or a previously read snapshot disappears, APC reports a publication failure. Cleanup checks that the staged path still names the file APC created before removing it.
 
-APC verifies the state directory again before a read returns a snapshot or reports missing state from an open directory. Locked reads verify the lock file too. A displacement detected during validation also prevents the lock callback from starting.
+APC verifies the state directory again before a read returns a snapshot or reports missing state from an open directory. Locked reads verify the lock file too. A displacement detected during validation also prevents the lock callback from starting. If the state directory disappears after the lock setup creates it or finds that it already exists, APC reports that the directory changed.
 
 ## Pod and container names
 

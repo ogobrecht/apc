@@ -350,6 +350,32 @@ func TestReadRejectsSnapshotSymlinkIntroducedAfterInspection(t *testing.T) {
 	}
 }
 
+func TestOpenStateDirDistinguishesDisappearanceFromMissing(t *testing.T) {
+	project, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer project.Close()
+	if _, err := Read(project.Name()); !errors.Is(err, ErrMissing) {
+		t.Fatalf("read without a state directory = %v, want missing state", err)
+	}
+
+	if err := project.Mkdir(stateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const displaced = stateDir + ".displaced"
+	if err := project.Rename(stateDir, displaced); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := openStateDir(project, true)
+	if dir != nil {
+		dir.Close()
+	}
+	if err == nil || errors.Is(err, ErrMissing) || !strings.Contains(err.Error(), "state directory changed") {
+		t.Fatalf("open after lock setup = %v, want state directory changed", err)
+	}
+}
+
 func TestOpenStateDirRejectsReplacementAfterInspection(t *testing.T) {
 	for _, replacement := range []string{"directory", "symlink to original"} {
 		t.Run(replacement, func(t *testing.T) {

@@ -71,14 +71,12 @@ func readProject(configDir string, load func(*os.Root) (Snapshot, *snapshotFile,
 	return snapshot, file, err
 }
 
-func openStateDir(project *os.Root, create bool) (*os.Root, error) {
-	if create {
-		if err := project.Mkdir(stateDir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-			return nil, err
-		}
-	}
+func openStateDir(project *os.Root, required bool) (*os.Root, error) {
 	info, err := project.Lstat(stateDir)
 	if errors.Is(err, os.ErrNotExist) {
+		if required {
+			return nil, fmt.Errorf("state directory changed: %w", err)
+		}
 		return nil, ErrMissing
 	}
 	if err != nil {
