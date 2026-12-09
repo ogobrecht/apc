@@ -80,7 +80,7 @@ In the other environment, run the contention check while the holder is still run
 & .\projectstate.test.exe '-test.run=^TestStatePeer$' '--' probe-blocked $project peer
 ```
 
-The check passes only if the update reaches the lock deadline and state remains absent. If the update publishes while the holder is running, the check fails and leaves the snapshot as evidence. Stop the holder with `Ctrl+C`. Retry from the waiting environment and inspect the published state. The `peer` ownership record should contain the published project ID.
+The check passes only if the waiter reaches the lock deadline and the snapshot stays unchanged, including when it starts absent. If the waiter acquires the lock while the holder is running, the probe fails before writing a snapshot. Stop the holder with `Ctrl+C`. Publish from the waiting environment and inspect the state. The `peer` ownership record should contain the published project ID.
 
 ```sh
 printf g | /tmp/projectstate.test -test.run='^TestStatePeer$' -- update "$project" peer
@@ -92,7 +92,7 @@ cat "$project/.apc/state.json"
 Get-Content -LiteralPath (Join-Path $project '.apc/state.json')
 ```
 
-Repeat with the host and guest roles reversed, using a fresh disposable directory. Record the share provider, filesystem, contention result, and outcome after holder exit in both directions.
+In both environments, read the published snapshot and confirm the same project ID and `peer` record. Repeat the contention check against this initialized project. After stopping the holder, run the publication command with `peer` replaced by `second-peer` and check that both environments see the original ID and both records. Repeat both cases with the host and guest roles reversed, using a fresh disposable directory. Record the share provider, filesystem, contention result, and outcome after holder exit in both directions.
 
 ### Single-guest and local filesystem results
 
@@ -145,5 +145,7 @@ The staged snapshot regression substitutes a new file or edits the existing file
 The locked-read regression displaces the lock after loading an existing snapshot and displaces the state directory after observing missing state. APC checks the lock and directory after both outcomes before using the result. With Go 1.27.4, the state suite passed five runs each on Linux overlay, tmpfs, and workspace VirtioFS with no skips. The macOS arm64 and Windows amd64 state test binaries cross-compiled.
 
 The unlocked-read regression replaces `.apc` after the reader sees an existing snapshot or observes missing state in the original directory. In both cases APC reports that the state directory changed. A subsequent read returns the replacement directory's identity. With Go 1.27.4, the state suite passed five runs each on Linux overlay, tmpfs, and workspace VirtioFS with no skips. The macOS arm64 and Windows amd64 state test binaries cross-compiled.
+
+The share probe passed on workspace VirtioFS with both processes in one Linux guest and with the snapshot both absent and already published. In each case the waiter reached the ten-second deadline while the owner was alive. The absent snapshot stayed absent, and the published snapshot stayed byte for byte. After owner exit, the next publication retained the project ID and both ownership records. The regression test also verifies that a pending recovery record survives contention and the later update. The state suite passed five runs each on Linux overlay, tmpfs, and workspace VirtioFS with Go 1.27.4 and no skips. The macOS arm64 and Windows amd64 state test binaries cross-compiled.
 
 Native APFS and NTFS runs and host/guest contention tests on the milestone's actual Podman machine shares remain pending.

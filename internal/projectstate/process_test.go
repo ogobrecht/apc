@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -140,6 +141,41 @@ func TestStateLockWaitAndOwnerExit(t *testing.T) {
 	}
 	owner.kill(t)
 	initialize(t, alias)
+}
+
+func TestShareProbeWithPublishedState(t *testing.T) {
+	dir := t.TempDir()
+	first := initialize(t, dir)
+	if err := WithLock(t.Context(), dir, func(locked *Locked) error {
+		return locked.Publish(Records{Recovery: map[string]json.RawMessage{
+			"downloads": json.RawMessage(pendingRecord),
+		}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	owner := startPeer(t, "hold", dir, "")
+	owner.goAhead(t)
+	owner.ready(t)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Millisecond)
+	defer cancel()
+	if err := probeBlocked(ctx, dir); err != nil {
+		t.Fatal(err)
+	}
+	assertRecovery(t, dir, first.ID, "")
+
+	owner.kill(t)
+	if err := probeBlocked(t.Context(), dir); err == nil || !strings.Contains(err.Error(), "probe acquired the state lock") {
+		t.Fatalf("probe without a holder = %v, want unexpected acquisition", err)
+	}
+	peer := startPeer(t, "update", dir, "peer")
+	peer.goAhead(t)
+	peer.wait(t)
+	assertRecovery(t, dir, first.ID, "")
+	snapshot, err := Read(dir)
+	if err != nil || string(snapshot.Ownership["peer"]) != fmt.Sprintf("%q", first.ID) {
+		t.Fatalf("update after owner exit = %+v, %v; want ownership of %q", snapshot, err, first.ID)
+	}
 }
 
 func TestStateLockRejectsHardLinkToLiveOwner(t *testing.T) {
@@ -528,6 +564,26 @@ func (p *statePeer) kill(t *testing.T) {
 	}
 }
 
+func probeBlocked(ctx context.Context, dir string) error {
+	before, err := Read(dir)
+	if err != nil && !errors.Is(err, ErrMissing) {
+		return err
+	}
+	if err := WithLock(ctx, dir, func(*Locked) error {
+		return errors.New("probe acquired the state lock while the peer should hold it")
+	}); !errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("expected the state lock deadline: %w", err)
+	}
+	after, err := Read(dir)
+	if err != nil && !errors.Is(err, ErrMissing) {
+		return err
+	}
+	if !reflect.DeepEqual(before, after) {
+		return errors.New("project state changed during the blocked wait")
+	}
+	return nil
+}
+
 func TestStatePeer(t *testing.T) {
 	args := os.Args
 	if len(args) < 3 || args[2] != "--" {
@@ -537,10 +593,16 @@ func TestStatePeer(t *testing.T) {
 		t.Fatal("expected peer arguments: mode, project directory, record key")
 	}
 	mode, dir, key := args[3], args[4], args[5]
+	if mode == "probe-blocked" {
+		if err := probeBlocked(t.Context(), dir); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
 	stdin := bufio.NewReader(os.Stdin)
 	// The manual share probe runs from two independent terminals. Regular
 	// subprocess tests still use the initial byte to synchronize their peers.
-	if mode != "probe-hold" && mode != "probe-blocked" {
+	if mode != "probe-hold" {
 		if _, err := stdin.ReadByte(); err != nil {
 			t.Fatal(err)
 		}
@@ -559,7 +621,7 @@ func TestStatePeer(t *testing.T) {
 				return pause()
 			})
 			return err
-		case "update", "probe-blocked":
+		case "update":
 			snapshot, err := locked.Initialize()
 			if err != nil {
 				return err
@@ -588,15 +650,6 @@ func TestStatePeer(t *testing.T) {
 			return fmt.Errorf("unknown peer mode %q", mode)
 		}
 	})
-	if mode == "probe-blocked" {
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("expected the state lock deadline while the peer holds the lock, got %v", err)
-		}
-		if _, err := Read(dir); !errors.Is(err, ErrMissing) {
-			t.Fatalf("expected state to remain missing while the peer holds the lock, got %v", err)
-		}
-		return
-	}
 	if err != nil {
 		t.Fatal(err)
 	}
