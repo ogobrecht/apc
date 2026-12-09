@@ -144,6 +144,69 @@ func TestStateLockWaitAndOwnerExit(t *testing.T) {
 	initialize(t, alias)
 }
 
+func TestShareProbeCompetingWriters(t *testing.T) {
+	dir := t.TempDir()
+	alias := alternatePath(t, dir)
+
+	var id string
+	var keys []string
+	for _, tt := range []struct {
+		stage, holderPath, waiterPath string
+	}{
+		{"initialize", dir, alias},
+		{"update", alias, dir},
+	} {
+		ownerKey, waiterKey := tt.stage+"-holder", tt.stage+"-waiter"
+		holder := startPeer(t, "probe-hold-update", tt.holderPath, ownerKey)
+		holder.ready(t)
+		waiter := startPeer(t, "probe-wait-update", tt.waiterPath, waiterKey)
+		waiter.ready(t)
+		if tt.stage == "initialize" {
+			if _, err := Read(dir); !errors.Is(err, ErrMissing) {
+				t.Fatalf("snapshot before the holder wrote = %v, want missing state", err)
+			}
+		}
+
+		holder.goAhead(t)
+		holder.wait(t)
+		waiter.wait(t)
+		keys = append(keys, ownerKey, waiterKey)
+		for _, path := range []string{dir, alias} {
+			snapshot, err := Read(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if id == "" {
+				id = snapshot.ID
+			}
+			if snapshot.ID != id || len(snapshot.Ownership) != len(keys) {
+				t.Fatalf("snapshot at %q = %+v, want ID %q and keys %v", path, snapshot, id, keys)
+			}
+			for _, key := range keys {
+				if got := string(snapshot.Ownership[key]); got != fmt.Sprintf("%q", id) {
+					t.Errorf("record %q at %q = %s, want %q", key, path, got, id)
+				}
+			}
+		}
+	}
+}
+
+func TestShareProbeCompetingWriterRequiresContention(t *testing.T) {
+	dir := t.TempDir()
+	waiter := startPeer(t, "probe-wait-update", dir, "unexpected")
+	output, err := io.ReadAll(waiter.stdout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var exit *exec.ExitError
+	if err := waiter.cmd.Wait(); !errors.As(err, &exit) || !bytes.Contains(output, []byte("without observing contention")) {
+		t.Fatalf("expected refusal before publication, got %v\n%s%s", err, output, &waiter.stderr)
+	}
+	if _, err := Read(dir); !errors.Is(err, ErrMissing) {
+		t.Fatalf("no-holder probe changed state: %v", err)
+	}
+}
+
 func TestShareProbeWithPublishedState(t *testing.T) {
 	dir := t.TempDir()
 	alias := alternatePath(t, dir)
@@ -799,7 +862,8 @@ func TestStatePeer(t *testing.T) {
 	// The manual share probe runs from two independent terminals. Regular
 	// subprocess tests still use the initial byte to synchronize their peers.
 	switch mode {
-	case "probe-hold", "probe-hold-recovery", "probe-read", "before-replace", "after-replace":
+	case "probe-hold", "probe-hold-recovery", "probe-read", "probe-hold-update", "probe-wait-update",
+		"before-replace", "after-replace":
 	default:
 		if _, err := stdin.ReadByte(); err != nil {
 			t.Fatal(err)
@@ -816,7 +880,15 @@ func TestStatePeer(t *testing.T) {
 		}
 		return
 	}
-	err := WithLock(t.Context(), dir, func(locked *Locked) error {
+	var onContention func()
+	contended := false
+	if mode == "probe-wait-update" {
+		onContention = func() {
+			contended = true
+			fmt.Println("ready")
+		}
+	}
+	err := withLock(t.Context(), dir, onContention, func(locked *Locked) error {
 		switch mode {
 		case "hold", "probe-hold":
 			return pause()
@@ -838,7 +910,15 @@ func TestStatePeer(t *testing.T) {
 				return pause()
 			})
 			return err
-		case "update":
+		case "update", "probe-hold-update", "probe-wait-update":
+			if mode == "probe-hold-update" {
+				if err := pause(); err != nil {
+					return err
+				}
+			}
+			if mode == "probe-wait-update" && !contended {
+				return errors.New("competing writer acquired the state lock without observing contention")
+			}
 			snapshot, err := locked.Initialize()
 			if err != nil {
 				return err

@@ -128,6 +128,32 @@ Check that the published snapshot retains the same project ID and `peer` record 
 
 From the other environment, run the publication command with `peer` replaced by `second-peer`. After it succeeds, press Enter in the reader's terminal. The probe checks that the original open handle still returns the exact previous bytes. After reopening, it checks that the project ID and all earlier ownership and recovery records are intact and that the `second-peer` ownership record was added. It compares records after applying the writer's JSON compaction and HTML escaping. Repeat both cases with the host and guest roles reversed, using a fresh disposable directory. Record the share provider, filesystem, deadline and cancellation results, outcome after holder exit, and open-reader result in both directions.
 
+#### Competing writers across the share
+
+Use a separate empty disposable project directory. Start the first writer in one environment and wait for `ready`. It holds the lock before initializing or updating state.
+
+```sh
+/tmp/projectstate.test -test.run='^TestStatePeer$' -- probe-hold-update "$project" first
+```
+
+```powershell
+& .\projectstate.test.exe '-test.run=^TestStatePeer$' '--' probe-hold-update $project first
+```
+
+Start the second writer from the other environment.
+
+```sh
+/tmp/projectstate.test -test.run='^TestStatePeer$' -- probe-wait-update "$project" second
+```
+
+```powershell
+& .\projectstate.test.exe '-test.run=^TestStatePeer$' '--' probe-wait-update $project second
+```
+
+When the second writer prints `ready` after encountering contention, press Enter in the first writer's terminal before the waiter's ten-second deadline. Both writers should succeed. Read `.apc/state.json` in both environments and confirm that the `first` and `second` ownership records both equal `project_id`. If the second writer acquires the lock without observing contention, it reports failure before initializing or publishing state.
+
+Repeat with the same project and new ownership keys to check concurrent updates to an existing snapshot. Confirm that all four records contain the original project ID. Repeat both stages on a fresh directory with host and guest roles reversed.
+
 #### Interrupted publication across the share
 
 Continue with the initialized fixture containing the pending `downloads` recovery record. In the reader's environment, record the contents and hash of `.apc/state.json` using `cksum` on Unix or `Get-FileHash` in PowerShell. In the writer's environment, start the before-publication checkpoint.
@@ -219,5 +245,7 @@ The competing-process test still encountered a transient snapshot open failure i
 On workspace VirtioFS, with both processes in one Linux guest, sending SIGINT to the waiter passed the cancellation probe with both an absent and a previously published snapshot. The holder stayed alive, the published bytes stayed unchanged, and the next writer retained the identity and recovery record. Without the holder, the probe reported unexpected acquisition. The state suite passed five runs each on Linux overlay, tmpfs, and workspace VirtioFS. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
 
 The cancellation probe previously accepted cancellation before the first lock attempt. The regression now rejects early cancellation, and a same-guest VirtioFS run verified that SIGINT after the contention checkpoint preserved both absent and published snapshots. A waiter without a holder failed without reporting readiness.
+
+The competing-writers probe passed on Linux overlay, tmpfs, and workspace VirtioFS. A writer waited behind the lock during first initialization, then added its record after the holder published. The test switched the directory paths for a second round and verified that all four records retained the original project ID. The no-holder control left state absent. The full state suite passed five runs without skips on each filesystem, and the competing-process and new probe tests passed 100 runs on workspace VirtioFS with both processes in one guest. The macOS arm64 and Windows amd64 and arm64 test binaries cross-compiled.
 
 Native APFS and NTFS runs and bidirectional host/guest contention, cancellation, and interruption tests on the milestone's actual Podman machine shares remain pending.
