@@ -484,7 +484,7 @@ func checkSnapshotUnchanged(dir *os.Root, name string, previous *snapshotFile) e
 	}
 	observed, err := readSnapshotFile(dir, name)
 	if errors.Is(err, ErrMissing) {
-		return fmt.Errorf("snapshot changed since it was read: %w", err)
+		return errors.New("snapshot changed since it was read: file disappeared")
 	}
 	if err != nil {
 		return err

@@ -536,6 +536,44 @@ func TestPublicationRejectsChangedStagedSnapshot(t *testing.T) {
 	}
 }
 
+func TestPublicationRejectsDisappearingSnapshot(t *testing.T) {
+	const staged = ".state-test"
+	for _, removed := range []string{stateFile, staged} {
+		t.Run(removed, func(t *testing.T) {
+			dir := t.TempDir()
+			first := initialize(t, dir)
+			err := WithLock(t.Context(), dir, func(locked *Locked) error {
+				_, previous, err := locked.read()
+				if err != nil {
+					return err
+				}
+				writeFile(t, filepath.Join(dir, stateDir, staged), string(previous.data))
+				info, err := locked.dir.Lstat(staged)
+				if err != nil {
+					return err
+				}
+				if err := locked.dir.Remove(removed); err != nil {
+					return err
+				}
+				return locked.publishStagedSnapshot(staged, &snapshotFile{info: info, data: previous.data}, previous, func(*os.Root, string, string) error {
+					t.Error("attempted to publish after a snapshot disappeared")
+					return nil
+				})
+			})
+			if err == nil || errors.Is(err, ErrMissing) || !strings.Contains(err.Error(), "snapshot changed") {
+				t.Fatalf("publication error = %v, want a snapshot change distinct from missing state", err)
+			}
+			got, err := Read(dir)
+			if removed == staged && (err != nil || got.ID != first.ID) {
+				t.Fatalf("read after losing the staged file = %q, %v; want %q", got.ID, err, first.ID)
+			}
+			if removed == stateFile && !errors.Is(err, ErrMissing) {
+				t.Fatalf("read after losing the published file = %v, want missing state", err)
+			}
+		})
+	}
+}
+
 func TestInvalidRecordKeysPreserveSnapshot(t *testing.T) {
 	for _, category := range []string{"ownership", "recovery"} {
 		t.Run(category, func(t *testing.T) {
