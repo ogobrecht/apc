@@ -631,8 +631,7 @@ func TestInterruptedStatePublication(t *testing.T) {
 
 func TestInterruptedInitializationLeavesStateMissing(t *testing.T) {
 	dir := t.TempDir()
-	writer := startPeer(t, "before-initialize", dir, "")
-	writer.goAhead(t)
+	writer := startPeer(t, "before-initialize", alternatePath(t, dir), "")
 	writer.ready(t)
 
 	stagingDir := filepath.Join(dir, stateDir)
@@ -675,6 +674,32 @@ func TestInterruptedInitializationLeavesStateMissing(t *testing.T) {
 	}
 	if got, err := Read(dir); err != nil || got.ID != fresh.ID {
 		t.Fatalf("read after retry = %q, %v; want %q", got.ID, err, fresh.ID)
+	}
+}
+
+func TestInitializationCheckpointRejectsExistingState(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, stateDir, stateFile)
+	initialize(t, dir)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	writer := startPeer(t, "before-initialize", dir, "")
+	if err := writer.stdin.Close(); err != nil {
+		t.Fatal(err)
+	}
+	output, err := io.ReadAll(writer.stdout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var exit *exec.ExitError
+	if err := writer.cmd.Wait(); !errors.As(err, &exit) || !bytes.Contains(output, []byte("requires missing project state")) {
+		t.Fatalf("checkpoint did not reject existing state: %v\n%s%s", err, output, &writer.stderr)
+	}
+	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("checkpoint changed the published snapshot: %v", err)
 	}
 }
 
@@ -898,7 +923,7 @@ func TestStatePeer(t *testing.T) {
 	// subprocess tests still use the initial byte to synchronize their peers.
 	switch mode {
 	case "probe-hold", "probe-hold-recovery", "probe-read", "probe-hold-update", "probe-wait-update",
-		"before-replace", "after-replace":
+		"before-initialize", "before-replace", "after-replace":
 	default:
 		if _, err := stdin.ReadByte(); err != nil {
 			t.Fatal(err)
@@ -942,9 +967,15 @@ func TestStatePeer(t *testing.T) {
 			return pause()
 		case "before-initialize":
 			_, err := locked.initialize(func(*os.Root, string, string) error {
-				return pause()
+				if err := pause(); err != nil {
+					return err
+				}
+				return errors.New("initialization checkpoint resumed without interruption")
 			})
-			return err
+			if err != nil {
+				return err
+			}
+			return errors.New("initialization checkpoint requires missing project state")
 		case "update", "probe-hold-update", "probe-wait-update":
 			if mode == "probe-hold-update" {
 				if err := pause(); err != nil {

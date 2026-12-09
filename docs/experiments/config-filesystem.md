@@ -154,7 +154,21 @@ When the second writer prints `ready` after encountering contention, press Enter
 
 Repeat with the same project and new ownership keys to check concurrent updates to an existing snapshot. Confirm that all four records contain the original project ID. Repeat both stages on a fresh directory with host and guest roles reversed.
 
-#### Interrupted publication across the share
+#### Interrupted first publication across the share
+
+Use a fresh disposable project directory. Start initialization in the writer's environment and wait for `ready`.
+
+```sh
+/tmp/projectstate.test -test.run='^TestStatePeer$' -- before-initialize "$project" peer
+```
+
+```powershell
+& .\projectstate.test.exe '-test.run=^TestStatePeer$' '--' before-initialize $project peer
+```
+
+In the reader's environment, verify that `.apc/state.json` is absent and record the `project_id` from the staged `.apc/.state-*` file. Stop the writer with `Ctrl+C` while it is at the checkpoint. Verify that the staged file still contains the same ID and that `state.json` remains absent. Run the `update` command above from the reader's environment. In both environments, check that `state.json` contains a different project ID and that the `peer` ownership record matches that new ID. Repeat with host and guest roles reversed on a fresh fixture.
+
+#### Interrupted updates across the share
 
 Continue with the initialized fixture containing the pending `downloads` recovery record. In the reader's environment, record the contents and hash of `.apc/state.json` using `cksum` on Unix or `Get-FileHash` in PowerShell. In the writer's environment, start the before-publication checkpoint.
 
@@ -249,5 +263,7 @@ The cancellation probe previously accepted cancellation before the first lock at
 The competing-writers probe passed on Linux overlay, tmpfs, and workspace VirtioFS. A writer waited behind the lock during first initialization, then added its record after the holder published. The test switched the directory paths for a second round and verified that all four records retained the original project ID. The no-holder control left state absent. The full state suite passed five runs without skips on each filesystem, and the competing-process and new probe tests passed 100 runs on workspace VirtioFS with both processes in one guest. The macOS arm64 and Windows amd64 and arm64 test binaries cross-compiled.
 
 Comparing bytes alone let a byte-identical snapshot replacement pass the contention probe. The regression replaces the snapshot after the waiter encounters the held lock, then cancels the waiter. The probe now checks file identity as well as bytes. The state suite passed five runs each on Linux overlay, tmpfs, and workspace VirtioFS. A same-guest VirtioFS run also sent SIGINT after the contention checkpoint and verified that both absent and published snapshots stayed as they were. The macOS arm64 and Windows amd64 and arm64 test binaries cross-compiled.
+
+The first-publication checkpoint passed on workspace VirtioFS with both processes in the Linux guest. SIGINT left the staged identity intact and the published snapshot absent. Retrying through the alternate path published a different ID, which both paths could read. The check passed with the paths swapped. The state suite passed five runs without skips on each of Linux overlay, tmpfs, and workspace VirtioFS. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
 
 Native APFS and NTFS runs and bidirectional host/guest contention, cancellation, and interruption tests on the milestone's actual Podman machine shares remain pending.
