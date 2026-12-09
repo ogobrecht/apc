@@ -686,20 +686,49 @@ func TestInitializationCheckpointRejectsExistingState(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	writer := startPeer(t, "before-initialize", dir, "")
-	if err := writer.stdin.Close(); err != nil {
-		t.Fatal(err)
+	for _, mode := range []string{"before-initialize", "after-initialize"} {
+		t.Run(mode, func(t *testing.T) {
+			writer := startPeer(t, mode, dir, "")
+			if err := writer.stdin.Close(); err != nil {
+				t.Fatal(err)
+			}
+			output, err := io.ReadAll(writer.stdout)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var exit *exec.ExitError
+			if err := writer.cmd.Wait(); !errors.As(err, &exit) || !bytes.Contains(output, []byte("requires missing project state")) {
+				t.Fatalf("checkpoint did not reject existing state: %v\n%s%s", err, output, &writer.stderr)
+			}
+			if after, err := os.ReadFile(path); err != nil || !bytes.Equal(before, after) {
+				t.Fatalf("checkpoint changed the published snapshot: %v", err)
+			}
+		})
 	}
-	output, err := io.ReadAll(writer.stdout)
+}
+
+func TestInterruptedInitializationKeepsPublishedIdentity(t *testing.T) {
+	dir := t.TempDir()
+	alias := alternatePath(t, dir)
+	writer := startPeer(t, "after-initialize", alias, "")
+	writer.ready(t)
+
+	path := filepath.Join(dir, stateDir, stateFile)
+	before, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var exit *exec.ExitError
-	if err := writer.cmd.Wait(); !errors.As(err, &exit) || !bytes.Contains(output, []byte("requires missing project state")) {
-		t.Fatalf("checkpoint did not reject existing state: %v\n%s%s", err, output, &writer.stderr)
+	published, err := Read(dir)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(before, after) {
-		t.Fatalf("checkpoint changed the published snapshot: %v", err)
+
+	writer.kill(t)
+	if got := initialize(t, dir); got.ID != published.ID {
+		t.Fatalf("retry changed the published ID from %q to %q", published.ID, got.ID)
+	}
+	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, before) {
+		t.Fatalf("published bytes changed after termination and retry: %v", err)
 	}
 }
 
@@ -923,7 +952,7 @@ func TestStatePeer(t *testing.T) {
 	// subprocess tests still use the initial byte to synchronize their peers.
 	switch mode {
 	case "probe-hold", "probe-hold-recovery", "probe-read", "probe-hold-update", "probe-wait-update",
-		"before-initialize", "before-replace", "after-replace":
+		"before-initialize", "after-initialize", "before-replace", "after-replace":
 	default:
 		if _, err := stdin.ReadByte(); err != nil {
 			t.Fatal(err)
@@ -965,8 +994,13 @@ func TestStatePeer(t *testing.T) {
 				return err
 			}
 			return pause()
-		case "before-initialize":
-			_, err := locked.initialize(func(*os.Root, string, string) error {
+		case "before-initialize", "after-initialize":
+			_, err := locked.initialize(func(root *os.Root, staged, target string) error {
+				if mode == "after-initialize" {
+					if err := root.Rename(staged, target); err != nil {
+						return err
+					}
+				}
 				if err := pause(); err != nil {
 					return err
 				}

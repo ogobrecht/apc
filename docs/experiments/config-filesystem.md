@@ -46,7 +46,7 @@ All five runs passed on each combination below with Go 1.27.4. On all three file
 
 The [project state tests](../../internal/projectstate/process_test.go) launch independent processes to initialize and update a single project through directory aliases. They exercise cancelled waits, caller deadlines, APC's default ten-second deadline, acquisition after the lock owner is killed, and interruption with a complete staged file both before and after replacement. The default deadline test advances the waiting process's clock while a separate process holds the actual filesystem lock. The tests also keep a read handle open across replacement, check concurrent reads for complete snapshots, and verify that an earlier recovery record survives both interruption cases.
 
-The first-initialization interruption test kills the writer after staging a complete identity and before publication. Reads report missing state before and after termination, even with the staged file present. Retrying initialization publishes a fresh identity.
+The first-initialization interruption tests kill the writer on either side of the initial rename. Before publication, reads report missing state even with the staged file present, and retrying generates a fresh identity. After publication, readers see the complete identity, and retrying initialization keeps the published ID and snapshot bytes.
 
 Run the package repeatedly on the target filesystem by pointing the OS temporary directory at a writable directory on that volume. Keep the Go build directory on an executable filesystem. On Linux and macOS, set `TMPDIR` and use:
 
@@ -168,6 +168,8 @@ Use a fresh disposable project directory. Start initialization in the writer's e
 
 In the reader's environment, verify that `.apc/state.json` is absent and record the `project_id` from the staged `.apc/.state-*` file. Stop the writer with `Ctrl+C` while it is at the checkpoint. Verify that the staged file still contains the same ID and that `state.json` remains absent. Run the `update` command above from the reader's environment. In both environments, check that `state.json` contains a different project ID and that the `peer` ownership record matches that new ID. Repeat with host and guest roles reversed on a fresh fixture.
 
+On another empty fixture, substitute `after-initialize` for `before-initialize`. At `ready`, verify from the reader's environment that `.apc/state.json` contains a complete version 1 snapshot and record its ID and hash (`cksum` on Unix or `Get-FileHash` in PowerShell). Send `Ctrl+C` to the writer. Verify that the hash is unchanged, then run `update` from the reader's environment. Check that the published ID stays the same and that the new ownership record equals that ID. Repeat with the host and guest roles reversed on another empty fixture.
+
 #### Interrupted updates across the share
 
 Continue with the initialized fixture containing the pending `downloads` recovery record. In the reader's environment, record the contents and hash of `.apc/state.json` using `cksum` on Unix or `Get-FileHash` in PowerShell. In the writer's environment, start the before-publication checkpoint.
@@ -265,5 +267,7 @@ The competing-writers probe passed on Linux overlay, tmpfs, and workspace Virtio
 Comparing bytes alone let a byte-identical snapshot replacement pass the contention probe. The regression replaces the snapshot after the waiter encounters the held lock, then cancels the waiter. The probe now checks file identity as well as bytes. The state suite passed five runs each on Linux overlay, tmpfs, and workspace VirtioFS. A same-guest VirtioFS run also sent SIGINT after the contention checkpoint and verified that both absent and published snapshots stayed as they were. The macOS arm64 and Windows amd64 and arm64 test binaries cross-compiled.
 
 The first-publication checkpoint passed on workspace VirtioFS with both processes in the Linux guest. SIGINT left the staged identity intact and the published snapshot absent. Retrying through the alternate path published a different ID, which both paths could read. The check passed with the paths swapped. The state suite passed five runs without skips on each of Linux overlay, tmpfs, and workspace VirtioFS. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
+
+The checkpoint immediately after first publication also passed on workspace VirtioFS with both processes in the Linux guest. SIGINT preserved the published bytes. Retrying from the alternate path kept the same ID and added the ownership record. The check passed with the paths swapped, and the state suite passed five runs without skips on Linux overlay, tmpfs, and workspace VirtioFS.
 
 Native APFS and NTFS runs and bidirectional host/guest contention, cancellation, and interruption tests on the milestone's actual Podman machine shares remain pending.
