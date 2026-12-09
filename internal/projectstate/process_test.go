@@ -670,6 +670,35 @@ func TestInterruptedStatePublication(t *testing.T) {
 	}
 }
 
+func TestInterruptedUpdateCheckpointRequiresInterruption(t *testing.T) {
+	for _, mode := range []string{"before-replace", "after-replace"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := t.TempDir()
+			initialize(t, dir)
+			writer := startPeer(t, mode, alternatePath(t, dir), "downloads")
+			writer.ready(t)
+
+			path := filepath.Join(dir, stateDir, stateFile)
+			checkpoint, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writer.goAhead(t)
+			output, err := io.ReadAll(writer.stdout)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var exit *exec.ExitError
+			if err := writer.cmd.Wait(); !errors.As(err, &exit) || !bytes.Contains(output, []byte("update checkpoint resumed without interruption")) {
+				t.Fatalf("expected the resumed checkpoint to fail, got %v\n%s%s", err, output, &writer.stderr)
+			}
+			if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, checkpoint) {
+				t.Fatalf("resuming the checkpoint changed the published snapshot: %v", err)
+			}
+		})
+	}
+}
+
 func TestInterruptedInitializationLeavesStateMissing(t *testing.T) {
 	dir := t.TempDir()
 	writer := startPeer(t, "before-initialize", alternatePath(t, dir), "")
@@ -1079,13 +1108,15 @@ func TestStatePeer(t *testing.T) {
 			}
 			snapshot.Recovery[key] = json.RawMessage(nextRecord)
 			return locked.publish(snapshot.Records, func(root *os.Root, staged, target string) error {
-				if mode == "before-replace" {
-					return pause()
+				if mode == "after-replace" {
+					if err := root.Rename(staged, target); err != nil {
+						return err
+					}
 				}
-				if err := root.Rename(staged, target); err != nil {
+				if err := pause(); err != nil {
 					return err
 				}
-				return pause()
+				return errors.New("update checkpoint resumed without interruption")
 			})
 		default:
 			return fmt.Errorf("unknown peer mode %q", mode)

@@ -188,6 +188,8 @@ Once the writer prints `ready`, compare the hash from the reader's environment w
 
 Run the same checkpoint command with `after-replace` in place of `before-replace`. At `ready`, the reader must see the earlier project ID, ownership records, and pending `downloads` record, plus `{"phase":"published"}` under `recovery.certificates`. Record the new hash, stop the writer with `Ctrl+C`, and confirm the hash remains the same. From the reader's environment, run the publication command with a fresh ownership key and confirm it retains the earlier records and both recovery records. Repeat with host and guest roles reversed on the fresh fixture from the contention probe.
 
+Pressing Enter at either update checkpoint fails the probe. The snapshot keeps the bytes visible at that checkpoint. The automated test terminates the writer at both checkpoints and checks that a later publication preserves the earlier recovery record.
+
 ### Single-guest and local filesystem results
 
 Five runs passed on each of overlay (`/tmp`), tmpfs (`/dev/shm`), and the workspace's virtiofs mount. All processes ran in the same arm64 Linux environment using Debian 12 userspace, kernel 6.12.13, and Go 1.27.4. The workspace run exercises guest processes using the share. The tests exercise process termination. Power-loss durability is outside this verification.
@@ -273,5 +275,7 @@ The first-publication checkpoint passed on workspace VirtioFS with both processe
 The checkpoint immediately after first publication also passed on workspace VirtioFS with both processes in the Linux guest. SIGINT preserved the published bytes. Retrying from the alternate path kept the same ID and added the ownership record. The check passed with the paths swapped, and the state suite passed five runs without skips on Linux overlay, tmpfs, and workspace VirtioFS.
 
 The automated SIGINT test passed five times as part of the full state suite on Linux overlay, tmpfs, and workspace VirtioFS, and passed 100 additional runs on workspace VirtioFS with both processes in one Linux guest. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
+
+Both interrupted-update checkpoints previously reported success when the writer resumed without interruption. The new regression checks that both return an error and preserve the snapshot visible at the checkpoint. The state suite passed five runs without skips on Linux overlay, tmpfs, and workspace VirtioFS. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
 
 Native APFS and NTFS runs and bidirectional host/guest contention, cancellation, and interruption tests on the milestone's actual Podman machine shares remain pending.
