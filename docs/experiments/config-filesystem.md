@@ -116,6 +116,22 @@ Check that the published snapshot retains the same project ID and `peer` record 
 
 From the other environment, run the publication command with `peer` replaced by `second-peer`. After it succeeds, press Enter in the reader's terminal. The probe checks that the original open handle still returns the exact previous bytes. After reopening, it checks that the project ID and all earlier ownership and recovery records are intact and that the `second-peer` ownership record was added. It compares records after applying the writer's JSON compaction and HTML escaping. Repeat both cases with the host and guest roles reversed, using a fresh disposable directory. Record the share provider, filesystem, contention result, outcome after holder exit, and open-reader result in both directions.
 
+#### Interrupted publication across the share
+
+Continue with the initialized fixture containing the pending `downloads` recovery record. In the reader's environment, record the contents and hash of `.apc/state.json` using `cksum` on Unix or `Get-FileHash` in PowerShell. In the writer's environment, start the before-publication checkpoint.
+
+```sh
+/tmp/projectstate.test -test.run='^TestStatePeer$' -- before-replace "$project" certificates
+```
+
+```powershell
+& .\projectstate.test.exe '-test.run=^TestStatePeer$' '--' before-replace $project certificates
+```
+
+Once the writer prints `ready`, compare the hash from the reader's environment with the baseline. Stop the writer with `Ctrl+C` and compare the hash again. Both hashes must match the baseline.
+
+Run the same checkpoint command with `after-replace` in place of `before-replace`. At `ready`, the reader must see the earlier project ID, ownership records, and pending `downloads` record, plus `{"phase":"published"}` under `recovery.certificates`. Record the new hash, stop the writer with `Ctrl+C`, and confirm the hash remains the same. From the reader's environment, run the publication command with a fresh ownership key and confirm it retains the earlier records and both recovery records. Repeat with host and guest roles reversed on the fresh fixture from the contention probe.
+
 ### Single-guest and local filesystem results
 
 Five runs passed on each of overlay (`/tmp`), tmpfs (`/dev/shm`), and the workspace's virtiofs mount. All processes ran in the same arm64 Linux environment using Debian 12 userspace, kernel 6.12.13, and Go 1.27.4. The workspace run exercises guest processes using the share. The tests exercise process termination. Power-loss durability is outside this verification.
@@ -184,4 +200,6 @@ The lock setup regression moves `.apc` after creation and before inspection. The
 
 The initialized share probe passed on workspace VirtioFS with both processes in one Linux guest. The owner published a pending recovery record and stayed alive while the waiter reached the ten-second deadline. The snapshot stayed byte for byte through owner termination. The next publication preserved the recovery record and passed the open-reader check. The automated test also contends and publishes through an alternate path. With Go 1.27.4, the state suite passed five runs each on Linux overlay, tmpfs, and workspace VirtioFS. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
 
-Native APFS and NTFS runs and host/guest contention tests on the milestone's actual Podman machine shares remain pending.
+The before- and after-publication checkpoints passed on workspace VirtioFS with the reader and writer in the same Linux guest and using different paths to the project. Interrupting the writer preserved the exact bytes visible at each checkpoint. The next publication retained the identity and both recovery records. The project state suites passed five runs each on Linux overlay, tmpfs, and workspace VirtioFS. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
+
+Native APFS and NTFS runs and host/guest contention and interruption tests on the milestone's actual Podman machine shares remain pending.

@@ -449,6 +449,7 @@ func TestInterruptedStatePublication(t *testing.T) {
 	} {
 		t.Run(tt.mode, func(t *testing.T) {
 			dir := t.TempDir()
+			alias := alternatePath(t, dir)
 			first := initialize(t, dir)
 			if err := WithLock(t.Context(), dir, func(locked *Locked) error {
 				return locked.Publish(Records{Recovery: map[string]json.RawMessage{
@@ -467,21 +468,31 @@ func TestInterruptedStatePublication(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer previous.Close()
-
-			writer := startPeer(t, tt.mode, dir, "")
-			writer.goAhead(t)
-			writer.ready(t)
-			assertRecovery(t, dir, first.ID, tt.want)
-			writer.kill(t)
-			assertRecovery(t, dir, first.ID, tt.want)
-
-			data, err := io.ReadAll(previous)
+			path := filepath.Join(dir, stateDir, stateFile)
+			before, err := os.ReadFile(path)
 			if err != nil {
 				t.Fatal(err)
 			}
-			held, err := decodeSnapshot(data)
-			if err != nil || string(held.Recovery["downloads"]) != pendingRecord || len(held.Recovery) != 1 {
-				t.Fatalf("open reader lost its old snapshot: %s, %v", data, err)
+
+			writer := startPeer(t, tt.mode, alias, "certificates")
+			writer.ready(t)
+			assertRecovery(t, dir, first.ID, tt.want)
+			published, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.want == "" && !bytes.Equal(published, before) {
+				t.Fatal("snapshot bytes changed before publication")
+			}
+			writer.kill(t)
+			assertRecovery(t, dir, first.ID, tt.want)
+			if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, published) {
+				t.Fatalf("published snapshot changed after process termination: %v", err)
+			}
+
+			data, err := io.ReadAll(previous)
+			if err != nil || !bytes.Equal(data, before) {
+				t.Fatalf("open reader lost its old snapshot bytes: %v", err)
 			}
 
 			// A later writer can proceed while preserving the previous workflow's recovery.
@@ -748,7 +759,9 @@ func TestStatePeer(t *testing.T) {
 	stdin := bufio.NewReader(os.Stdin)
 	// The manual share probe runs from two independent terminals. Regular
 	// subprocess tests still use the initial byte to synchronize their peers.
-	if mode != "probe-hold" && mode != "probe-hold-recovery" && mode != "probe-read" {
+	switch mode {
+	case "probe-hold", "probe-hold-recovery", "probe-read", "before-replace", "after-replace":
+	default:
 		if _, err := stdin.ReadByte(); err != nil {
 			t.Fatal(err)
 		}
@@ -801,7 +814,10 @@ func TestStatePeer(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			snapshot.Recovery["certificates"] = json.RawMessage(nextRecord)
+			if snapshot.Recovery == nil {
+				snapshot.Recovery = make(map[string]json.RawMessage)
+			}
+			snapshot.Recovery[key] = json.RawMessage(nextRecord)
 			return locked.publish(snapshot.Records, func(root *os.Root, staged, target string) error {
 				if mode == "before-replace" {
 					return pause()
