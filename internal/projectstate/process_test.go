@@ -238,6 +238,56 @@ func TestShareProbeCompetingWriterRequiresHolderPublication(t *testing.T) {
 	}
 }
 
+func TestShareProbeCompetingWriterRejectsChangedIdentity(t *testing.T) {
+	dir := t.TempDir()
+	initial := initialize(t, dir)
+	replacement := initialize(t, t.TempDir())
+	if initial.ID == replacement.ID {
+		t.Fatal("expected distinct project identities")
+	}
+
+	holder := startPeer(t, "probe-hold-update", dir, "first")
+	holder.ready(t)
+	waiter := startPeer(t, "probe-wait-update", alternatePath(t, dir), "second", "first")
+	waiter.ready(t)
+
+	// Simulate an out-of-band publication while the holder is paused.
+	root, err := os.OpenRoot(filepath.Join(dir, stateDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	const staged = "replacement"
+	data := fmt.Appendf(nil, `{"version":1,"project_id":%q,"ownership":{"first":%q}}`, replacement.ID, replacement.ID)
+	if err := root.WriteFile(staged, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.Rename(staged, stateFile); err != nil {
+		t.Fatal(err)
+	}
+	_, before, err := readProject(dir, read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	holder.kill(t)
+
+	output, err := io.ReadAll(waiter.stdout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var exit *exec.ExitError
+	if err := waiter.cmd.Wait(); !errors.As(err, &exit) || !bytes.Contains(output, []byte("project identity changed while waiting")) {
+		t.Fatalf("expected refusal before publication, got %v\n%s%s", err, output, &waiter.stderr)
+	}
+	_, after, err := readProject(dir, read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(before.info, after.info) || !bytes.Equal(before.data, after.data) {
+		t.Fatal("waiter changed the snapshot published under the replacement identity")
+	}
+}
+
 func TestShareProbeWithPublishedState(t *testing.T) {
 	dir := t.TempDir()
 	alias := alternatePath(t, dir)
@@ -1128,12 +1178,14 @@ func TestStatePeer(t *testing.T) {
 		return
 	}
 	var onContention func()
+	var baselineID string
 	contended := false
 	if mode == "probe-wait-update" {
 		baseline, err := Read(dir)
 		if err != nil && !errors.Is(err, ErrMissing) {
 			t.Fatal(err)
 		}
+		baselineID = baseline.ID
 		if _, exists := baseline.Ownership[holderKey]; exists {
 			t.Fatalf("holder's ownership record %q already exists", holderKey)
 		}
@@ -1188,6 +1240,9 @@ func TestStatePeer(t *testing.T) {
 					return errors.New("competing writer acquired the state lock without observing contention")
 				}
 				snapshot, err = locked.Read()
+				if err == nil && baselineID != "" && snapshot.ID != baselineID {
+					return errors.New("project identity changed while waiting for the holder's publication")
+				}
 				if errors.Is(err, ErrMissing) || (err == nil && string(snapshot.Ownership[holderKey]) != fmt.Sprintf("%q", snapshot.ID)) {
 					return fmt.Errorf("holder's ownership record %q is missing or invalid", holderKey)
 				}

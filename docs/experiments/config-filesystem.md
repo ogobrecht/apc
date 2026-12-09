@@ -154,7 +154,7 @@ Start the second writer from the other environment.
 
 The waiter's last argument is the first writer's ownership key. Use fresh keys for both writers. When the second writer prints `ready` after encountering contention, press Enter in the first writer's terminal before the waiter's ten-second deadline. Both writers should succeed. The waiter checks that the first writer published its ownership record before adding its own. Read `.apc/state.json` in both environments and confirm that the `first` and `second` ownership records both equal `project_id`. The waiter fails before writing if it acquires the lock without contention or if the first writer's publication is missing.
 
-Repeat with the same project and new ownership keys to check concurrent updates to an existing snapshot. Confirm that all four records contain the original project ID. Repeat both stages on a fresh directory with host and guest roles reversed.
+Repeat with the same project and new ownership keys to check concurrent updates to an existing snapshot. The waiter checks that the project ID matches the snapshot it read before waiting. Confirm that all four records contain the original project ID. Repeat both stages on a fresh directory with host and guest roles reversed.
 
 #### Interrupted first publication across the share
 
@@ -281,5 +281,7 @@ Both interrupted-update checkpoints previously reported success when the writer 
 Reusing a recovery key previously reached both update checkpoints and could replace the published file with identical bytes at the after-publication checkpoint. Both checkpoints now reject the reused key before staging and preserve the published file's identity and bytes. The state suite passed five runs without skips on each of Linux overlay, tmpfs, and workspace VirtioFS. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
 
 The competing-writers probe previously allowed a waiter to publish after the holder exited without writing its record. The waiter now requires a fresh holder record for the same project ID before publishing. The regression terminates the holder after the waiter encounters contention and verifies that the waiter preserves the published file and its bytes. The state suite passed five runs without skips on Linux overlay, tmpfs, and workspace VirtioFS. The competing-writer probe tests passed 100 additional runs on workspace VirtioFS. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
+
+The competing-writers probe now rejects a changed project ID even when the expected holder record matches the replacement ID. The regression replaces the snapshot while the waiter is blocked and checks that the waiter leaves the replacement file and its bytes intact. The state suite passed five runs each on Linux overlay, tmpfs, and workspace VirtioFS, and the regression passed 100 additional runs on workspace VirtioFS. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
 
 Native APFS and NTFS runs and bidirectional host/guest contention, cancellation, and interruption tests on the milestone's actual Podman machine shares remain pending.
