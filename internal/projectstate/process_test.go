@@ -213,6 +213,25 @@ func TestShareProbeDetectsSnapshotByteChanges(t *testing.T) {
 	owner.kill(t)
 }
 
+func TestShareProbeAcceptsRepublishedRecordFormatting(t *testing.T) {
+	dir := t.TempDir()
+	first := initialize(t, dir)
+	writeFile(t, filepath.Join(dir, stateDir, stateFile), fmt.Sprintf(`{
+		"version": 1,
+		"project_id": %q,
+		"ownership": {"previous": {"a": true, "b": false}},
+		"recovery": {"downloads": {"target": "a&b"}}
+	}`, first.ID))
+
+	reader := startPeer(t, "probe-read", dir, "peer")
+	reader.ready(t)
+	writer := startPeer(t, "update", dir, "peer")
+	writer.goAhead(t)
+	writer.wait(t)
+	reader.goAhead(t)
+	reader.wait(t)
+}
+
 func TestShareProbeDetectsLostRecords(t *testing.T) {
 	for _, category := range []string{"ownership", "recovery"} {
 		t.Run(category, func(t *testing.T) {
@@ -701,7 +720,12 @@ func probeReadAcrossPublication(dir, key string, pause func() error) error {
 		return fmt.Errorf("reopened snapshot must retain the project ID and contain probe ownership record %q", key)
 	}
 	delete(current.Ownership, key)
-	equalRecord := func(a, b json.RawMessage) bool { return bytes.Equal(a, b) }
+	equalRecord := func(a, b json.RawMessage) bool {
+		// Publication compacts and HTML-escapes RawMessage payloads.
+		before, beforeErr := json.Marshal(a)
+		after, afterErr := json.Marshal(b)
+		return beforeErr == nil && afterErr == nil && bytes.Equal(before, after)
+	}
 	if !maps.EqualFunc(snapshot.Ownership, current.Ownership, equalRecord) {
 		return errors.New("publication changed an existing ownership record")
 	}
