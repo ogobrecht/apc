@@ -186,9 +186,9 @@ Continue with the initialized fixture containing the pending `downloads` recover
 
 Once the writer prints `ready`, compare the hash from the reader's environment with the baseline. Stop the writer with `Ctrl+C` and compare the hash again. Both hashes must match the baseline.
 
-Run the same checkpoint command with `after-replace` in place of `before-replace`. At `ready`, the reader must see the earlier project ID, ownership records, and pending `downloads` record, plus `{"phase":"published"}` under `recovery.certificates`. Record the new hash, stop the writer with `Ctrl+C`, and confirm the hash remains the same. From the reader's environment, run the publication command with a fresh ownership key and confirm it retains the earlier records and both recovery records. Repeat with host and guest roles reversed on the fresh fixture from the contention probe.
+Run the same checkpoint command with `after-replace` in place of `before-replace`. At `ready`, the reader must see the earlier project ID, ownership records, and pending `downloads` record, plus `{"phase":"published"}` under `recovery.certificates`. Verify that the new hash differs from the baseline. Stop the writer with `Ctrl+C` and confirm that the hash remains the same as it was at `ready`. From the reader's environment, run the publication command with a fresh ownership key and confirm it retains the earlier records and both recovery records. Repeat with host and guest roles reversed on the fresh fixture from the contention probe.
 
-Pressing Enter at either update checkpoint fails the probe. The snapshot keeps the bytes visible at that checkpoint. The automated test terminates the writer at both checkpoints and checks that a later publication preserves the earlier recovery record.
+Both update checkpoints require a fresh recovery key. They reject a key that already exists, so repeating the probe cannot replace that record or publish an identical snapshot. Pressing Enter at either update checkpoint fails the probe. The snapshot keeps the bytes visible at that checkpoint. The automated test terminates the writer at both checkpoints and checks that a later publication preserves the earlier recovery record.
 
 ### Single-guest and local filesystem results
 
@@ -277,5 +277,7 @@ The checkpoint immediately after first publication also passed on workspace Virt
 The automated SIGINT test passed five times as part of the full state suite on Linux overlay, tmpfs, and workspace VirtioFS, and passed 100 additional runs on workspace VirtioFS with both processes in one Linux guest. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
 
 Both interrupted-update checkpoints previously reported success when the writer resumed without interruption. The new regression checks that both return an error and preserve the snapshot visible at the checkpoint. The state suite passed five runs without skips on Linux overlay, tmpfs, and workspace VirtioFS. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
+
+Reusing a recovery key previously reached both update checkpoints and could replace the published file with identical bytes at the after-publication checkpoint. Both checkpoints now reject the reused key before staging and preserve the published file's identity and bytes. The state suite passed five runs without skips on each of Linux overlay, tmpfs, and workspace VirtioFS. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
 
 Native APFS and NTFS runs and bidirectional host/guest contention, cancellation, and interruption tests on the milestone's actual Podman machine shares remain pending.

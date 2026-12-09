@@ -699,6 +699,53 @@ func TestInterruptedUpdateCheckpointRequiresInterruption(t *testing.T) {
 	}
 }
 
+func TestInterruptedUpdateCheckpointRejectsExistingRecoveryRecord(t *testing.T) {
+	dir := t.TempDir()
+	initialize(t, dir)
+	const key = "downloads"
+	if err := WithLock(t.Context(), dir, func(locked *Locked) error {
+		return locked.Publish(Records{Recovery: map[string]json.RawMessage{
+			key: json.RawMessage(nextRecord),
+		}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, stateDir, stateFile)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, mode := range []string{"before-replace", "after-replace"} {
+		t.Run(mode, func(t *testing.T) {
+			original, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writer := startPeer(t, mode, alternatePath(t, dir), key)
+			if err := writer.stdin.Close(); err != nil {
+				t.Fatal(err)
+			}
+			output, err := io.ReadAll(writer.stdout)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var exit *exec.ExitError
+			if err := writer.cmd.Wait(); !errors.As(err, &exit) ||
+				bytes.Contains(output, []byte("ready\n")) ||
+				!bytes.Contains(output, []byte(`probe recovery record "downloads" already exists`)) {
+				t.Errorf("checkpoint did not reject existing recovery record: %v\n%s%s", err, output, &writer.stderr)
+			}
+			if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, before) {
+				t.Errorf("checkpoint changed the published snapshot bytes: %v", err)
+			}
+			if current, err := os.Stat(path); err != nil || !os.SameFile(original, current) {
+				t.Errorf("checkpoint replaced the published snapshot: %v", err)
+			}
+		})
+	}
+}
+
 func TestInterruptedInitializationLeavesStateMissing(t *testing.T) {
 	dir := t.TempDir()
 	writer := startPeer(t, "before-initialize", alternatePath(t, dir), "")
@@ -1102,6 +1149,9 @@ func TestStatePeer(t *testing.T) {
 			snapshot, err := locked.Read()
 			if err != nil {
 				return err
+			}
+			if _, exists := snapshot.Recovery[key]; exists {
+				return fmt.Errorf("probe recovery record %q already exists", key)
 			}
 			if snapshot.Recovery == nil {
 				snapshot.Recovery = make(map[string]json.RawMessage)
