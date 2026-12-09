@@ -637,7 +637,7 @@ func TestReadRejectsDisplacementDuringValidation(t *testing.T) {
 			}
 			defer root.Close()
 			var replacement Snapshot
-			snapshot, err := readProject(project, func(dir *os.Root) (Snapshot, *snapshotFile, error) {
+			snapshot, file, err := readProject(project, func(dir *os.Root) (Snapshot, *snapshotFile, error) {
 				snapshot, file, err := read(dir)
 				if !errors.Is(err, tt.wantErr) {
 					t.Fatalf("read before displacement = %v, want %v", err, tt.wantErr)
@@ -649,8 +649,8 @@ func TestReadRejectsDisplacementDuringValidation(t *testing.T) {
 				return snapshot, file, err
 			})
 			assertStateDiagnostic(t, err, "state directory changed")
-			if snapshot.ID != "" {
-				t.Fatalf("returned identity from the displaced directory: %q", snapshot.ID)
+			if snapshot.ID != "" || file != nil {
+				t.Fatalf("returned snapshot from the displaced directory: %q", snapshot.ID)
 			}
 			if got, err := Read(project); err != nil || got.ID != replacement.ID {
 				t.Fatalf("read after displacement = %q, %v; want %q", got.ID, err, replacement.ID)

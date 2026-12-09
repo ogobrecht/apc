@@ -45,29 +45,30 @@ type Snapshot struct {
 
 // Read reads the last complete snapshot without locking or creating files.
 func Read(configDir string) (Snapshot, error) {
-	return readProject(configDir, read)
+	snapshot, _, err := readProject(configDir, read)
+	return snapshot, err
 }
 
-func readProject(configDir string, load func(*os.Root) (Snapshot, *snapshotFile, error)) (Snapshot, error) {
+func readProject(configDir string, load func(*os.Root) (Snapshot, *snapshotFile, error)) (Snapshot, *snapshotFile, error) {
 	path := filepath.Join(configDir, stateDir, stateFile)
 	project, err := os.OpenRoot(configDir)
 	if err != nil {
-		return Snapshot{}, stateError(path, err)
+		return Snapshot{}, nil, stateError(path, err)
 	}
 	defer project.Close()
 	dir, err := openStateDir(project, false)
 	if err != nil {
-		return Snapshot{}, stateError(path, err)
+		return Snapshot{}, nil, stateError(path, err)
 	}
 	defer dir.Close()
-	snapshot, _, err := load(dir)
+	snapshot, file, err := load(dir)
 	if err != nil && !errors.Is(err, ErrMissing) {
-		return Snapshot{}, err
+		return Snapshot{}, nil, err
 	}
 	if dirErr := checkStateDir(project, dir, nil); dirErr != nil {
-		return Snapshot{}, stateError(path, dirErr)
+		return Snapshot{}, nil, stateError(path, dirErr)
 	}
-	return snapshot, err
+	return snapshot, file, err
 }
 
 func openStateDir(project *os.Root, create bool) (*os.Root, error) {

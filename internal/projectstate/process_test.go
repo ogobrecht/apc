@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -176,6 +175,37 @@ func TestShareProbeWithPublishedState(t *testing.T) {
 	if err != nil || string(snapshot.Ownership["peer"]) != fmt.Sprintf("%q", first.ID) {
 		t.Fatalf("update after owner exit = %+v, %v; want ownership of %q", snapshot, err, first.ID)
 	}
+}
+
+func TestShareProbeDetectsSnapshotByteChanges(t *testing.T) {
+	dir := t.TempDir()
+	initialize(t, dir)
+	path := filepath.Join(dir, stateDir, stateFile)
+	original, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := startPeer(t, "hold", dir, "")
+	owner.goAhead(t)
+	owner.ready(t)
+
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		go func() {
+			// Virtual time advances once the probe starts waiting for the
+			// separate process. Trailing whitespace preserves all JSON values.
+			time.Sleep(100 * time.Millisecond)
+			if err := os.WriteFile(path, append(original, '\n'), 0o600); err != nil {
+				t.Error(err)
+			}
+		}()
+		err := probeBlocked(ctx, dir)
+		if err == nil || !strings.Contains(err.Error(), "project state changed during the blocked wait") {
+			t.Fatalf("probe result = %v, want snapshot change", err)
+		}
+	})
+	owner.kill(t)
 }
 
 func TestStateLockRejectsHardLinkToLiveOwner(t *testing.T) {
@@ -565,7 +595,7 @@ func (p *statePeer) kill(t *testing.T) {
 }
 
 func probeBlocked(ctx context.Context, dir string) error {
-	before, err := Read(dir)
+	_, before, err := readProject(dir, read)
 	if err != nil && !errors.Is(err, ErrMissing) {
 		return err
 	}
@@ -574,11 +604,11 @@ func probeBlocked(ctx context.Context, dir string) error {
 	}); !errors.Is(err, context.DeadlineExceeded) {
 		return fmt.Errorf("expected the state lock deadline: %w", err)
 	}
-	after, err := Read(dir)
+	_, after, err := readProject(dir, read)
 	if err != nil && !errors.Is(err, ErrMissing) {
 		return err
 	}
-	if !reflect.DeepEqual(before, after) {
+	if (before == nil) != (after == nil) || (before != nil && !bytes.Equal(before.data, after.data)) {
 		return errors.New("project state changed during the blocked wait")
 	}
 	return nil

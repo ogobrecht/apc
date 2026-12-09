@@ -80,7 +80,7 @@ In the other environment, run the contention check while the holder is still run
 & .\projectstate.test.exe '-test.run=^TestStatePeer$' '--' probe-blocked $project peer
 ```
 
-The check passes only if the waiter reaches the lock deadline and the snapshot stays unchanged, including when it starts absent. If the waiter acquires the lock while the holder is running, the probe fails before writing a snapshot. Stop the holder with `Ctrl+C`. Publish from the waiting environment and inspect the state. The `peer` ownership record should contain the published project ID.
+The check passes only if the waiter reaches the lock deadline and the snapshot has the same bytes before and after the wait, or is absent at both points. If the waiter acquires the lock while the holder is running, the probe fails before writing a snapshot. Stop the holder with `Ctrl+C`. Publish from the waiting environment and inspect the state. The `peer` ownership record should contain the published project ID.
 
 ```sh
 printf g | /tmp/projectstate.test -test.run='^TestStatePeer$' -- update "$project" peer
@@ -147,5 +147,7 @@ The locked-read regression displaces the lock after loading an existing snapshot
 The unlocked-read regression replaces `.apc` after the reader sees an existing snapshot or observes missing state in the original directory. In both cases APC reports that the state directory changed. A subsequent read returns the replacement directory's identity. With Go 1.27.4, the state suite passed five runs each on Linux overlay, tmpfs, and workspace VirtioFS with no skips. The macOS arm64 and Windows amd64 state test binaries cross-compiled.
 
 The share probe passed on workspace VirtioFS with both processes in one Linux guest and with the snapshot both absent and already published. In each case the waiter reached the ten-second deadline while the owner was alive. The absent snapshot stayed absent, and the published snapshot stayed byte for byte. After owner exit, the next publication retained the project ID and both ownership records. The regression test also verifies that a pending recovery record survives contention and the later update. The state suite passed five runs each on Linux overlay, tmpfs, and workspace VirtioFS with Go 1.27.4 and no skips. The macOS arm64 and Windows amd64 state test binaries cross-compiled.
+
+The share probe regression changes only trailing whitespace in a valid snapshot while a separate process holds the lock. Comparing decoded records previously missed the change. Comparing the bytes of the validated snapshots now detects it. The state suite passed five runs without skips on Linux overlay, tmpfs, and workspace VirtioFS with Go 1.27.4. The macOS arm64 and Windows amd64 state test binaries cross-compiled.
 
 Native APFS and NTFS runs and host/guest contention tests on the milestone's actual Podman machine shares remain pending.
