@@ -82,7 +82,19 @@ In the other environment, run the contention check while the holder is still run
 & .\projectstate.test.exe '-test.run=^TestStatePeer$' '--' probe-blocked $project peer
 ```
 
-The check passes only if the waiter reaches the lock deadline and the snapshot has the same bytes before and after the wait, or is absent at both points. If the waiter acquires the lock while the holder is running, the probe fails before writing a snapshot. Stop the holder with `Ctrl+C`. Publish from the waiting environment and inspect the state. The `peer` ownership record should contain the published project ID.
+The check passes only if the waiter reaches the lock deadline and the snapshot has the same bytes before and after the wait, or is absent at both points. If the waiter acquires the lock while the holder is running, the probe fails before writing a snapshot.
+
+While the holder is still running, start the cancellation check from the waiting environment.
+
+```sh
+/tmp/projectstate.test -test.run='^TestStatePeer$' -- probe-cancelled "$project" peer
+```
+
+```powershell
+& .\projectstate.test.exe '-test.run=^TestStatePeer$' '--' probe-cancelled $project peer
+```
+
+Wait for `ready` and confirm the waiter stays blocked briefly. Press `Ctrl+C` in the waiter's terminal before the ten-second deadline. The probe must exit successfully after observing cancellation and verifying that the snapshot is still absent or has the same bytes. Stop the holder with `Ctrl+C`, then publish from the waiting environment and inspect the state. The `peer` ownership record should contain the published project ID.
 
 ```sh
 printf g | /tmp/projectstate.test -test.run='^TestStatePeer$' -- update "$project" peer
@@ -94,7 +106,7 @@ cat "$project/.apc/state.json"
 Get-Content -LiteralPath (Join-Path $project '.apc/state.json')
 ```
 
-In both environments, read the published snapshot and confirm the same project ID and `peer` record. For the initialized-project case, start a holder that publishes a pending recovery record while retaining the lock. Use the same `probe-blocked` command in the other environment once the holder prints `ready`.
+In both environments, read the published snapshot and confirm the same project ID and `peer` record. For the initialized-project case, start a holder that publishes a pending recovery record while retaining the lock. Run both `probe-blocked` and `probe-cancelled` in the other environment once the holder prints `ready`.
 
 ```sh
 /tmp/projectstate.test -test.run='^TestStatePeer$' -- probe-hold-recovery "$project" downloads
@@ -114,7 +126,7 @@ Check that the published snapshot retains the same project ID and `peer` record 
 & .\projectstate.test.exe '-test.run=^TestStatePeer$' '--' probe-read $project second-peer
 ```
 
-From the other environment, run the publication command with `peer` replaced by `second-peer`. After it succeeds, press Enter in the reader's terminal. The probe checks that the original open handle still returns the exact previous bytes. After reopening, it checks that the project ID and all earlier ownership and recovery records are intact and that the `second-peer` ownership record was added. It compares records after applying the writer's JSON compaction and HTML escaping. Repeat both cases with the host and guest roles reversed, using a fresh disposable directory. Record the share provider, filesystem, contention result, outcome after holder exit, and open-reader result in both directions.
+From the other environment, run the publication command with `peer` replaced by `second-peer`. After it succeeds, press Enter in the reader's terminal. The probe checks that the original open handle still returns the exact previous bytes. After reopening, it checks that the project ID and all earlier ownership and recovery records are intact and that the `second-peer` ownership record was added. It compares records after applying the writer's JSON compaction and HTML escaping. Repeat both cases with the host and guest roles reversed, using a fresh disposable directory. Record the share provider, filesystem, deadline and cancellation results, outcome after holder exit, and open-reader result in both directions.
 
 #### Interrupted publication across the share
 
@@ -204,4 +216,6 @@ The before- and after-publication checkpoints passed on workspace VirtioFS with 
 
 The competing-process test still encountered a transient snapshot open failure in one of 150 workspace VirtioFS runs with a single retry. The state reader now allows up to five attempts, inspecting the directory entry each time. The regression injects two consecutive open failures and separately checks that a snapshot which disappears after inspection produces a read error. The competing-process test passed 500 consecutive runs on workspace VirtioFS. The full state suite passed five runs each on Linux overlay, tmpfs, and workspace VirtioFS with no skips. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
 
-Native APFS and NTFS runs and host/guest contention and interruption tests on the milestone's actual Podman machine shares remain pending.
+On workspace VirtioFS, with both processes in one Linux guest, sending SIGINT to the waiter passed the cancellation probe with both an absent and a previously published snapshot. The holder stayed alive, the published bytes stayed unchanged, and the next writer retained the identity and recovery record. Without the holder, the probe reported unexpected acquisition. The state suite passed five runs each on Linux overlay, tmpfs, and workspace VirtioFS. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
+
+Native APFS and NTFS runs and bidirectional host/guest contention, cancellation, and interruption tests on the milestone's actual Podman machine shares remain pending.

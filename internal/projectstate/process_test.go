@@ -11,6 +11,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -153,14 +154,25 @@ func TestShareProbeWithPublishedState(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Millisecond)
 	defer cancel()
-	if err := probeBlocked(ctx, alias); err != nil {
+	if err := probeLockWait(ctx, alias, context.DeadlineExceeded); err != nil {
 		t.Fatal(err)
 	}
 	assertRecovery(t, dir, first.ID, "")
 
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		timer := time.AfterFunc(80*time.Millisecond, cancel)
+		defer timer.Stop()
+		if err := probeLockWait(ctx, alias, context.Canceled); err != nil {
+			t.Fatal(err)
+		}
+	})
+	assertRecovery(t, dir, first.ID, "")
+
 	owner.kill(t)
 	assertRecovery(t, dir, first.ID, "")
-	if err := probeBlocked(t.Context(), dir); err == nil || !strings.Contains(err.Error(), "probe acquired the state lock") {
+	if err := probeLockWait(t.Context(), dir, context.DeadlineExceeded); err == nil || !strings.Contains(err.Error(), "probe acquired the state lock") {
 		t.Fatalf("probe without a holder = %v, want unexpected acquisition", err)
 	}
 	reader := startPeer(t, "probe-read", dir, "peer")
@@ -200,7 +212,7 @@ func TestShareProbeDetectsSnapshotByteChanges(t *testing.T) {
 				t.Error(err)
 			}
 		}()
-		err := probeBlocked(ctx, dir)
+		err := probeLockWait(ctx, dir, context.DeadlineExceeded)
 		if err == nil || !strings.Contains(err.Error(), "project state changed during the blocked wait") {
 			t.Fatalf("probe result = %v, want snapshot change", err)
 		}
@@ -661,15 +673,15 @@ func (p *statePeer) kill(t *testing.T) {
 	}
 }
 
-func probeBlocked(ctx context.Context, dir string) error {
+func probeLockWait(ctx context.Context, dir string, want error) error {
 	_, before, err := readProject(dir, read)
 	if err != nil && !errors.Is(err, ErrMissing) {
 		return err
 	}
 	if err := WithLock(ctx, dir, func(*Locked) error {
 		return errors.New("probe acquired the state lock while the peer should hold it")
-	}); !errors.Is(err, context.DeadlineExceeded) {
-		return fmt.Errorf("expected the state lock deadline: %w", err)
+	}); !errors.Is(err, want) {
+		return fmt.Errorf("expected state lock wait to end with %v: %w", want, err)
 	}
 	_, after, err := readProject(dir, read)
 	if err != nil && !errors.Is(err, ErrMissing) {
@@ -750,8 +762,17 @@ func TestStatePeer(t *testing.T) {
 		t.Fatal("expected peer arguments: mode, project directory, record key")
 	}
 	mode, dir, key := args[3], args[4], args[5]
-	if mode == "probe-blocked" {
-		if err := probeBlocked(t.Context(), dir); err != nil {
+	switch mode {
+	case "probe-blocked":
+		if err := probeLockWait(t.Context(), dir, context.DeadlineExceeded); err != nil {
+			t.Fatal(err)
+		}
+		return
+	case "probe-cancelled":
+		ctx, stop := signal.NotifyContext(t.Context(), os.Interrupt)
+		defer stop()
+		fmt.Println("ready")
+		if err := probeLockWait(ctx, dir, context.Canceled); err != nil {
 			t.Fatal(err)
 		}
 		return
