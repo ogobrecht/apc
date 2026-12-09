@@ -350,6 +350,42 @@ func TestReadRejectsSnapshotSymlinkIntroducedAfterInspection(t *testing.T) {
 	}
 }
 
+func TestReadRetriesTransientSnapshotOpenFailures(t *testing.T) {
+	dir := t.TempDir()
+	first := initialize(t, dir)
+	root, err := os.OpenRoot(filepath.Join(dir, stateDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+
+	misses := 0
+	snapshot, err := readSnapshotFileWith(root, stateFile, func(root *os.Root, name string, entry os.FileInfo) (*snapshotFile, error) {
+		if misses < 2 {
+			misses++
+			return nil, &os.PathError{Op: "openat", Path: name, Err: os.ErrNotExist}
+		}
+		return readSnapshotEntry(root, name, entry)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := decodeSnapshot(snapshot.data)
+	if err != nil || got.ID != first.ID {
+		t.Fatalf("read = %q, %v; want %q", got.ID, err, first.ID)
+	}
+
+	snapshot, err = readSnapshotFileWith(root, stateFile, func(root *os.Root, name string, entry os.FileInfo) (*snapshotFile, error) {
+		if err := root.Remove(name); err != nil {
+			return nil, err
+		}
+		return readSnapshotEntry(root, name, entry)
+	})
+	if snapshot != nil || !errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrMissing) {
+		t.Fatalf("read after the observed snapshot disappeared = %v, %v; want a file-not-found error distinct from missing state", snapshot, err)
+	}
+}
+
 func TestOpenStateDirDistinguishesDisappearanceFromMissing(t *testing.T) {
 	project, err := os.OpenRoot(t.TempDir())
 	if err != nil {

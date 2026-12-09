@@ -141,25 +141,34 @@ func read(dir *os.Root) (Snapshot, *snapshotFile, error) {
 }
 
 func readSnapshotFile(dir *os.Root, name string) (*snapshotFile, error) {
-	entry, err := regularEntry(dir, name)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, ErrMissing
+	return readSnapshotFileWith(dir, name, readSnapshotEntry)
+}
+
+func readSnapshotFileWith(dir *os.Root, name string, open func(*os.Root, string, os.FileInfo) (*snapshotFile, error)) (*snapshotFile, error) {
+	// Several publications can race with the read. VirtioFS can report a
+	// transient missing entry while opening a snapshot during replacement.
+	const attempts = 5
+	var lastErr error
+	for attempt := range attempts {
+		entry, err := regularEntry(dir, name)
+		if attempt == 0 && errors.Is(err, os.ErrNotExist) {
+			return nil, ErrMissing
+		}
+		if err == nil {
+			snapshot, openErr := open(dir, name, entry)
+			if openErr == nil {
+				return snapshot, nil
+			}
+			err = openErr
+		}
+		if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, errSnapshotChanged) {
+			return nil, err
+		}
+		lastErr = err
 	}
-	if err != nil {
-		return nil, err
-	}
-	snapshot, err := readSnapshotEntry(dir, name, entry)
-	if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, errSnapshotChanged) {
-		return snapshot, err
-	}
-	// A rename can race with the open. On VirtioFS even the open itself
-	// may report a transient missing file. A snapshot was already observed,
-	// so a failed retry must remain distinct from ErrMissing.
-	entry, err = regularEntry(dir, name)
-	if err != nil {
-		return nil, err
-	}
-	return readSnapshotEntry(dir, name, entry)
+	// This read already observed a snapshot. Preserve the underlying error
+	// so callers cannot interpret disappearance as uninitialized state.
+	return nil, lastErr
 }
 
 func readSnapshotEntry(dir *os.Root, name string, entry os.FileInfo) (*snapshotFile, error) {

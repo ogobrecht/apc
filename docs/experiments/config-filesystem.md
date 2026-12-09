@@ -202,4 +202,6 @@ The initialized share probe passed on workspace VirtioFS with both processes in 
 
 The before- and after-publication checkpoints passed on workspace VirtioFS with the reader and writer in the same Linux guest and using different paths to the project. Interrupting the writer preserved the exact bytes visible at each checkpoint. The next publication retained the identity and both recovery records. The project state suites passed five runs each on Linux overlay, tmpfs, and workspace VirtioFS. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
 
+The competing-process test still encountered a transient snapshot open failure in one of 150 workspace VirtioFS runs with a single retry. The state reader now allows up to five attempts, inspecting the directory entry each time. The regression injects two consecutive open failures and separately checks that a snapshot which disappears after inspection produces a read error. The competing-process test passed 500 consecutive runs on workspace VirtioFS. The full state suite passed five runs each on Linux overlay, tmpfs, and workspace VirtioFS with no skips. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
+
 Native APFS and NTFS runs and host/guest contention and interruption tests on the milestone's actual Podman machine shares remain pending.
