@@ -96,6 +96,8 @@ While the holder is still running, start the cancellation check from the waiting
 
 Wait for `ready`, which the waiter prints after its first attempt encounters the held lock. Press `Ctrl+C` in the waiter's terminal before the ten-second deadline. The probe passes only if it encounters contention, observes cancellation, and verifies that the snapshot is the same file with identical bytes or remains absent. Stop the holder with `Ctrl+C`, then publish from the waiting environment and inspect the state. The `peer` ownership record should contain the published project ID.
 
+On Unix, the automated suite sends `SIGINT` to the separate waiter after this checkpoint with both missing and published state. It lets the waiter exit while the holder is still running, then terminates the holder and verifies that a new writer can publish through the alternate path. The published case also checks that the original ID and recovery record survive. Use the two-terminal procedure to exercise `Ctrl+C` on Windows.
+
 ```sh
 printf g | /tmp/projectstate.test -test.run='^TestStatePeer$' -- update "$project" peer
 cat "$project/.apc/state.json"
@@ -269,5 +271,7 @@ Comparing bytes alone let a byte-identical snapshot replacement pass the content
 The first-publication checkpoint passed on workspace VirtioFS with both processes in the Linux guest. SIGINT left the staged identity intact and the published snapshot absent. Retrying through the alternate path published a different ID, which both paths could read. The check passed with the paths swapped. The state suite passed five runs without skips on each of Linux overlay, tmpfs, and workspace VirtioFS. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
 
 The checkpoint immediately after first publication also passed on workspace VirtioFS with both processes in the Linux guest. SIGINT preserved the published bytes. Retrying from the alternate path kept the same ID and added the ownership record. The check passed with the paths swapped, and the state suite passed five runs without skips on Linux overlay, tmpfs, and workspace VirtioFS.
+
+The automated SIGINT test passed five times as part of the full state suite on Linux overlay, tmpfs, and workspace VirtioFS, and passed 100 additional runs on workspace VirtioFS with both processes in one Linux guest. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
 
 Native APFS and NTFS runs and bidirectional host/guest contention, cancellation, and interruption tests on the milestone's actual Podman machine shares remain pending.

@@ -248,6 +248,47 @@ func TestShareProbeWithPublishedState(t *testing.T) {
 	}
 }
 
+func TestShareProbeInterruptsWaitingProcess(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("os.Process.Signal does not support os.Interrupt on Windows")
+	}
+	for _, stage := range []string{"missing", "published"} {
+		t.Run(stage, func(t *testing.T) {
+			dir := t.TempDir()
+			alias := alternatePath(t, dir)
+			mode := "probe-hold"
+			var id string
+			if stage == "published" {
+				id = initialize(t, dir).ID
+				mode = "probe-hold-recovery"
+			}
+			owner := startPeer(t, mode, dir, "downloads")
+			owner.ready(t)
+
+			waiter := startPeer(t, "probe-cancelled", alias, "")
+			waiter.ready(t)
+			if err := waiter.cmd.Process.Signal(os.Interrupt); err != nil {
+				t.Fatal(err)
+			}
+			// The waiter verifies the published file's identity and bytes, or
+			// its continued absence, before exiting successfully.
+			waiter.wait(t)
+			owner.kill(t)
+
+			writer := startPeer(t, "update", alias, "peer")
+			writer.goAhead(t)
+			writer.wait(t)
+			if stage == "published" {
+				assertRecovery(t, dir, id, "")
+			}
+			snapshot, err := Read(dir)
+			if err != nil || string(snapshot.Ownership["peer"]) != fmt.Sprintf("%q", snapshot.ID) {
+				t.Fatalf("update after owner exit = %+v, %v; want ownership matching the project ID", snapshot, err)
+			}
+		})
+	}
+}
+
 func TestShareProbeRejectsCancellationBeforeContention(t *testing.T) {
 	dir := t.TempDir()
 	ctx, cancel := context.WithCancel(t.Context())
