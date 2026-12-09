@@ -145,32 +145,27 @@ func TestStateLockWaitAndOwnerExit(t *testing.T) {
 
 func TestShareProbeWithPublishedState(t *testing.T) {
 	dir := t.TempDir()
+	alias := alternatePath(t, dir)
 	first := initialize(t, dir)
-	if err := WithLock(t.Context(), dir, func(locked *Locked) error {
-		return locked.Publish(Records{Recovery: map[string]json.RawMessage{
-			"downloads": json.RawMessage(pendingRecord),
-		}})
-	}); err != nil {
-		t.Fatal(err)
-	}
-	owner := startPeer(t, "hold", dir, "")
-	owner.goAhead(t)
+	owner := startPeer(t, "probe-hold-recovery", dir, "downloads")
 	owner.ready(t)
+	assertRecovery(t, dir, first.ID, "")
 
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Millisecond)
 	defer cancel()
-	if err := probeBlocked(ctx, dir); err != nil {
+	if err := probeBlocked(ctx, alias); err != nil {
 		t.Fatal(err)
 	}
 	assertRecovery(t, dir, first.ID, "")
 
 	owner.kill(t)
+	assertRecovery(t, dir, first.ID, "")
 	if err := probeBlocked(t.Context(), dir); err == nil || !strings.Contains(err.Error(), "probe acquired the state lock") {
 		t.Fatalf("probe without a holder = %v, want unexpected acquisition", err)
 	}
 	reader := startPeer(t, "probe-read", dir, "peer")
 	reader.ready(t)
-	peer := startPeer(t, "update", dir, "peer")
+	peer := startPeer(t, "update", alias, "peer")
 	peer.goAhead(t)
 	peer.wait(t)
 	reader.goAhead(t)
@@ -753,7 +748,7 @@ func TestStatePeer(t *testing.T) {
 	stdin := bufio.NewReader(os.Stdin)
 	// The manual share probe runs from two independent terminals. Regular
 	// subprocess tests still use the initial byte to synchronize their peers.
-	if mode != "probe-hold" && mode != "probe-read" {
+	if mode != "probe-hold" && mode != "probe-hold-recovery" && mode != "probe-read" {
 		if _, err := stdin.ReadByte(); err != nil {
 			t.Fatal(err)
 		}
@@ -772,6 +767,19 @@ func TestStatePeer(t *testing.T) {
 	err := WithLock(t.Context(), dir, func(locked *Locked) error {
 		switch mode {
 		case "hold", "probe-hold":
+			return pause()
+		case "probe-hold-recovery":
+			snapshot, err := locked.Read()
+			if err != nil {
+				return err
+			}
+			if snapshot.Recovery == nil {
+				snapshot.Recovery = make(map[string]json.RawMessage)
+			}
+			snapshot.Recovery[key] = json.RawMessage(pendingRecord)
+			if err := locked.Publish(snapshot.Records); err != nil {
+				return err
+			}
 			return pause()
 		case "before-initialize":
 			_, err := locked.initialize(func(*os.Root, string, string) error {

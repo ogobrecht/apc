@@ -94,7 +94,17 @@ cat "$project/.apc/state.json"
 Get-Content -LiteralPath (Join-Path $project '.apc/state.json')
 ```
 
-In both environments, read the published snapshot and confirm the same project ID and `peer` record. Repeat the contention check against this initialized project. After stopping the holder, start an unlocked reader in the holder's terminal and wait for `ready`.
+In both environments, read the published snapshot and confirm the same project ID and `peer` record. For the initialized-project case, start a holder that publishes a pending recovery record while retaining the lock. Use the same `probe-blocked` command in the other environment once the holder prints `ready`.
+
+```sh
+/tmp/projectstate.test -test.run='^TestStatePeer$' -- probe-hold-recovery "$project" downloads
+```
+
+```powershell
+& .\projectstate.test.exe '-test.run=^TestStatePeer$' '--' probe-hold-recovery $project downloads
+```
+
+Check that the published snapshot retains the same project ID and `peer` record and contains `{"phase":"pending"}` under `recovery.downloads`. After the contention check succeeds, stop the holder with `Ctrl+C` and confirm that the recovery record remains visible. Start an unlocked reader in the holder's terminal and wait for `ready`.
 
 ```sh
 /tmp/projectstate.test -test.run='^TestStatePeer$' -- probe-read "$project" second-peer
@@ -171,5 +181,7 @@ The open-reader probe now detects when an update drops an earlier ownership or r
 A separate-process regression starts the open-reader probe with valid records containing whitespace and a literal ampersand. The probe previously reported a record change when the normal writer compacted and escaped those records. The regression and dropped-record checks passed in five state suite runs each on Linux overlay, tmpfs, and workspace VirtioFS with Go 1.27.4 and no skips. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
 
 The lock setup regression moves `.apc` after creation and before inspection. The lock path reports a changed directory, while an unlocked read of a project that has never been initialized still reports missing state. The state suite passed five runs each on Linux overlay, tmpfs, and workspace VirtioFS with Go 1.27.4. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
+
+The initialized share probe passed on workspace VirtioFS with both processes in one Linux guest. The owner published a pending recovery record and stayed alive while the waiter reached the ten-second deadline. The snapshot stayed byte for byte through owner termination. The next publication preserved the recovery record and passed the open-reader check. The automated test also contends and publishes through an alternate path. With Go 1.27.4, the state suite passed five runs each on Linux overlay, tmpfs, and workspace VirtioFS. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
 
 Native APFS and NTFS runs and host/guest contention tests on the milestone's actual Podman machine shares remain pending.
