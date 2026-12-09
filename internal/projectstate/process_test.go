@@ -167,9 +167,13 @@ func TestShareProbeWithPublishedState(t *testing.T) {
 	if err := probeBlocked(t.Context(), dir); err == nil || !strings.Contains(err.Error(), "probe acquired the state lock") {
 		t.Fatalf("probe without a holder = %v, want unexpected acquisition", err)
 	}
+	reader := startPeer(t, "probe-read", dir, "peer")
+	reader.ready(t)
 	peer := startPeer(t, "update", dir, "peer")
 	peer.goAhead(t)
 	peer.wait(t)
+	reader.goAhead(t)
+	reader.wait(t)
 	assertRecovery(t, dir, first.ID, "")
 	snapshot, err := Read(dir)
 	if err != nil || string(snapshot.Ownership["peer"]) != fmt.Sprintf("%q", first.ID) {
@@ -614,6 +618,53 @@ func probeBlocked(ctx context.Context, dir string) error {
 	return nil
 }
 
+func probeReadAcrossPublication(dir, key string, pause func() error) error {
+	project, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer project.Close()
+	file, err := project.Open(filepath.Join(stateDir, stateFile))
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+
+	before, err := io.ReadAll(file)
+	if err != nil {
+		return err
+	}
+	snapshot, err := decodeSnapshot(before)
+	if err != nil {
+		return err
+	}
+	if _, exists := snapshot.Ownership[key]; exists {
+		return fmt.Errorf("probe ownership record %q already exists", key)
+	}
+	if err := pause(); err != nil {
+		return err
+	}
+
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	after, err := io.ReadAll(file)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(before, after) {
+		return errors.New("open reader's snapshot changed during publication")
+	}
+	current, err := Read(dir)
+	if err != nil {
+		return err
+	}
+	if current.ID != snapshot.ID || string(current.Ownership[key]) != fmt.Sprintf("%q", snapshot.ID) {
+		return fmt.Errorf("reopened snapshot must retain the project ID and contain probe ownership record %q", key)
+	}
+	return nil
+}
+
 func TestStatePeer(t *testing.T) {
 	args := os.Args
 	if len(args) < 3 || args[2] != "--" {
@@ -632,7 +683,7 @@ func TestStatePeer(t *testing.T) {
 	stdin := bufio.NewReader(os.Stdin)
 	// The manual share probe runs from two independent terminals. Regular
 	// subprocess tests still use the initial byte to synchronize their peers.
-	if mode != "probe-hold" {
+	if mode != "probe-hold" && mode != "probe-read" {
 		if _, err := stdin.ReadByte(); err != nil {
 			t.Fatal(err)
 		}
@@ -641,6 +692,12 @@ func TestStatePeer(t *testing.T) {
 		fmt.Println("ready")
 		_, err := stdin.ReadByte()
 		return err
+	}
+	if mode == "probe-read" {
+		if err := probeReadAcrossPublication(dir, key, pause); err != nil {
+			t.Fatal(err)
+		}
+		return
 	}
 	err := WithLock(t.Context(), dir, func(locked *Locked) error {
 		switch mode {

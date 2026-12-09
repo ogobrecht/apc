@@ -92,7 +92,17 @@ cat "$project/.apc/state.json"
 Get-Content -LiteralPath (Join-Path $project '.apc/state.json')
 ```
 
-In both environments, read the published snapshot and confirm the same project ID and `peer` record. Repeat the contention check against this initialized project. After stopping the holder, run the publication command with `peer` replaced by `second-peer` and check that both environments see the original ID and both records. Repeat both cases with the host and guest roles reversed, using a fresh disposable directory. Record the share provider, filesystem, contention result, and outcome after holder exit in both directions.
+In both environments, read the published snapshot and confirm the same project ID and `peer` record. Repeat the contention check against this initialized project. After stopping the holder, start an unlocked reader in the holder's terminal and wait for `ready`.
+
+```sh
+/tmp/projectstate.test -test.run='^TestStatePeer$' -- probe-read "$project" second-peer
+```
+
+```powershell
+& .\projectstate.test.exe '-test.run=^TestStatePeer$' '--' probe-read $project second-peer
+```
+
+From the other environment, run the publication command with `peer` replaced by `second-peer`. After it succeeds, press Enter in the reader's terminal. The probe checks that the original open handle still returns the exact previous bytes and that reopening the snapshot returns the original project ID with the `second-peer` record. Confirm both environments see both ownership records. Repeat both cases with the host and guest roles reversed, using a fresh disposable directory. Record the share provider, filesystem, contention result, outcome after holder exit, and open-reader result in both directions.
 
 ### Single-guest and local filesystem results
 
@@ -149,5 +159,7 @@ The unlocked-read regression replaces `.apc` after the reader sees an existing s
 The share probe passed on workspace VirtioFS with both processes in one Linux guest and with the snapshot both absent and already published. In each case the waiter reached the ten-second deadline while the owner was alive. The absent snapshot stayed absent, and the published snapshot stayed byte for byte. After owner exit, the next publication retained the project ID and both ownership records. The regression test also verifies that a pending recovery record survives contention and the later update. The state suite passed five runs each on Linux overlay, tmpfs, and workspace VirtioFS with Go 1.27.4 and no skips. The macOS arm64 and Windows amd64 state test binaries cross-compiled.
 
 The share probe regression changes only trailing whitespace in a valid snapshot while a separate process holds the lock. Comparing decoded records previously missed the change. Comparing the bytes of the validated snapshots now detects it. The state suite passed five runs without skips on Linux overlay, tmpfs, and workspace VirtioFS with Go 1.27.4. The macOS arm64 and Windows amd64 state test binaries cross-compiled.
+
+The open-reader share probe passed on workspace VirtioFS with both processes in one Linux guest. A separate updater published through rename, and the reader recovered the original bytes from its open handle and saw the new record after reopening. The probe rejected a deliberate in-place update. With Go 1.27.4, the state suite passed five runs without skips on Linux overlay, tmpfs, and workspace VirtioFS. The macOS arm64 and Windows amd64 state test binaries cross-compiled.
 
 Native APFS and NTFS runs and host/guest contention tests on the milestone's actual Podman machine shares remain pending.
