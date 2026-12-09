@@ -94,7 +94,7 @@ While the holder is still running, start the cancellation check from the waiting
 & .\projectstate.test.exe '-test.run=^TestStatePeer$' '--' probe-cancelled $project peer
 ```
 
-Wait for `ready` and confirm the waiter stays blocked briefly. Press `Ctrl+C` in the waiter's terminal before the ten-second deadline. The probe must exit successfully after observing cancellation and verifying that the snapshot is still absent or has the same bytes. Stop the holder with `Ctrl+C`, then publish from the waiting environment and inspect the state. The `peer` ownership record should contain the published project ID.
+Wait for `ready`, which the waiter prints after its first attempt encounters the held lock. Press `Ctrl+C` in the waiter's terminal before the ten-second deadline. The probe passes only if it encounters contention, observes cancellation, and verifies that the snapshot is still absent or has the same bytes. Stop the holder with `Ctrl+C`, then publish from the waiting environment and inspect the state. The `peer` ownership record should contain the published project ID.
 
 ```sh
 printf g | /tmp/projectstate.test -test.run='^TestStatePeer$' -- update "$project" peer
@@ -217,5 +217,7 @@ The before- and after-publication checkpoints passed on workspace VirtioFS with 
 The competing-process test still encountered a transient snapshot open failure in one of 150 workspace VirtioFS runs with a single retry. The state reader now allows up to five attempts, inspecting the directory entry each time. The regression injects two consecutive open failures and separately checks that a snapshot which disappears after inspection produces a read error. The competing-process test passed 500 consecutive runs on workspace VirtioFS. The full state suite passed five runs each on Linux overlay, tmpfs, and workspace VirtioFS with no skips. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
 
 On workspace VirtioFS, with both processes in one Linux guest, sending SIGINT to the waiter passed the cancellation probe with both an absent and a previously published snapshot. The holder stayed alive, the published bytes stayed unchanged, and the next writer retained the identity and recovery record. Without the holder, the probe reported unexpected acquisition. The state suite passed five runs each on Linux overlay, tmpfs, and workspace VirtioFS. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
+
+The cancellation probe previously accepted cancellation before the first lock attempt. The regression now rejects early cancellation, and a same-guest VirtioFS run verified that SIGINT after the contention checkpoint preserved both absent and published snapshots. A waiter without a holder failed without reporting readiness.
 
 Native APFS and NTFS runs and bidirectional host/guest contention, cancellation, and interruption tests on the milestone's actual Podman machine shares remain pending.

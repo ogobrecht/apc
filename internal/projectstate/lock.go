@@ -20,6 +20,10 @@ const (
 // deadline. The callback holds the lock until it returns, even if ctx is
 // cancelled. The lock file stays in place so waiters always lock the same file.
 func WithLock(ctx context.Context, configDir string, fn func(*Locked) error) error {
+	return withLock(ctx, configDir, nil, fn)
+}
+
+func withLock(ctx context.Context, configDir string, onContention func(), fn func(*Locked) error) error {
 	path := filepath.Join(configDir, stateDir, lockFile)
 	waitCtx, cancel := context.WithTimeout(ctx, lockTimeout)
 	defer cancel()
@@ -50,7 +54,7 @@ func WithLock(ctx context.Context, configDir string, fn func(*Locked) error) err
 	}
 	defer file.Close() // Closing this handle releases the OS lock on all supported platforms.
 	locked := &Locked{ctx: ctx, project: project, dir: dir, lock: file}
-	if err := locked.waitForLock(waitCtx); err != nil {
+	if err := locked.waitForLock(waitCtx, onContention); err != nil {
 		return lockError(path, err)
 	}
 	if _, _, err := locked.read(); err != nil && !errors.Is(err, ErrMissing) {
@@ -116,7 +120,7 @@ func checkLockFile(dir *os.Root, file *os.File, observed os.FileInfo) error {
 	return checkOpenedFile(file, info)
 }
 
-func (l *Locked) waitForLock(ctx context.Context) error {
+func (l *Locked) waitForLock(ctx context.Context, onContention func()) error {
 	ticker := time.NewTicker(lockInterval)
 	defer ticker.Stop()
 	for {
@@ -132,6 +136,10 @@ func (l *Locked) waitForLock(ctx context.Context) error {
 		}
 		if acquired {
 			return ctx.Err()
+		}
+		if onContention != nil {
+			onContention()
+			onContention = nil
 		}
 		select {
 		case <-ctx.Done():

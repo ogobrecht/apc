@@ -154,25 +154,21 @@ func TestShareProbeWithPublishedState(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Millisecond)
 	defer cancel()
-	if err := probeLockWait(ctx, alias, context.DeadlineExceeded); err != nil {
+	if err := probeLockWait(ctx, alias, context.DeadlineExceeded, nil); err != nil {
 		t.Fatal(err)
 	}
 	assertRecovery(t, dir, first.ID, "")
 
-	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		timer := time.AfterFunc(80*time.Millisecond, cancel)
-		defer timer.Stop()
-		if err := probeLockWait(ctx, alias, context.Canceled); err != nil {
-			t.Fatal(err)
-		}
-	})
+	ctx, cancelWait := context.WithCancel(t.Context())
+	defer cancelWait()
+	if err := probeLockWait(ctx, alias, context.Canceled, cancelWait); err != nil {
+		t.Fatal(err)
+	}
 	assertRecovery(t, dir, first.ID, "")
 
 	owner.kill(t)
 	assertRecovery(t, dir, first.ID, "")
-	if err := probeLockWait(t.Context(), dir, context.DeadlineExceeded); err == nil || !strings.Contains(err.Error(), "probe acquired the state lock") {
+	if err := probeLockWait(t.Context(), dir, context.DeadlineExceeded, nil); err == nil || !strings.Contains(err.Error(), "probe acquired the state lock") {
 		t.Fatalf("probe without a holder = %v, want unexpected acquisition", err)
 	}
 	reader := startPeer(t, "probe-read", dir, "peer")
@@ -186,6 +182,19 @@ func TestShareProbeWithPublishedState(t *testing.T) {
 	snapshot, err := Read(dir)
 	if err != nil || string(snapshot.Ownership["peer"]) != fmt.Sprintf("%q", first.ID) {
 		t.Fatalf("update after owner exit = %+v, %v; want ownership of %q", snapshot, err, first.ID)
+	}
+}
+
+func TestShareProbeRejectsCancellationBeforeContention(t *testing.T) {
+	dir := t.TempDir()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	err := probeLockWait(ctx, dir, context.Canceled, func() {
+		t.Error("pre-cancelled waiter reported contention")
+	})
+	if err == nil || !strings.Contains(err.Error(), "before observing lock contention") {
+		t.Fatalf("pre-cancelled probe = %v, want a failure before contention", err)
 	}
 }
 
@@ -212,7 +221,7 @@ func TestShareProbeDetectsSnapshotByteChanges(t *testing.T) {
 				t.Error(err)
 			}
 		}()
-		err := probeLockWait(ctx, dir, context.DeadlineExceeded)
+		err := probeLockWait(ctx, dir, context.DeadlineExceeded, nil)
 		if err == nil || !strings.Contains(err.Error(), "project state changed during the blocked wait") {
 			t.Fatalf("probe result = %v, want snapshot change", err)
 		}
@@ -368,7 +377,7 @@ func testDisplacedLock(t *testing.T, duringWait bool, entry, diagnostic string) 
 			displace(t)
 		}
 		result := make(chan error, 1)
-		go func() { result <- waiter.waitForLock(ctx) }()
+		go func() { result <- waiter.waitForLock(ctx, nil) }()
 		if duringWait {
 			// The waiter has polled the live owner's lock and is now waiting
 			// for its next attempt. The owner keeps that lock throughout.
@@ -673,15 +682,25 @@ func (p *statePeer) kill(t *testing.T) {
 	}
 }
 
-func probeLockWait(ctx context.Context, dir string, want error) error {
+func probeLockWait(ctx context.Context, dir string, want error, onContention func()) error {
 	_, before, err := readProject(dir, read)
 	if err != nil && !errors.Is(err, ErrMissing) {
 		return err
 	}
-	if err := WithLock(ctx, dir, func(*Locked) error {
+	contended := false
+	err = withLock(ctx, dir, func() {
+		contended = true
+		if onContention != nil {
+			onContention()
+		}
+	}, func(*Locked) error {
 		return errors.New("probe acquired the state lock while the peer should hold it")
-	}); !errors.Is(err, want) {
+	})
+	if !errors.Is(err, want) {
 		return fmt.Errorf("expected state lock wait to end with %v: %w", want, err)
+	}
+	if !contended {
+		return fmt.Errorf("state lock wait ended before observing lock contention: %w", err)
 	}
 	_, after, err := readProject(dir, read)
 	if err != nil && !errors.Is(err, ErrMissing) {
@@ -764,15 +783,14 @@ func TestStatePeer(t *testing.T) {
 	mode, dir, key := args[3], args[4], args[5]
 	switch mode {
 	case "probe-blocked":
-		if err := probeLockWait(t.Context(), dir, context.DeadlineExceeded); err != nil {
+		if err := probeLockWait(t.Context(), dir, context.DeadlineExceeded, nil); err != nil {
 			t.Fatal(err)
 		}
 		return
 	case "probe-cancelled":
 		ctx, stop := signal.NotifyContext(t.Context(), os.Interrupt)
 		defer stop()
-		fmt.Println("ready")
-		if err := probeLockWait(ctx, dir, context.Canceled); err != nil {
+		if err := probeLockWait(ctx, dir, context.Canceled, func() { fmt.Println("ready") }); err != nil {
 			t.Fatal(err)
 		}
 		return
