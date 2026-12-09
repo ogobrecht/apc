@@ -159,7 +159,7 @@ func TestShareProbeCompetingWriters(t *testing.T) {
 		ownerKey, waiterKey := tt.stage+"-holder", tt.stage+"-waiter"
 		holder := startPeer(t, "probe-hold-update", tt.holderPath, ownerKey)
 		holder.ready(t)
-		waiter := startPeer(t, "probe-wait-update", tt.waiterPath, waiterKey)
+		waiter := startPeer(t, "probe-wait-update", tt.waiterPath, waiterKey, ownerKey)
 		waiter.ready(t)
 		if tt.stage == "initialize" {
 			if _, err := Read(dir); !errors.Is(err, ErrMissing) {
@@ -193,7 +193,7 @@ func TestShareProbeCompetingWriters(t *testing.T) {
 
 func TestShareProbeCompetingWriterRequiresContention(t *testing.T) {
 	dir := t.TempDir()
-	waiter := startPeer(t, "probe-wait-update", dir, "unexpected")
+	waiter := startPeer(t, "probe-wait-update", dir, "unexpected", "first")
 	output, err := io.ReadAll(waiter.stdout)
 	if err != nil {
 		t.Fatal(err)
@@ -204,6 +204,37 @@ func TestShareProbeCompetingWriterRequiresContention(t *testing.T) {
 	}
 	if _, err := Read(dir); !errors.Is(err, ErrMissing) {
 		t.Fatalf("no-holder probe changed state: %v", err)
+	}
+}
+
+func TestShareProbeCompetingWriterRequiresHolderPublication(t *testing.T) {
+	dir := t.TempDir()
+	initialize(t, dir)
+	_, before, err := readProject(dir, read)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	holder := startPeer(t, "probe-hold-update", dir, "first")
+	holder.ready(t)
+	waiter := startPeer(t, "probe-wait-update", alternatePath(t, dir), "second", "first")
+	waiter.ready(t)
+	holder.kill(t)
+
+	output, err := io.ReadAll(waiter.stdout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var exit *exec.ExitError
+	if err := waiter.cmd.Wait(); !errors.As(err, &exit) || !bytes.Contains(output, []byte(`holder's ownership record "first" is missing or invalid`)) {
+		t.Fatalf("expected refusal before publication, got %v\n%s%s", err, output, &waiter.stderr)
+	}
+	_, after, err := readProject(dir, read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(before.info, after.info) || !bytes.Equal(before.data, after.data) {
+		t.Fatal("waiter changed the published snapshot after the holder exited without publishing")
 	}
 }
 
@@ -881,7 +912,7 @@ type statePeer struct {
 	stderr bytes.Buffer
 }
 
-func startPeer(t *testing.T, mode, dir, key string) *statePeer {
+func startPeer(t *testing.T, mode, dir, key string, extra ...string) *statePeer {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
@@ -889,7 +920,8 @@ func startPeer(t *testing.T, mode, dir, key string) *statePeer {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	t.Cleanup(cancel)
-	peer := &statePeer{cmd: exec.CommandContext(ctx, exe, "-test.run=^TestStatePeer$", "--", mode, dir, key)}
+	args := append([]string{"-test.run=^TestStatePeer$", "--", mode, dir, key}, extra...)
+	peer := &statePeer{cmd: exec.CommandContext(ctx, exe, args...)}
 	peer.cmd.Stderr = &peer.stderr
 	peer.stdin, err = peer.cmd.StdinPipe()
 	if err != nil {
@@ -1046,10 +1078,19 @@ func TestStatePeer(t *testing.T) {
 	if len(args) < 3 || args[2] != "--" {
 		return
 	}
-	if len(args) != 6 {
-		t.Fatal("expected peer arguments: mode, project directory, record key")
+	if len(args) < 6 {
+		t.Fatal("expected peer mode, project directory and record key")
 	}
 	mode, dir, key := args[3], args[4], args[5]
+	var holderKey string
+	if mode == "probe-wait-update" {
+		if len(args) != 7 || args[6] == "" || args[6] == key {
+			t.Fatal("waiting writer requires a distinct holder record key")
+		}
+		holderKey = args[6]
+	} else if len(args) != 6 {
+		t.Fatal("unexpected extra peer arguments")
+	}
 	switch mode {
 	case "probe-blocked":
 		if err := probeLockWait(t.Context(), dir, context.DeadlineExceeded, nil); err != nil {
@@ -1089,6 +1130,13 @@ func TestStatePeer(t *testing.T) {
 	var onContention func()
 	contended := false
 	if mode == "probe-wait-update" {
+		baseline, err := Read(dir)
+		if err != nil && !errors.Is(err, ErrMissing) {
+			t.Fatal(err)
+		}
+		if _, exists := baseline.Ownership[holderKey]; exists {
+			t.Fatalf("holder's ownership record %q already exists", holderKey)
+		}
 		onContention = func() {
 			contended = true
 			fmt.Println("ready")
@@ -1133,15 +1181,27 @@ func TestStatePeer(t *testing.T) {
 					return err
 				}
 			}
-			if mode == "probe-wait-update" && !contended {
-				return errors.New("competing writer acquired the state lock without observing contention")
+			var snapshot Snapshot
+			var err error
+			if mode == "probe-wait-update" {
+				if !contended {
+					return errors.New("competing writer acquired the state lock without observing contention")
+				}
+				snapshot, err = locked.Read()
+				if errors.Is(err, ErrMissing) || (err == nil && string(snapshot.Ownership[holderKey]) != fmt.Sprintf("%q", snapshot.ID)) {
+					return fmt.Errorf("holder's ownership record %q is missing or invalid", holderKey)
+				}
+			} else {
+				snapshot, err = locked.Initialize()
 			}
-			snapshot, err := locked.Initialize()
 			if err != nil {
 				return err
 			}
 			if snapshot.Ownership == nil {
 				snapshot.Ownership = make(map[string]json.RawMessage)
+			}
+			if _, exists := snapshot.Ownership[key]; mode != "update" && exists {
+				return fmt.Errorf("probe ownership record %q already exists", key)
 			}
 			snapshot.Ownership[key] = json.RawMessage(fmt.Sprintf("%q", snapshot.ID))
 			return locked.Publish(snapshot.Records)
