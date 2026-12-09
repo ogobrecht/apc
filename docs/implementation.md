@@ -52,6 +52,8 @@ APC creates a missing lock file exclusively. If another process creates the entr
 
 Before rename, APC also compares the staged file's identity, metadata, and bytes with the snapshot it wrote. A detected replacement or edit aborts publication and preserves the published snapshot. Cleanup checks that the staged path still names the file APC created before removing it.
 
+APC verifies the state directory and lock again after validating a locked read. A displacement detected during validation prevents the lock callback from starting and prevents a locked read from returning a snapshot or reporting missing state.
+
 ## Pod and container names
 
 - Create project pods with the labels `managed_by=apc` and `apc.project_id=<project ID>`. Obtain the ID according to the [project state rules](#project-state).

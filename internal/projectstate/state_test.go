@@ -614,6 +614,47 @@ func TestPrecancelledAcquisitionCreatesNothing(t *testing.T) {
 	}
 }
 
+func TestLockedReadRejectsDisplacementDuringValidation(t *testing.T) {
+	for _, tt := range []struct {
+		entry, diagnostic string
+		missing           bool
+	}{
+		{lockFile, "lock file changed", false},
+		{stateDir, "state directory changed", true},
+	} {
+		t.Run(tt.entry, func(t *testing.T) {
+			dir := t.TempDir()
+			if !tt.missing {
+				initialize(t, dir)
+			}
+			err := WithLock(t.Context(), dir, func(locked *Locked) error {
+				snapshot, file, err := locked.readWith(func(root *os.Root) (Snapshot, *snapshotFile, error) {
+					snapshot, file, err := read(root)
+					if (err != nil && !errors.Is(err, ErrMissing)) || errors.Is(err, ErrMissing) != tt.missing {
+						t.Fatalf("read before displacement = %v, want missing state: %t", err, tt.missing)
+					}
+					parent := locked.dir
+					if tt.entry == stateDir {
+						parent = locked.project
+					}
+					if err := parent.Rename(tt.entry, tt.entry+".displaced"); err != nil {
+						t.Fatal(err)
+					}
+					return snapshot, file, err
+				})
+				if snapshot.ID != "" || file != nil {
+					t.Errorf("returned a snapshot under a displaced lock: %q, %v", snapshot.ID, err)
+				}
+				return err
+			})
+			assertStateDiagnostic(t, err, tt.diagnostic)
+			if errors.Is(err, ErrMissing) {
+				t.Fatal("displaced state directory reported missing state")
+			}
+		})
+	}
+}
+
 func assertStateDiagnostic(t *testing.T, err error, diagnostic string) {
 	t.Helper()
 	if err == nil || errors.Is(err, ErrMissing) || !strings.Contains(err.Error(), stateFile) ||

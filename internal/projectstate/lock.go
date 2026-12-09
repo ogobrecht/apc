@@ -50,10 +50,7 @@ func WithLock(ctx context.Context, configDir string, fn func(*Locked) error) err
 	if err := locked.waitForLock(waitCtx); err != nil {
 		return lockError(path, err)
 	}
-	if err := locked.checkLock(); err != nil {
-		return lockError(path, err)
-	}
-	if _, _, err := read(dir); err != nil && !errors.Is(err, ErrMissing) {
+	if _, _, err := locked.read(); err != nil && !errors.Is(err, ErrMissing) {
 		return err
 	}
 	if err := ctx.Err(); err != nil {

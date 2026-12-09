@@ -337,10 +337,23 @@ func (l *Locked) Read() (Snapshot, error) {
 }
 
 func (l *Locked) read() (Snapshot, *snapshotFile, error) {
+	return l.readWith(read)
+}
+
+func (l *Locked) readWith(load func(*os.Root) (Snapshot, *snapshotFile, error)) (Snapshot, *snapshotFile, error) {
+	path := filepath.Join(l.dir.Name(), stateFile)
 	if err := l.checkLock(); err != nil {
-		return Snapshot{}, nil, stateError(filepath.Join(l.dir.Name(), stateFile), err)
+		return Snapshot{}, nil, stateError(path, err)
 	}
-	return read(l.dir)
+	snapshot, file, err := load(l.dir)
+	if err != nil && !errors.Is(err, ErrMissing) {
+		return Snapshot{}, nil, err
+	}
+	// Either the snapshot or its absence may authorize work under the lock.
+	if lockErr := l.checkLock(); lockErr != nil {
+		return Snapshot{}, nil, stateError(path, lockErr)
+	}
+	return snapshot, file, err
 }
 
 // Initialize returns the existing snapshot or publishes a new identity.
