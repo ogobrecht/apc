@@ -56,6 +56,8 @@ TMPDIR=/path/on/test/volume GOTMPDIR=/tmp go test -count=5 -timeout=90s ./intern
 
 In PowerShell, set `$env:TMP` to a directory on the test volume and run `go test -count=5 -timeout=90s ./internal/projectstate`. Record the Go version, OS, filesystem, and any skipped link cases.
 
+The Windows suite also holds the published snapshot open with Win32 sharing restrictions. Denying read sharing must produce a state error distinct from missing state and prevent the guarded callback from running. Denying delete sharing while allowing reads must cause publication to fail, preserve the snapshot byte for byte, and allow the same project to publish after the handle closes. [Windows file sharing modes](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew)
+
 ### Podman machine share probe
 
 Use the [Podman machine setup notes](podman-machine-mounts.md#set-up-the-backend-for-verification) to identify the provider and guest path for the host share. Build the state test binary for each OS and architecture with `go test -c -o <binary> ./internal/projectstate`. For example, use `/tmp/projectstate.test` on Unix or `projectstate.test.exe` on Windows. Keep each binary on a volume that allows execution. In each shell, set `project` to its local path to the same empty, disposable project directory on the share.
@@ -161,5 +163,7 @@ The share probe passed on workspace VirtioFS with both processes in one Linux gu
 The share probe regression changes only trailing whitespace in a valid snapshot while a separate process holds the lock. Comparing decoded records previously missed the change. Comparing the bytes of the validated snapshots now detects it. The state suite passed five runs without skips on Linux overlay, tmpfs, and workspace VirtioFS with Go 1.27.4. The macOS arm64 and Windows amd64 state test binaries cross-compiled.
 
 The open-reader share probe passed on workspace VirtioFS with both processes in one Linux guest. A separate updater published through rename, and the reader recovered the original bytes from its open handle and saw the new record after reopening. The probe rejected a deliberate in-place update. With Go 1.27.4, the state suite passed five runs without skips on Linux overlay, tmpfs, and workspace VirtioFS. The macOS arm64 and Windows amd64 state test binaries cross-compiled.
+
+With the Windows sharing regression in place, the state suite passed five runs each on Linux overlay, tmpfs, and workspace VirtioFS. The Windows amd64 and arm64 and macOS arm64 state test binaries cross-compiled. The new sharing cases require native Windows execution.
 
 Native APFS and NTFS runs and host/guest contention tests on the milestone's actual Podman machine shares remain pending.
