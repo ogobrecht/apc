@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -210,6 +211,43 @@ func TestShareProbeDetectsSnapshotByteChanges(t *testing.T) {
 		}
 	})
 	owner.kill(t)
+}
+
+func TestShareProbeDetectsLostRecords(t *testing.T) {
+	for _, category := range []string{"ownership", "recovery"} {
+		t.Run(category, func(t *testing.T) {
+			dir := t.TempDir()
+			initialize(t, dir)
+			publish := func(records Records) error {
+				return WithLock(t.Context(), dir, func(locked *Locked) error {
+					return locked.Publish(records)
+				})
+			}
+			records := Records{
+				Ownership: map[string]json.RawMessage{"previous": json.RawMessage(`true`)},
+				Recovery:  map[string]json.RawMessage{"downloads": json.RawMessage(pendingRecord)},
+			}
+			if err := publish(records); err != nil {
+				t.Fatal(err)
+			}
+			err := probeReadAcrossPublication(dir, "peer", func() error {
+				snapshot, err := Read(dir)
+				if err != nil {
+					return err
+				}
+				if category == "ownership" {
+					delete(snapshot.Ownership, "previous")
+				} else {
+					delete(snapshot.Recovery, "downloads")
+				}
+				snapshot.Ownership["peer"] = json.RawMessage(fmt.Sprintf("%q", snapshot.ID))
+				return publish(snapshot.Records)
+			})
+			if err == nil || !strings.Contains(err.Error(), "changed an existing "+category+" record") {
+				t.Fatalf("probe result = %v, want diagnostic for lost %s record", err, category)
+			}
+		})
+	}
 }
 
 func TestStateLockRejectsHardLinkToLiveOwner(t *testing.T) {
@@ -661,6 +699,14 @@ func probeReadAcrossPublication(dir, key string, pause func() error) error {
 	}
 	if current.ID != snapshot.ID || string(current.Ownership[key]) != fmt.Sprintf("%q", snapshot.ID) {
 		return fmt.Errorf("reopened snapshot must retain the project ID and contain probe ownership record %q", key)
+	}
+	delete(current.Ownership, key)
+	equalRecord := func(a, b json.RawMessage) bool { return bytes.Equal(a, b) }
+	if !maps.EqualFunc(snapshot.Ownership, current.Ownership, equalRecord) {
+		return errors.New("publication changed an existing ownership record")
+	}
+	if !maps.EqualFunc(snapshot.Recovery, current.Recovery, equalRecord) {
+		return errors.New("publication changed an existing recovery record")
 	}
 	return nil
 }

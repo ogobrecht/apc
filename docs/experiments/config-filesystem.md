@@ -104,7 +104,7 @@ In both environments, read the published snapshot and confirm the same project I
 & .\projectstate.test.exe '-test.run=^TestStatePeer$' '--' probe-read $project second-peer
 ```
 
-From the other environment, run the publication command with `peer` replaced by `second-peer`. After it succeeds, press Enter in the reader's terminal. The probe checks that the original open handle still returns the exact previous bytes and that reopening the snapshot returns the original project ID with the `second-peer` record. Confirm both environments see both ownership records. Repeat both cases with the host and guest roles reversed, using a fresh disposable directory. Record the share provider, filesystem, contention result, outcome after holder exit, and open-reader result in both directions.
+From the other environment, run the publication command with `peer` replaced by `second-peer`. After it succeeds, press Enter in the reader's terminal. The probe checks that the original open handle still returns the exact previous bytes. After reopening, it checks that the project ID and all earlier ownership and recovery records are intact and that the `second-peer` ownership record was added. Repeat both cases with the host and guest roles reversed, using a fresh disposable directory. Record the share provider, filesystem, contention result, outcome after holder exit, and open-reader result in both directions.
 
 ### Single-guest and local filesystem results
 
@@ -165,5 +165,7 @@ The share probe regression changes only trailing whitespace in a valid snapshot 
 The open-reader share probe passed on workspace VirtioFS with both processes in one Linux guest. A separate updater published through rename, and the reader recovered the original bytes from its open handle and saw the new record after reopening. The probe rejected a deliberate in-place update. With Go 1.27.4, the state suite passed five runs without skips on Linux overlay, tmpfs, and workspace VirtioFS. The macOS arm64 and Windows amd64 state test binaries cross-compiled.
 
 With the Windows sharing regression in place, the state suite passed five runs each on Linux overlay, tmpfs, and workspace VirtioFS. The Windows amd64 and arm64 and macOS arm64 state test binaries cross-compiled. The new sharing cases require native Windows execution.
+
+The open-reader probe now detects when an update drops an earlier ownership or recovery record, even if the updater keeps the project ID and adds the expected new record. Both regressions failed with the earlier probe. With Go 1.27.4, the state suite passed five runs each on Linux overlay, tmpfs, and workspace VirtioFS with no skips. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
 
 Native APFS and NTFS runs and host/guest contention tests on the milestone's actual Podman machine shares remain pending.
