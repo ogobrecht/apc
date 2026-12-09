@@ -292,6 +292,40 @@ func TestShareProbeDetectsSnapshotByteChanges(t *testing.T) {
 	owner.kill(t)
 }
 
+func TestShareProbeDetectsByteIdenticalReplacement(t *testing.T) {
+	dir := t.TempDir()
+	initialize(t, dir)
+	root, err := os.OpenRoot(filepath.Join(dir, stateDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	original, err := root.ReadFile(stateFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const staged = "replacement"
+	if err := root.WriteFile(staged, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	owner := startPeer(t, "probe-hold", dir, "")
+	owner.ready(t)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	err = probeLockWait(ctx, dir, context.Canceled, func() {
+		// Simulate a writer bypassing the held lock and publishing the same bytes.
+		if err := root.Rename(staged, stateFile); err != nil {
+			t.Error(err)
+		}
+		cancel()
+	})
+	if err == nil || !strings.Contains(err.Error(), "project state changed during the blocked wait") {
+		t.Fatalf("probe result = %v, want snapshot replacement diagnostic", err)
+	}
+	owner.kill(t)
+}
+
 func TestShareProbeAcceptsRepublishedRecordFormatting(t *testing.T) {
 	dir := t.TempDir()
 	first := initialize(t, dir)
@@ -769,7 +803,8 @@ func probeLockWait(ctx context.Context, dir string, want error, onContention fun
 	if err != nil && !errors.Is(err, ErrMissing) {
 		return err
 	}
-	if (before == nil) != (after == nil) || (before != nil && !bytes.Equal(before.data, after.data)) {
+	if (before == nil) != (after == nil) ||
+		(before != nil && (!os.SameFile(before.info, after.info) || !bytes.Equal(before.data, after.data))) {
 		return errors.New("project state changed during the blocked wait")
 	}
 	return nil

@@ -82,7 +82,7 @@ In the other environment, run the contention check while the holder is still run
 & .\projectstate.test.exe '-test.run=^TestStatePeer$' '--' probe-blocked $project peer
 ```
 
-The check passes only if the waiter reaches the lock deadline and the snapshot has the same bytes before and after the wait, or is absent at both points. If the waiter acquires the lock while the holder is running, the probe fails before writing a snapshot.
+The check passes only if the waiter reaches the lock deadline and both reads see the same file with identical bytes or both report missing state. If the waiter acquires the lock while the holder is running, the probe fails before writing a snapshot.
 
 While the holder is still running, start the cancellation check from the waiting environment.
 
@@ -94,7 +94,7 @@ While the holder is still running, start the cancellation check from the waiting
 & .\projectstate.test.exe '-test.run=^TestStatePeer$' '--' probe-cancelled $project peer
 ```
 
-Wait for `ready`, which the waiter prints after its first attempt encounters the held lock. Press `Ctrl+C` in the waiter's terminal before the ten-second deadline. The probe passes only if it encounters contention, observes cancellation, and verifies that the snapshot is still absent or has the same bytes. Stop the holder with `Ctrl+C`, then publish from the waiting environment and inspect the state. The `peer` ownership record should contain the published project ID.
+Wait for `ready`, which the waiter prints after its first attempt encounters the held lock. Press `Ctrl+C` in the waiter's terminal before the ten-second deadline. The probe passes only if it encounters contention, observes cancellation, and verifies that the snapshot is the same file with identical bytes or remains absent. Stop the holder with `Ctrl+C`, then publish from the waiting environment and inspect the state. The `peer` ownership record should contain the published project ID.
 
 ```sh
 printf g | /tmp/projectstate.test -test.run='^TestStatePeer$' -- update "$project" peer
@@ -247,5 +247,7 @@ On workspace VirtioFS, with both processes in one Linux guest, sending SIGINT to
 The cancellation probe previously accepted cancellation before the first lock attempt. The regression now rejects early cancellation, and a same-guest VirtioFS run verified that SIGINT after the contention checkpoint preserved both absent and published snapshots. A waiter without a holder failed without reporting readiness.
 
 The competing-writers probe passed on Linux overlay, tmpfs, and workspace VirtioFS. A writer waited behind the lock during first initialization, then added its record after the holder published. The test switched the directory paths for a second round and verified that all four records retained the original project ID. The no-holder control left state absent. The full state suite passed five runs without skips on each filesystem, and the competing-process and new probe tests passed 100 runs on workspace VirtioFS with both processes in one guest. The macOS arm64 and Windows amd64 and arm64 test binaries cross-compiled.
+
+Comparing bytes alone let a byte-identical snapshot replacement pass the contention probe. The regression replaces the snapshot after the waiter encounters the held lock, then cancels the waiter. The probe now checks file identity as well as bytes. The state suite passed five runs each on Linux overlay, tmpfs, and workspace VirtioFS. A same-guest VirtioFS run also sent SIGINT after the contention checkpoint and verified that both absent and published snapshots stayed as they were. The macOS arm64 and Windows amd64 and arm64 test binaries cross-compiled.
 
 Native APFS and NTFS runs and bidirectional host/guest contention, cancellation, and interruption tests on the milestone's actual Podman machine shares remain pending.
