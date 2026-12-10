@@ -184,7 +184,7 @@ Continue with the initialized fixture containing the pending `downloads` recover
 & .\projectstate.test.exe '-test.run=^TestStatePeer$' '--' before-replace $project certificates
 ```
 
-Once the writer prints `ready`, compare the hash from the reader's environment with the baseline. Stop the writer with `Ctrl+C` and compare the hash again. Both hashes must match the baseline.
+Once the writer prints `ready`, compare the published snapshot's hash from the reader's environment with the baseline. Verify that the staged `.apc/.state-*` snapshot contains the same project ID and both recovery records, and record its hash. Stop the writer with `Ctrl+C` and check both hashes again. The published hash must still match the baseline, and the staged hash must match the hash at `ready`. Use a fixture without staged files left by earlier probes so the staged snapshot is identifiable.
 
 Run the same checkpoint command with `after-replace` in place of `before-replace`. At `ready`, the reader must see the earlier project ID, ownership records, and pending `downloads` record, plus `{"phase":"published"}` under `recovery.certificates`. Verify that the new hash differs from the baseline. Stop the writer with `Ctrl+C` and confirm that the hash remains the same as it was at `ready`. From the reader's environment, run the publication command with a fresh ownership key and confirm it retains the earlier records and both recovery records. Repeat with host and guest roles reversed on the fresh fixture from the contention probe.
 
@@ -293,5 +293,7 @@ The staged snapshot regression simulates a modification time finalized at close.
 The project move test uses separate writers before and after the move. The writer at the new path retains the project ID, the earlier ownership record, and a pending recovery record. Recreating the old path with the same configuration gives a fresh writer its own identity and records. With Go 1.27.4, the state suite passed five runs without skips on Linux overlay, tmpfs, and workspace VirtioFS. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
 
 The update probe regression reproduced a successful byte-identical replacement when a writer reused an ownership key. The probe now fails before replacing the file. The interruption tests also verify that a separate writer adds a fresh ownership record while keeping the recovery records visible at each checkpoint. With Go 1.27.4, the state suite passed five runs without skips on each of Linux overlay, tmpfs, and workspace VirtioFS. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
+
+The interrupted-update test checks that the staged file contains the original project ID and both recovery records before rename and survives process termination byte for byte. The published snapshot still supplies the earlier records when a new writer starts. After rename, the test finds the updated snapshot at its published path and the staged name is gone. With Go 1.27.4, the state suite passed five runs each on Linux overlay, tmpfs, and workspace VirtioFS. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
 
 Native APFS and NTFS runs and bidirectional host/guest contention, cancellation, and interruption tests on the milestone's actual Podman machine shares remain pending.

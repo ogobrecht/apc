@@ -780,6 +780,39 @@ func TestInterruptedStatePublication(t *testing.T) {
 			writer := startPeer(t, tt.mode, alias, "certificates")
 			writer.ready(t)
 			assertRecovery(t, dir, first.ID, tt.want)
+			stagedEntries, err := os.ReadDir(filepath.Dir(path))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var stagedPath string
+			for _, entry := range stagedEntries {
+				if strings.HasPrefix(entry.Name(), ".state-") {
+					if stagedPath != "" {
+						t.Fatal("found more than one staged snapshot")
+					}
+					stagedPath = filepath.Join(filepath.Dir(path), entry.Name())
+				}
+			}
+			var stagedBytes []byte
+			if tt.mode == "before-replace" {
+				if stagedPath == "" {
+					t.Fatal("no staged snapshot at the pre-publication checkpoint")
+				}
+				stagedBytes, err = os.ReadFile(stagedPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				staged, err := decodeSnapshot(stagedBytes)
+				if err != nil {
+					t.Fatalf("staged snapshot is incomplete: %v", err)
+				}
+				if staged.ID != first.ID || string(staged.Recovery["downloads"]) != pendingRecord ||
+					string(staged.Recovery["certificates"]) != nextRecord {
+					t.Fatalf("staged update lost the project ID or recovery records: %+v", staged)
+				}
+			} else if stagedPath != "" {
+				t.Fatalf("staged snapshot still present after publication: %s", stagedPath)
+			}
 			published, err := os.ReadFile(path)
 			if err != nil {
 				t.Fatal(err)
@@ -789,6 +822,11 @@ func TestInterruptedStatePublication(t *testing.T) {
 			}
 			writer.kill(t)
 			assertRecovery(t, dir, first.ID, tt.want)
+			if stagedPath != "" {
+				if got, err := os.ReadFile(stagedPath); err != nil || !bytes.Equal(got, stagedBytes) {
+					t.Fatalf("staged snapshot changed after process termination: %v", err)
+				}
+			}
 			if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, published) {
 				t.Fatalf("published snapshot changed after process termination: %v", err)
 			}
