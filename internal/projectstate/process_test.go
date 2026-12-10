@@ -1064,7 +1064,15 @@ func TestInterruptedInitializationKeepsPublishedIdentity(t *testing.T) {
 	writer := startPeer(t, "after-initialize", alias, "")
 	writer.ready(t)
 
-	path := filepath.Join(dir, stateDir, stateFile)
+	stagingDir := filepath.Join(dir, stateDir)
+	entries, err := os.ReadDir(stagingDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 || entries[0].Name() != stateFile || entries[1].Name() != lockFile {
+		t.Fatalf("expected just the published snapshot and lock at the checkpoint, got %v", entries)
+	}
+	path := filepath.Join(stagingDir, stateFile)
 	before, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -1075,11 +1083,21 @@ func TestInterruptedInitializationKeepsPublishedIdentity(t *testing.T) {
 	}
 
 	writer.kill(t)
-	if got := initialize(t, dir); got.ID != published.ID {
-		t.Fatalf("retry changed the published ID from %q to %q", published.ID, got.ID)
-	}
 	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, before) {
-		t.Fatalf("published bytes changed after termination and retry: %v", err)
+		t.Fatalf("published bytes changed after termination: %v", err)
+	}
+	if got, err := Read(dir); err != nil || got.ID != published.ID {
+		t.Fatalf("read after termination = %q, %v; want %q", got.ID, err, published.ID)
+	}
+
+	retry := startPeer(t, "update", dir, "retry")
+	retry.goAhead(t)
+	retry.wait(t)
+	for _, path := range []string{dir, alias} {
+		got, err := Read(path)
+		if err != nil || got.ID != published.ID || string(got.Ownership["retry"]) != fmt.Sprintf("%q", published.ID) {
+			t.Fatalf("state after retry through %q = %+v, %v; want published ID %q and retry record", path, got, err, published.ID)
+		}
 	}
 }
 
