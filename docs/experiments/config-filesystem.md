@@ -108,7 +108,7 @@ cat "$project/.apc/state.json"
 Get-Content -LiteralPath (Join-Path $project '.apc/state.json')
 ```
 
-In both environments, read the published snapshot and confirm the same project ID and `peer` record. For the initialized-project case, start a holder that publishes a pending recovery record while retaining the lock. Use a fresh recovery key. The holder rejects an existing key and preserves the published snapshot. Run both `probe-blocked` and `probe-cancelled` in the other environment once the holder prints `ready`.
+In both environments, read the published snapshot and confirm the same project ID and `peer` record. The `update` probe requires a fresh ownership key and rejects a repeated key before staging a snapshot. For the initialized-project case, start a holder that publishes a pending recovery record while retaining the lock. Use a fresh recovery key. The holder rejects an existing key and preserves the published snapshot. Run both `probe-blocked` and `probe-cancelled` in the other environment once the holder prints `ready`.
 
 ```sh
 /tmp/projectstate.test -test.run='^TestStatePeer$' -- probe-hold-recovery "$project" downloads
@@ -188,7 +188,7 @@ Once the writer prints `ready`, compare the hash from the reader's environment w
 
 Run the same checkpoint command with `after-replace` in place of `before-replace`. At `ready`, the reader must see the earlier project ID, ownership records, and pending `downloads` record, plus `{"phase":"published"}` under `recovery.certificates`. Verify that the new hash differs from the baseline. Stop the writer with `Ctrl+C` and confirm that the hash remains the same as it was at `ready`. From the reader's environment, run the publication command with a fresh ownership key and confirm it retains the earlier records and both recovery records. Repeat with host and guest roles reversed on the fresh fixture from the contention probe.
 
-Both update checkpoints require a fresh recovery key. They reject a key that already exists, so repeating the probe cannot replace that record or publish an identical snapshot. Pressing Enter at either update checkpoint fails the probe. The snapshot keeps the bytes visible at that checkpoint. The automated test terminates the writer at both checkpoints and checks that a later publication preserves the earlier recovery record.
+Both update checkpoints require a fresh recovery key. They reject a key that already exists, so repeating the probe cannot replace that record or publish an identical snapshot. Pressing Enter at either update checkpoint fails the probe. The snapshot keeps the bytes visible at that checkpoint. The automated test terminates the writer at each checkpoint. A separate process then adds a fresh ownership record and verifies that the project retains the recovery records from the last publication.
 
 ### Single-guest and local filesystem results
 
@@ -291,5 +291,7 @@ The lock unlink regression removes the lock path after inspecting it while the h
 The staged snapshot regression simulates a modification time finalized at close. Publication preserves the staged file and its bytes, and later writes use the finalized timestamp. A byte-identical replacement staged under a different file identity is still rejected. The state suite passed five runs without skips on Linux overlay, tmpfs, and workspace VirtioFS with Go 1.27.4. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled. [Windows file times](https://learn.microsoft.com/en-us/windows/win32/SysInfo/file-times)
 
 The project move test uses separate writers before and after the move. The writer at the new path retains the project ID, the earlier ownership record, and a pending recovery record. Recreating the old path with the same configuration gives a fresh writer its own identity and records. With Go 1.27.4, the state suite passed five runs without skips on Linux overlay, tmpfs, and workspace VirtioFS. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
+
+The update probe regression reproduced a successful byte-identical replacement when a writer reused an ownership key. The probe now fails before replacing the file. The interruption tests also verify that a separate writer adds a fresh ownership record while keeping the recovery records visible at each checkpoint. With Go 1.27.4, the state suite passed five runs without skips on each of Linux overlay, tmpfs, and workspace VirtioFS. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
 
 Native APFS and NTFS runs and bidirectional host/guest contention, cancellation, and interruption tests on the milestone's actual Podman machine shares remain pending.

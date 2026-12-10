@@ -798,18 +798,15 @@ func TestInterruptedStatePublication(t *testing.T) {
 				t.Fatalf("open reader lost its old snapshot bytes: %v", err)
 			}
 
-			// A later writer can proceed while preserving the previous workflow's recovery.
-			if err := WithLock(t.Context(), dir, func(locked *Locked) error {
-				snapshot, err := locked.Read()
-				if err != nil {
-					return err
-				}
-				snapshot.Recovery["certificates"] = json.RawMessage(nextRecord)
-				return locked.Publish(snapshot.Records)
-			}); err != nil {
-				t.Fatal(err)
+			// A new process must add its own record while retaining the
+			// recovery records from the last publication.
+			retry := startPeer(t, "update", dir, "retry")
+			retry.goAhead(t)
+			retry.wait(t)
+			snapshot := assertRecovery(t, dir, first.ID, tt.want)
+			if got := string(snapshot.Ownership["retry"]); got != fmt.Sprintf("%q", first.ID) {
+				t.Fatalf("retry ownership record = %q, want the project ID %q", got, first.ID)
 			}
-			assertRecovery(t, dir, first.ID, nextRecord)
 		})
 	}
 }
@@ -883,6 +880,40 @@ func TestShareProbeRejectsExistingRecoveryRecord(t *testing.T) {
 				t.Error("probe changed the published snapshot")
 			}
 		})
+	}
+}
+
+func TestShareProbeUpdateRequiresFreshOwnershipRecord(t *testing.T) {
+	dir := t.TempDir()
+	const key = "peer"
+	first := startPeer(t, "update", dir, key)
+	first.goAhead(t)
+	first.wait(t)
+	snapshot, before, err := readProject(dir, read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(snapshot.Ownership[key]); got != fmt.Sprintf("%q", snapshot.ID) {
+		t.Fatalf("probe ownership record = %q, want the project ID %q", got, snapshot.ID)
+	}
+
+	retry := startPeer(t, "update", alternatePath(t, dir), key)
+	retry.goAhead(t)
+	output, err := io.ReadAll(retry.stdout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var exit *exec.ExitError
+	if err := retry.cmd.Wait(); !errors.As(err, &exit) ||
+		!bytes.Contains(output, []byte(`probe ownership record "peer" already exists`)) {
+		t.Errorf("probe did not reject existing ownership record: %v\n%s%s", err, output, &retry.stderr)
+	}
+	_, after, err := readProject(dir, read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(before.info, after.info) || !bytes.Equal(before.data, after.data) {
+		t.Error("probe changed the published snapshot")
 	}
 }
 
@@ -989,7 +1020,7 @@ func TestInterruptedInitializationKeepsPublishedIdentity(t *testing.T) {
 	}
 }
 
-func assertRecovery(t *testing.T, dir, id, want string) {
+func assertRecovery(t *testing.T, dir, id, want string) Snapshot {
 	t.Helper()
 	got, err := Read(dir)
 	if err != nil {
@@ -999,6 +1030,7 @@ func assertRecovery(t *testing.T, dir, id, want string) {
 		string(got.Recovery["certificates"]) != want {
 		t.Fatalf("unexpected recovery snapshot: %+v", got)
 	}
+	return got
 }
 
 func alternatePath(t *testing.T, dir string) string {
@@ -1309,7 +1341,7 @@ func TestStatePeer(t *testing.T) {
 			if snapshot.Ownership == nil {
 				snapshot.Ownership = make(map[string]json.RawMessage)
 			}
-			if _, exists := snapshot.Ownership[key]; mode != "update" && exists {
+			if _, exists := snapshot.Ownership[key]; exists {
 				return fmt.Errorf("probe ownership record %q already exists", key)
 			}
 			snapshot.Ownership[key] = json.RawMessage(fmt.Sprintf("%q", snapshot.ID))
