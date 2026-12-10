@@ -54,6 +54,8 @@ Before rename, APC also compares the staged file's identity, metadata, and bytes
 
 APC verifies the state directory again before a read returns a snapshot or reports missing state from an open directory. Locked reads verify the lock file too. A displacement detected during validation also prevents the lock callback from starting. If the state directory disappears after the lock setup creates it or finds that it already exists, APC reports that the directory changed.
 
+If a snapshot disappears after APC observes or publishes it under the same lock, later locked reads report a snapshot change. This prevents initialization under that lock from generating a replacement identity.
+
 ## Pod and container names
 
 - Create project pods with the labels `managed_by=apc` and `apc.project_id=<project ID>`. Obtain the ID according to the [project state rules](#project-state).

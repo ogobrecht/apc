@@ -350,10 +350,11 @@ type Locked struct {
 }
 
 // Read returns the latest snapshot under the state lock and makes it the
-// baseline for Publish.
+// baseline for Publish. If a previously observed snapshot disappears while
+// this lock is held, Read reports a state change instead of ErrMissing.
 func (l *Locked) Read() (Snapshot, error) {
 	snapshot, file, err := l.read()
-	if err == nil || errors.Is(err, ErrMissing) {
+	if err == nil {
 		l.base = file
 	}
 	return snapshot, err
@@ -375,6 +376,9 @@ func (l *Locked) readWith(load func(*os.Root) (Snapshot, *snapshotFile, error)) 
 	// Either the snapshot or its absence may authorize work under the lock.
 	if lockErr := l.checkLock(); lockErr != nil {
 		return Snapshot{}, nil, stateError(path, lockErr)
+	}
+	if l.base != nil && errors.Is(err, ErrMissing) {
+		return Snapshot{}, nil, stateError(path, errors.New("snapshot changed since it was read: file disappeared"))
 	}
 	return snapshot, file, err
 }
@@ -412,13 +416,10 @@ func (l *Locked) publish(records Records, replace func(*os.Root, string, string)
 	// Diagnose an invalid current snapshot or displaced lock before staging.
 	// The publication check still uses the baseline that the caller saw.
 	snapshot, current, err := l.read()
-	if err != nil && !errors.Is(err, ErrMissing) {
+	if err != nil {
 		return err
 	}
-	if l.base == nil && current == nil {
-		return err
-	}
-	if l.base == nil || current == nil || !os.SameFile(l.base.info, current.info) || !bytes.Equal(l.base.data, current.data) {
+	if l.base == nil || !os.SameFile(l.base.info, current.info) || !bytes.Equal(l.base.data, current.data) {
 		return stateError(filepath.Join(l.dir.Name(), stateFile), errors.New("snapshot changed since it was read"))
 	}
 	snapshot.Records = records

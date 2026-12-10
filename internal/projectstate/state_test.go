@@ -566,6 +566,35 @@ func TestPublishAdvancesBaselineUnderSameLock(t *testing.T) {
 	}
 }
 
+func TestInitializeRejectsSnapshotLostUnderSameLock(t *testing.T) {
+	dir := t.TempDir()
+	initialize(t, dir)
+	path := filepath.Join(dir, stateDir, stateFile)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = WithLock(t.Context(), dir, func(locked *Locked) error {
+		// WithLock has already observed this snapshot. Move it out of the
+		// way before the caller tries to initialize the same project.
+		if err := locked.dir.Rename(stateFile, stateFile+".displaced"); err != nil {
+			return err
+		}
+		if _, err := locked.Read(); err == nil || errors.Is(err, ErrMissing) {
+			t.Errorf("locked read after snapshot loss = %v, want a state change error", err)
+		}
+		_, err := locked.Initialize()
+		return err
+	})
+	assertStateDiagnostic(t, err, "snapshot changed")
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("initialization recreated the lost snapshot: %v", err)
+	}
+	if data, err := os.ReadFile(path + ".displaced"); err != nil || string(data) != string(before) {
+		t.Fatalf("displaced snapshot changed: %q, %v", data, err)
+	}
+}
+
 func TestPublicationPreservesSameSizeEditWithRestoredModTime(t *testing.T) {
 	dir := t.TempDir()
 	initialize(t, dir)
