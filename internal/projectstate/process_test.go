@@ -1160,12 +1160,34 @@ func (p *statePeer) wait(t *testing.T) {
 
 func (p *statePeer) kill(t *testing.T) {
 	t.Helper()
-	if err := p.cmd.Process.Kill(); err != nil {
+	if err := killStatePeer(p.cmd.Process); err != nil {
 		t.Fatal(err)
 	}
+	if err := checkStatePeerInterruption(p.cmd.Wait()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func checkStatePeerInterruption(err error) error {
 	var exit *exec.ExitError
-	if err := p.cmd.Wait(); !errors.As(err, &exit) {
-		t.Fatalf("expected a killed process, got %v", err)
+	if !errors.As(err, &exit) || !statePeerWasKilled(exit.ProcessState) {
+		return fmt.Errorf("expected a killed process, got %v", err)
+	}
+	return nil
+}
+
+func TestInterruptionRejectsEarlierCheckpointFailure(t *testing.T) {
+	writer := startPeer(t, "before-initialize", t.TempDir(), "peer")
+	writer.ready(t)
+	writer.goAhead(t)
+	// Resume instead of interrupting so the peer exits with an ordinary
+	// test failure after reaching the checkpoint.
+	output, err := io.ReadAll(writer.stdout)
+	if err != nil || !bytes.Contains(output, []byte("initialization checkpoint resumed without interruption")) {
+		t.Fatalf("expected the checkpoint to fail before interruption: %s (%v)", output, err)
+	}
+	if err := checkStatePeerInterruption(writer.cmd.Wait()); err == nil {
+		t.Fatal("the checkpoint failure counted as a successful interruption")
 	}
 }
 
