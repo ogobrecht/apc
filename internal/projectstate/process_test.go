@@ -140,6 +140,54 @@ func TestStateLockWaitAndOwnerExit(t *testing.T) {
 	if _, err := Read(dir); !errors.Is(err, ErrMissing) {
 		t.Fatalf("waiting processes changed state: %v", err)
 	}
+	waitForWriterAfterOwnerExit(t, dir, alias, owner)
+	snapshot, err := Read(dir)
+	if err != nil || string(snapshot.Ownership["waiting-writer"]) != fmt.Sprintf("%q", snapshot.ID) {
+		t.Fatalf("published snapshot = %+v, %v; want ownership record from the waiting writer", snapshot, err)
+	}
+}
+
+func TestWaitingWriterKeepsRecoveryAfterOwnerExit(t *testing.T) {
+	dir := t.TempDir()
+	alias := alternatePath(t, dir)
+	initial := startPeer(t, "update", dir, "earlier-writer")
+	initial.goAhead(t)
+	initial.wait(t)
+
+	owner := startPeer(t, "probe-hold-recovery", dir, "downloads")
+	owner.ready(t)
+	before, err := Read(alias)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before.Ownership["earlier-writer"]) != fmt.Sprintf("%q", before.ID) {
+		t.Fatalf("earlier ownership record is missing: %+v", before.Ownership)
+	}
+	if string(before.Recovery["downloads"]) != pendingRecord {
+		t.Fatalf("holder's pending recovery record is missing: %+v", before.Recovery)
+	}
+	waitForWriterAfterOwnerExit(t, dir, alias, owner)
+
+	for _, path := range []string{dir, alias} {
+		after, err := Read(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if after.ID != before.ID || string(after.Ownership["waiting-writer"]) != fmt.Sprintf("%q", before.ID) {
+			t.Fatalf("published snapshot = %+v; want original project ID %q and waiting writer record", after, before.ID)
+		}
+		if err := checkProbeRecords(before.Records, after.Records, "waiting-writer"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func waitForWriterAfterOwnerExit(t *testing.T, dir, alias string, owner *statePeer) {
+	t.Helper()
+	_, before, err := readProject(dir, read)
+	if err != nil && !errors.Is(err, ErrMissing) {
+		t.Fatal(err)
+	}
 	project, err := os.OpenRoot(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -159,18 +207,19 @@ func TestStateLockWaitAndOwnerExit(t *testing.T) {
 	}
 	waiter := startPeer(t, "probe-wait-owner-exit", alias, "waiting-writer")
 	waiter.ready(t)
-	if _, err := Read(dir); !errors.Is(err, ErrMissing) {
-		t.Fatalf("waiting writer changed state while the owner was alive: %v", err)
+	_, during, err := readProject(dir, read)
+	if err != nil && !errors.Is(err, ErrMissing) {
+		t.Fatal(err)
+	}
+	if (before == nil) != (during == nil) ||
+		(before != nil && (!os.SameFile(before.info, during.info) || !bytes.Equal(before.data, during.data))) {
+		t.Fatal("waiting writer changed state while the owner was alive")
 	}
 	owner.kill(t)
 	waiter.wait(t)
 	currentLock, err := project.Lstat(lockPath)
 	if err != nil || !os.SameFile(originalLock, currentLock) {
 		t.Fatalf("lock entry changed after owner termination: %v", err)
-	}
-	snapshot, err := Read(dir)
-	if err != nil || string(snapshot.Ownership["waiting-writer"]) != fmt.Sprintf("%q", snapshot.ID) {
-		t.Fatalf("published snapshot = %+v, %v; want ownership record from the waiting writer", snapshot, err)
 	}
 }
 
@@ -1490,13 +1539,6 @@ func TestStatePeer(t *testing.T) {
 				if err == nil {
 					err = checkProbeRecords(baseline.Records, snapshot.Records, holderKey)
 				}
-			case "probe-wait-owner-exit":
-				if _, err := locked.Read(); err == nil {
-					return errors.New("owner exit probe requires missing project state")
-				} else if !errors.Is(err, ErrMissing) {
-					return err
-				}
-				snapshot, err = locked.Initialize()
 			default:
 				snapshot, err = locked.Initialize()
 			}
