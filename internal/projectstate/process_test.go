@@ -140,8 +140,47 @@ func TestStateLockWaitAndOwnerExit(t *testing.T) {
 	if _, err := Read(dir); !errors.Is(err, ErrMissing) {
 		t.Fatalf("waiting processes changed state: %v", err)
 	}
-	owner.kill(t)
-	initialize(t, alias)
+	project, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer project.Close()
+	lockPath := filepath.Join(stateDir, lockFile)
+	// Capture identity from a handle so Windows cannot resolve it lazily
+	// from the path after the owner has exited.
+	openLock, err := project.Open(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer openLock.Close()
+	originalLock, err := openLock.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var initialized Snapshot
+	contended := false
+	err = withLock(t.Context(), alias, func() {
+		// Terminate the owner only after this waiter has tried the same lock.
+		contended = true
+		owner.kill(t)
+	}, func(locked *Locked) error {
+		if !contended {
+			return errors.New("waiter acquired the lock before the owner exited")
+		}
+		var err error
+		initialized, err = locked.Initialize()
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	currentLock, err := project.Lstat(lockPath)
+	if err != nil || !os.SameFile(originalLock, currentLock) {
+		t.Fatalf("lock entry changed after owner termination: %v", err)
+	}
+	if snapshot, err := Read(dir); err != nil || snapshot.ID != initialized.ID {
+		t.Fatalf("published project ID = %q, %v; want %q from the waiting writer", snapshot.ID, err, initialized.ID)
+	}
 }
 
 func TestShareProbeCompetingWriters(t *testing.T) {
