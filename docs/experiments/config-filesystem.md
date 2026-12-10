@@ -130,6 +130,20 @@ Check that the published snapshot retains the same project ID and `peer` record 
 
 From the other environment, run the publication command with `peer` replaced by `second-peer`. After it succeeds, press Enter in the reader's terminal. Before reporting `ready`, the probe validates the baseline with APC's normal state reader and checks that the retained handle matches the validated file and bytes. After publication, it checks that the original open handle still returns the exact previous bytes. After reopening, it checks that the project ID and all earlier ownership and recovery records are intact and that the `second-peer` ownership record was added. It compares records after applying the writer's JSON compaction and HTML escaping. Repeat both cases with the host and guest roles reversed, using a fresh disposable directory. Record the share provider, filesystem, deadline and cancellation results, outcome after holder exit, and open-reader result in both directions.
 
+#### Waiting writer after owner interruption
+
+Use a fresh disposable project directory. Start `probe-hold "$project" peer` as shown above and wait for `ready`. In the other environment, start the writer.
+
+```sh
+/tmp/projectstate.test -test.run='^TestStatePeer$' -- probe-wait-owner-exit "$project" waiting-writer
+```
+
+```powershell
+& .\projectstate.test.exe '-test.run=^TestStatePeer$' '--' probe-wait-owner-exit $project waiting-writer
+```
+
+Once the writer prints `ready` after encountering contention, interrupt the holder with `Ctrl+C` before the waiter's ten-second deadline. The same waiting process should acquire the lock, initialize the missing state, and publish its `waiting-writer` ownership record. Confirm in both environments that the record matches the published project ID. The waiter fails before publishing if it acquires the lock without observing contention. Repeat with host and guest roles reversed in another fresh directory.
+
 #### Competing writers across the share
 
 Use a separate empty disposable project directory. Start the first writer in one environment and wait for `ready`. It holds the lock before initializing or updating state.
@@ -305,5 +319,7 @@ The open-reader probe now rejects a hard-linked starting snapshot before reporti
 The first-publication test now verifies that rename consumes the staged name, that the published bytes survive writer termination before any retry, and that a separate writer preserves the ID when adding an ownership record. An injected copy that left the staged file behind failed the checkpoint check. The state suite passed five runs without skips on Linux overlay, tmpfs, and workspace VirtioFS. The updated test passed 100 additional runs on workspace VirtioFS, and the macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
 
 The waiting writer test passed five runs on each of Linux overlay, tmpfs, and workspace VirtioFS with Go 1.27.4. Injecting a return from the wait loop immediately after contention caused the test to fail. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
+
+The share probe now runs the waiting writer in a separate process. On workspace VirtioFS, interrupting the holder with SIGINT after the writer reported contention let that same writer publish its ownership record. Both processes ran in one Linux guest. With Go 1.27.4, the state suite passed five runs without skips on overlay, tmpfs, and workspace VirtioFS. The owner-exit and no-holder checks passed 100 additional runs on workspace VirtioFS. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
 
 Native APFS and NTFS runs and bidirectional host/guest contention, cancellation, and interruption tests on the milestone's actual Podman machine shares remain pending.
