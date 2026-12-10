@@ -342,19 +342,21 @@ func stateError(path string, err error) error {
 // Locked offers state operations for the duration of a WithLock callback.
 // Use it serially and only within that callback.
 type Locked struct {
-	ctx     context.Context
-	project *os.Root
-	dir     *os.Root
-	lock    *os.File
-	base    *snapshotFile
+	ctx       context.Context
+	project   *os.Root
+	dir       *os.Root
+	lock      *os.File
+	projectID string
+	base      *snapshotFile
 }
 
 // Read returns the latest snapshot under the state lock and makes it the
-// baseline for Publish. If a previously observed snapshot disappears while
-// this lock is held, Read reports a state change instead of ErrMissing.
+// baseline for Publish. It reports a state change if the observed project
+// identity disappears or changes while this lock is held.
 func (l *Locked) Read() (Snapshot, error) {
 	snapshot, file, err := l.read()
 	if err == nil {
+		l.projectID = snapshot.ID
 		l.base = file
 	}
 	return snapshot, err
@@ -379,6 +381,9 @@ func (l *Locked) readWith(load func(*os.Root) (Snapshot, *snapshotFile, error)) 
 	}
 	if l.base != nil && errors.Is(err, ErrMissing) {
 		return Snapshot{}, nil, stateError(path, errors.New("snapshot changed since it was read: file disappeared"))
+	}
+	if err == nil && l.projectID != "" && snapshot.ID != l.projectID {
+		return Snapshot{}, nil, stateError(path, errors.New("snapshot changed since it was read: project identity changed"))
 	}
 	return snapshot, file, err
 }
@@ -478,6 +483,7 @@ func (l *Locked) writeSnapshot(snapshot Snapshot, previous *snapshotFile, replac
 	if err := l.publishStagedSnapshot(staged, source, previous, replace); err != nil {
 		return err
 	}
+	l.projectID = snapshot.ID
 	l.base = source
 	return nil
 }

@@ -595,6 +595,34 @@ func TestInitializeRejectsSnapshotLostUnderSameLock(t *testing.T) {
 	}
 }
 
+func TestLockedReadRejectsChangedProjectIdentity(t *testing.T) {
+	dir := t.TempDir()
+	initial := initialize(t, dir)
+	other := initialize(t, t.TempDir())
+	path := filepath.Join(dir, stateDir, stateFile)
+	replacement := `{"version":1,"project_id":"` + other.ID + `","recovery":{"downloads":{"phase":"pending"}}}`
+
+	err := WithLock(t.Context(), dir, func(locked *Locked) error {
+		writeFile(t, path+".replacement", replacement)
+		if err := locked.dir.Rename(stateFile+".replacement", stateFile); err != nil {
+			t.Fatal(err)
+		}
+		for _, read := range []func() (Snapshot, error){locked.Read, locked.Initialize} {
+			snapshot, err := read()
+			assertStateDiagnostic(t, err, "project identity changed")
+			if snapshot.ID != "" {
+				t.Fatalf("returned replacement project ID %q", snapshot.ID)
+			}
+		}
+		// The rejected reads must not authorize publication to the other project.
+		return locked.Publish(initial.Records)
+	})
+	assertStateDiagnostic(t, err, "project identity changed")
+	if got, err := os.ReadFile(path); err != nil || string(got) != replacement {
+		t.Fatalf("replacement snapshot changed: %q, %v", got, err)
+	}
+}
+
 func TestPublicationPreservesSameSizeEditWithRestoredModTime(t *testing.T) {
 	dir := t.TempDir()
 	initialize(t, dir)
