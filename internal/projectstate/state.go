@@ -237,7 +237,10 @@ func decodeSnapshot(data []byte) (Snapshot, error) {
 	if err := json.Unmarshal(fields["version"], &version); err != nil || version == nil {
 		return Snapshot{}, errors.New("malformed state: version must be an integer")
 	}
-	if !version.IsInt64() || version.Int64() != stateVersion {
+	switch version.Cmp(big.NewInt(stateVersion)) {
+	case -1:
+		return Snapshot{}, fmt.Errorf("unsupported state version %s (this APC supports version %d)", version, stateVersion)
+	case 1:
 		return Snapshot{}, fmt.Errorf("unsupported state version %s; a newer APC may be needed", version)
 	}
 	var snapshot Snapshot

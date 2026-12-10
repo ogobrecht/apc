@@ -110,6 +110,8 @@ func TestInvalidStateIsPreserved(t *testing.T) {
 		{"null version", `{"version":null}`, "version must be an integer"},
 		{"quoted version", `{"version":"1"}`, "version must be an integer"},
 		{"fractional version", `{"version":1.0}`, "version must be an integer"},
+		{"older version", `{"version":0}`, "unsupported state version 0 (this APC supports version 1)"},
+		{"older version outside integer range", `{"version":-9223372036854775809}`, "unsupported state version -9223372036854775809 (this APC supports version 1)"},
 		{"future version", `{"version":2,"future_field":{"data":true}}`, "unsupported state version 2; a newer APC may be needed"},
 		{"future version outside integer range", `{"version":9223372036854775808}`, "unsupported state version 9223372036854775808; a newer APC may be needed"},
 		{"missing ID", `{"version":1}`, "project_id"},
