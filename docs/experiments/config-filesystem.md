@@ -288,4 +288,6 @@ The competing-writers probe now rejects a holder publication that drops an earli
 
 The lock unlink regression removes the lock path after inspecting it while the handle remains open. APC detects that the inspected entry no longer has a directory link. The state suite passed five runs without skips on Linux overlay, tmpfs, and workspace VirtioFS. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
 
+The staged snapshot regression simulates a modification time finalized at close. Publication preserves the staged file and its bytes, and later writes use the finalized timestamp. A byte-identical replacement staged under a different file identity is still rejected. The state suite passed five runs without skips on Linux overlay, tmpfs, and workspace VirtioFS with Go 1.27.4. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled. [Windows file times](https://learn.microsoft.com/en-us/windows/win32/SysInfo/file-times)
+
 Native APFS and NTFS runs and bidirectional host/guest contention, cancellation, and interruption tests on the milestone's actual Podman machine shares remain pending.

@@ -710,6 +710,51 @@ func TestPublicationPreservesSameSizeEditWithRestoredModTime(t *testing.T) {
 	assertStateDiagnostic(t, err, "snapshot changed")
 }
 
+func TestPublicationUsesClosedStagedSnapshotTimestamp(t *testing.T) {
+	dir := t.TempDir()
+	initial := initialize(t, dir)
+	path := filepath.Join(dir, stateDir, stateFile)
+	err := WithLock(t.Context(), dir, func(locked *Locked) error {
+		_, previous, err := locked.read()
+		if err != nil {
+			return err
+		}
+		const staged = ".state-test"
+		stagedPath := filepath.Join(dir, stateDir, staged)
+		data := `{"version":1,"project_id":"` + initial.ID + `","recovery":{"downloads":{"phase":"pending"}}}`
+		writeFile(t, stagedPath, data)
+		info, err := locked.dir.Lstat(staged)
+		if err != nil {
+			return err
+		}
+		// Model a filesystem that finalizes the write time on close.
+		stamp := info.ModTime().Add(-time.Hour)
+		if err := os.Chtimes(stagedPath, stamp, stamp); err != nil {
+			return err
+		}
+		source := &snapshotFile{info: info, data: []byte(data)}
+		if err := locked.publishStagedSnapshot(staged, source, previous, (*os.Root).Rename); err != nil {
+			return err
+		}
+		published, err := locked.dir.Lstat(stateFile)
+		if err != nil {
+			return err
+		}
+		if !os.SameFile(info, published) || !source.info.ModTime().Equal(published.ModTime()) ||
+			source.info.ModTime().Equal(info.ModTime()) {
+			t.Fatal("publication did not retain the staged file and its finalized timestamp")
+		}
+		got, err := os.ReadFile(path)
+		if err != nil || string(got) != data {
+			t.Fatalf("published snapshot = %q, %v; want staged bytes", got, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPublicationRejectsChangedStagedSnapshot(t *testing.T) {
 	for _, change := range []string{"replacement", "in-place edit"} {
 		t.Run(change, func(t *testing.T) {
@@ -734,7 +779,7 @@ func TestPublicationRejectsChangedStagedSnapshot(t *testing.T) {
 				}
 				changed := strings.Replace(string(original), `"version":1`, `"version":2`, 1)
 				if change == "replacement" {
-					writeFile(t, stagedPath+".replacement", changed)
+					writeFile(t, stagedPath+".replacement", string(original))
 					if err := locked.dir.Rename(staged+".replacement", staged); err != nil {
 						return err
 					}

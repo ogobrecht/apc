@@ -500,7 +500,17 @@ func (l *Locked) publishStagedSnapshot(staged string, source, previous *snapshot
 	if err := checkSnapshotUnchanged(l.dir, stateFile, previous); err != nil {
 		return err
 	}
-	if err := checkSnapshotUnchanged(l.dir, staged, source); err != nil {
+	// Windows can finalize the write time when the writing handle closes.
+	// Use the closed file's timestamp after confirming it is still our file.
+	info, err := regularEntry(l.dir, staged)
+	if err != nil {
+		return fmt.Errorf("staged snapshot changed: %w", err)
+	}
+	if !os.SameFile(source.info, info) || source.info.Size() != info.Size() || source.info.Mode() != info.Mode() {
+		return errors.New("staged snapshot changed since it was written")
+	}
+	closed := &snapshotFile{info: info, data: source.data}
+	if err := checkSnapshotUnchanged(l.dir, staged, closed); err != nil {
 		return fmt.Errorf("staged snapshot changed: %w", err)
 	}
 	if err := l.checkLock(); err != nil {
@@ -509,7 +519,11 @@ func (l *Locked) publishStagedSnapshot(staged string, source, previous *snapshot
 	if err := l.ctx.Err(); err != nil {
 		return err
 	}
-	return replace(l.dir, staged, stateFile)
+	if err := replace(l.dir, staged, stateFile); err != nil {
+		return err
+	}
+	source.info = info
+	return nil
 }
 
 // A nil previous entry means the writer saw missing state.
