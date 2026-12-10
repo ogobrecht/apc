@@ -28,6 +28,7 @@ func TestPullImages(t *testing.T) {
 		},
 		Clients: map[string]config.Container{
 			"shell": {Image: shared},
+			"admin": {Image: shared},
 			"tool":  {Image: clientOnly},
 		},
 	}
@@ -45,7 +46,7 @@ func TestPullImages(t *testing.T) {
 		t.Fatalf("Podman calls = %v, want %v", adapter.calls, wantCalls)
 	}
 	wantResults := []service.ImagePullResult{
-		{Reference: shared, Services: []string{"api", "db"}, Clients: []string{"shell"}, Err: registryErr},
+		{Reference: shared, Services: []string{"api", "db"}, Clients: []string{"admin", "shell"}, Err: registryErr},
 		{Reference: clientOnly, Clients: []string{"tool"}},
 		{Reference: serviceOnly, Services: []string{"web"}, Err: accessErr},
 	}

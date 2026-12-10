@@ -77,6 +77,18 @@ func TestImageExistsWithoutPodman(t *testing.T) {
 	}
 }
 
+func TestImageExistsCanceled(t *testing.T) {
+	const reference = "example.org/web:latest"
+	cli := fixtureCLI(t, 1, "image", "exists", "--", reference)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	exists, err := cli.ImageExists(ctx, reference)
+	if exists || !errors.Is(err, context.Canceled) {
+		t.Fatalf("ImageExists = %v, %v, want false and context cancellation", exists, err)
+	}
+}
+
 func fixtureCLI(t *testing.T, exitCode int, wantArgs ...string) CLI {
 	t.Helper()
 	return CLI{command: func(ctx context.Context, args ...string) *exec.Cmd {
