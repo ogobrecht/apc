@@ -346,11 +346,16 @@ type Locked struct {
 	project *os.Root
 	dir     *os.Root
 	lock    *os.File
+	base    *snapshotFile
 }
 
-// Read returns the latest snapshot under the state lock.
+// Read returns the latest snapshot under the state lock and makes it the
+// baseline for Publish.
 func (l *Locked) Read() (Snapshot, error) {
-	snapshot, _, err := l.read()
+	snapshot, file, err := l.read()
+	if err == nil || errors.Is(err, ErrMissing) {
+		l.base = file
+	}
 	return snapshot, err
 }
 
@@ -382,32 +387,42 @@ func (l *Locked) Initialize() (Snapshot, error) {
 }
 
 func (l *Locked) initialize(replace func(*os.Root, string, string) error) (Snapshot, error) {
-	snapshot, previous, err := l.read()
+	snapshot, err := l.Read()
 	if !errors.Is(err, ErrMissing) {
 		return snapshot, err
 	}
 	var id [idBytes]byte
 	rand.Read(id[:])
 	snapshot.ID = hex.EncodeToString(id[:])
-	if err := l.write(snapshot, previous, replace); err != nil {
+	if err := l.write(snapshot, nil, replace); err != nil {
 		return Snapshot{}, err
 	}
 	return snapshot, nil
 }
 
 // Publish replaces the complete record set while preserving the project ID.
-// Call Initialize first if the state is missing.
+// It rejects changes to the snapshot observed at lock acquisition or by the
+// last Read, Initialize, or successful Publish. Call Initialize first if the
+// state is missing.
 func (l *Locked) Publish(records Records) error {
 	return l.publish(records, (*os.Root).Rename)
 }
 
 func (l *Locked) publish(records Records, replace func(*os.Root, string, string) error) error {
-	snapshot, previous, err := l.read()
-	if err != nil {
+	// Diagnose an invalid current snapshot or displaced lock before staging.
+	// The publication check still uses the baseline that the caller saw.
+	snapshot, current, err := l.read()
+	if err != nil && !errors.Is(err, ErrMissing) {
 		return err
 	}
+	if l.base == nil && current == nil {
+		return err
+	}
+	if l.base == nil || current == nil || !os.SameFile(l.base.info, current.info) || !bytes.Equal(l.base.data, current.data) {
+		return stateError(filepath.Join(l.dir.Name(), stateFile), errors.New("snapshot changed since it was read"))
+	}
 	snapshot.Records = records
-	return l.write(snapshot, previous, replace)
+	return l.write(snapshot, l.base, replace)
 }
 
 func (l *Locked) write(snapshot Snapshot, previous *snapshotFile, replace func(*os.Root, string, string) error) error {
@@ -458,7 +473,12 @@ func (l *Locked) writeSnapshot(snapshot Snapshot, previous *snapshotFile, replac
 	if err := errors.Join(err, statErr, file.Close()); err != nil {
 		return fmt.Errorf("stage snapshot: %w", err)
 	}
-	return l.publishStagedSnapshot(staged, &snapshotFile{info: info, data: data}, previous, replace)
+	source := &snapshotFile{info: info, data: data}
+	if err := l.publishStagedSnapshot(staged, source, previous, replace); err != nil {
+		return err
+	}
+	l.base = source
+	return nil
 }
 
 func (l *Locked) publishStagedSnapshot(staged string, source, previous *snapshotFile, replace func(*os.Root, string, string) error) error {

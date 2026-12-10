@@ -57,7 +57,7 @@ func withLock(ctx context.Context, configDir string, onContention func(), fn fun
 	if err := locked.waitForLock(waitCtx, onContention); err != nil {
 		return lockError(path, err)
 	}
-	if _, _, err := locked.read(); err != nil && !errors.Is(err, ErrMissing) {
+	if _, err := locked.Read(); err != nil && !errors.Is(err, ErrMissing) {
 		return err
 	}
 	if err := ctx.Err(); err != nil {

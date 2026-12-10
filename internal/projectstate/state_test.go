@@ -519,6 +519,53 @@ func TestPublicationPreservesSnapshotChangedSinceRead(t *testing.T) {
 	}
 }
 
+func TestPublishRejectsRecordsPreparedFromReplacedSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	initial := initialize(t, dir)
+	path := filepath.Join(dir, stateDir, stateFile)
+	replacement := `{"version":1,"project_id":"` + initial.ID + `","recovery":{"downloads":{"phase":"pending"}}}`
+
+	err := WithLock(t.Context(), dir, func(locked *Locked) error {
+		snapshot, err := locked.Read()
+		if err != nil {
+			return err
+		}
+		writeFile(t, path+".replacement", replacement)
+		if err := locked.dir.Rename(stateFile+".replacement", stateFile); err != nil {
+			return err
+		}
+		snapshot.Ownership = map[string]json.RawMessage{"certificates": json.RawMessage(`true`)}
+		return locked.Publish(snapshot.Records)
+	})
+	assertStateDiagnostic(t, err, "snapshot changed")
+	if got, err := os.ReadFile(path); err != nil || string(got) != replacement {
+		t.Fatalf("publication changed the replacement snapshot: %q, %v", got, err)
+	}
+}
+
+func TestPublishAdvancesBaselineUnderSameLock(t *testing.T) {
+	dir := t.TempDir()
+	err := WithLock(t.Context(), dir, func(locked *Locked) error {
+		snapshot, err := locked.Initialize()
+		if err != nil {
+			return err
+		}
+		snapshot.Recovery = map[string]json.RawMessage{"downloads": json.RawMessage(pendingRecord)}
+		if err := locked.Publish(snapshot.Records); err != nil {
+			return err
+		}
+		snapshot.Ownership = map[string]json.RawMessage{"downloads": json.RawMessage(`true`)}
+		return locked.Publish(snapshot.Records)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := Read(dir)
+	if err != nil || string(snapshot.Recovery["downloads"]) != pendingRecord || string(snapshot.Ownership["downloads"]) != "true" {
+		t.Fatalf("read after repeated publication = %+v, %v", snapshot, err)
+	}
+}
+
 func TestPublicationPreservesSameSizeEditWithRestoredModTime(t *testing.T) {
 	dir := t.TempDir()
 	initialize(t, dir)
