@@ -29,6 +29,7 @@ const (
 var ErrMissing = errors.New("project state is missing")
 
 var errSnapshotChanged = errors.New("snapshot changed while opening")
+var errHardLinkedStateFile = errors.New("hard links to project state files are unsupported")
 
 // Records holds ownership and recovery data keyed by workflow. The workflow
 // that owns a record defines and validates its JSON payload.
@@ -222,7 +223,7 @@ func checkOpenedFile(file *os.File, info os.FileInfo) error {
 	}
 	// Zero links is valid: a reader may hold the old snapshot after replacement.
 	if links > 1 {
-		return errors.New("hard links to project state files are unsupported")
+		return errHardLinkedStateFile
 	}
 	return nil
 }

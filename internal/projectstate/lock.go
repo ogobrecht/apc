@@ -109,6 +109,10 @@ func checkLockFile(dir *os.Root, file *os.File, observed os.FileInfo) error {
 	if err != nil {
 		return err
 	}
+	return checkLockEntry(file, entry, observed)
+}
+
+func checkLockEntry(file *os.File, entry, observed os.FileInfo) error {
 	info, err := file.Stat()
 	if err != nil {
 		return err
@@ -117,7 +121,19 @@ func checkLockFile(dir *os.Root, file *os.File, observed os.FileInfo) error {
 		(observed != nil && !os.SameFile(info, observed)) {
 		return errors.New("lock file changed")
 	}
-	return checkOpenedFile(file, info)
+	links, err := linkCount(file, info)
+	if err != nil {
+		return err
+	}
+	switch {
+	case links == 0:
+		// The lock may have been unlinked since Lstat captured the entry.
+		return errors.New("lock file changed: file was unlinked")
+	case links > 1:
+		return errHardLinkedStateFile
+	default:
+		return nil
+	}
 }
 
 func (l *Locked) waitForLock(ctx context.Context, onContention func()) error {

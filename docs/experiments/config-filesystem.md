@@ -286,4 +286,6 @@ The competing-writers probe now rejects a changed project ID even when the expec
 
 The competing-writers probe now rejects a holder publication that drops an earlier recovery record even if it retains the project ID and adds the expected ownership record. The regression verifies that the waiter leaves that snapshot's file identity and bytes intact. The successful update case retains a pending recovery record through both writers. With Go 1.27.4, the state suite passed five runs without skips on Linux overlay, tmpfs, and workspace VirtioFS. The new regression passed 100 additional runs on workspace VirtioFS. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
 
+The lock unlink regression removes the lock path after inspecting it while the handle remains open. APC detects that the inspected entry no longer has a directory link. The state suite passed five runs without skips on Linux overlay, tmpfs, and workspace VirtioFS. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
+
 Native APFS and NTFS runs and bidirectional host/guest contention, cancellation, and interruption tests on the milestone's actual Podman machine shares remain pending.

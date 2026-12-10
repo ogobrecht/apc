@@ -292,6 +292,29 @@ func TestOpenLockUsesConcurrentCreation(t *testing.T) {
 	}
 }
 
+func TestLockCheckRejectsUnlinkAfterInspection(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Unix unlink semantics for an open file")
+	}
+	path := filepath.Join(t.TempDir(), lockFile)
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+
+	entry, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkLockEntry(file, entry, nil); err == nil || !strings.Contains(err.Error(), "lock file changed") {
+		t.Fatalf("lock check after unlink = %v, want a changed lock error", err)
+	}
+}
+
 func TestOpenLockRejectsReplacementAfterInspection(t *testing.T) {
 	dir, err := os.OpenRoot(t.TempDir())
 	if err != nil {
