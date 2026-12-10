@@ -28,7 +28,17 @@ func TestIdentityPersistsAcrossMove(t *testing.T) {
 		t.Fatalf("read touched the state directory: %v", err)
 	}
 
-	first := initialize(t, project)
+	firstWriter := startPeer(t, "update", project, "before-move")
+	firstWriter.goAhead(t)
+	firstWriter.wait(t)
+	recoveryWriter := startPeer(t, "probe-hold-recovery", project, "downloads")
+	recoveryWriter.ready(t)
+	recoveryWriter.goAhead(t)
+	recoveryWriter.wait(t)
+	first, err := Read(project)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !regexp.MustCompile("^[0-9a-f]{32}$").MatchString(first.ID) {
 		t.Fatalf("invalid project ID %q", first.ID)
 	}
@@ -36,16 +46,34 @@ func TestIdentityPersistsAcrossMove(t *testing.T) {
 	if err := os.Rename(project, moved); err != nil {
 		t.Fatal(err)
 	}
+	movedWriter := startPeer(t, "update", moved, "after-move")
+	movedWriter.goAhead(t)
+	movedWriter.wait(t)
 	got, err := Read(moved)
-	if err != nil || got.ID != first.ID {
-		t.Fatalf("read after move = %q, %v; want %q", got.ID, err, first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != first.ID || string(got.Recovery["downloads"]) != pendingRecord {
+		t.Fatalf("moved project lost its identity or pending recovery record: %+v", got)
+	}
+	for _, key := range []string{"before-move", "after-move"} {
+		if want := `"` + first.ID + `"`; string(got.Ownership[key]) != want {
+			t.Errorf("ownership record %q after move = %s, want %s", key, got.Ownership[key], want)
+		}
 	}
 	if err := os.Mkdir(project, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(project, "apc.toml"), "same configuration")
-	if fresh := initialize(t, project); fresh.ID == first.ID {
-		t.Fatalf("fresh copy reused project ID %q", fresh.ID)
+	freshWriter := startPeer(t, "update", project, "fresh")
+	freshWriter.goAhead(t)
+	freshWriter.wait(t)
+	fresh, err := Read(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fresh.ID == first.ID || len(fresh.Ownership) != 1 || string(fresh.Ownership["fresh"]) != `"`+fresh.ID+`"` || len(fresh.Recovery) != 0 {
+		t.Fatalf("fresh project did not get independent state: %+v", fresh)
 	}
 }
 

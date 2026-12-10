@@ -290,4 +290,6 @@ The lock unlink regression removes the lock path after inspecting it while the h
 
 The staged snapshot regression simulates a modification time finalized at close. Publication preserves the staged file and its bytes, and later writes use the finalized timestamp. A byte-identical replacement staged under a different file identity is still rejected. The state suite passed five runs without skips on Linux overlay, tmpfs, and workspace VirtioFS with Go 1.27.4. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled. [Windows file times](https://learn.microsoft.com/en-us/windows/win32/SysInfo/file-times)
 
+The project move test uses separate writers before and after the move. The writer at the new path retains the project ID, the earlier ownership record, and a pending recovery record. Recreating the old path with the same configuration gives a fresh writer its own identity and records. With Go 1.27.4, the state suite passed five runs without skips on Linux overlay, tmpfs, and workspace VirtioFS. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
+
 Native APFS and NTFS runs and bidirectional host/guest contention, cancellation, and interruption tests on the milestone's actual Podman machine shares remain pending.
