@@ -530,6 +530,23 @@ func TestShareProbeAcceptsRepublishedRecordFormatting(t *testing.T) {
 	reader.wait(t)
 }
 
+func TestShareProbeRejectsAliasedReaderSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	initialize(t, dir)
+	path := filepath.Join(dir, stateDir, stateFile)
+	alias := filepath.Join(dir, "snapshot-alias")
+	if err := os.Link(path, alias); err != nil {
+		t.Skipf("hard link unavailable: %v", err)
+	}
+	err := probeReadAcrossPublication(dir, "peer", func() error {
+		t.Error("reader reached its checkpoint with a hard-linked snapshot")
+		return errors.New("unexpected checkpoint")
+	})
+	if !errors.Is(err, errHardLinkedStateFile) {
+		t.Fatalf("reader probe = %v, want a hard-link diagnostic", err)
+	}
+}
+
 func TestShareProbeDetectsLostRecords(t *testing.T) {
 	for _, category := range []string{"ownership", "recovery"} {
 		t.Run(category, func(t *testing.T) {
@@ -1223,6 +1240,14 @@ func probeLockWait(ctx context.Context, dir string, want error, onContention fun
 }
 
 func probeReadAcrossPublication(dir, key string, pause func() error) error {
+	snapshot, published, err := readProject(dir, read)
+	if err != nil {
+		return err
+	}
+	if _, exists := snapshot.Ownership[key]; exists {
+		return fmt.Errorf("probe ownership record %q already exists", key)
+	}
+
 	project, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
@@ -1234,16 +1259,16 @@ func probeReadAcrossPublication(dir, key string, pause func() error) error {
 	}
 	defer file.Close()
 
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
 	before, err := io.ReadAll(file)
 	if err != nil {
 		return err
 	}
-	snapshot, err := decodeSnapshot(before)
-	if err != nil {
-		return err
-	}
-	if _, exists := snapshot.Ownership[key]; exists {
-		return fmt.Errorf("probe ownership record %q already exists", key)
+	if !os.SameFile(info, published.info) || !bytes.Equal(before, published.data) {
+		return errors.New("project state changed before the reader checkpoint")
 	}
 	if err := pause(); err != nil {
 		return err
