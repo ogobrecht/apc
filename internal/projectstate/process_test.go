@@ -35,37 +35,59 @@ func TestCompetingStateProcesses(t *testing.T) {
 		peers = append(peers, startPeer(t, "update", path, fmt.Sprint(i)))
 	}
 
+	ready := make(chan struct{})
 	stop := make(chan struct{})
 	reader := make(chan error, 1)
 	go func() {
-		published := false
+		_, err := Read(dir)
+		close(ready)
+		if !errors.Is(err, ErrMissing) {
+			reader <- fmt.Errorf("expected missing state before starting writers, got %v", err)
+			return
+		}
+		var previous Snapshot
 		for {
+			finished := false
 			select {
 			case <-stop:
-				reader <- nil
-				return
+				finished = true
 			case <-t.Context().Done():
 				return
 			default:
 			}
 			snapshot, err := Read(dir)
-			if errors.Is(err, ErrMissing) && !published {
+			if errors.Is(err, ErrMissing) && previous.ID == "" && !finished {
 				continue
 			}
 			if err != nil {
 				reader <- err
 				return
 			}
-			published = true
+			if previous.ID != "" && snapshot.ID != previous.ID {
+				reader <- fmt.Errorf("project identity changed between reads: %q to %q", previous.ID, snapshot.ID)
+				return
+			}
+			for key := range previous.Ownership {
+				if _, exists := snapshot.Ownership[key]; !exists {
+					reader <- fmt.Errorf("snapshot %q lost previously published record %q", snapshot.ID, key)
+					return
+				}
+			}
 			for key, value := range snapshot.Ownership {
 				if string(value) != fmt.Sprintf("%q", snapshot.ID) {
 					reader <- fmt.Errorf("snapshot %q has inconsistent identity in record %q", snapshot.ID, key)
 					return
 				}
 			}
+			if finished {
+				reader <- nil
+				return
+			}
+			previous = snapshot
 		}
 	}()
 
+	<-ready
 	for _, peer := range peers {
 		peer.goAhead(t)
 	}
