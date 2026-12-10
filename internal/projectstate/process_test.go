@@ -843,7 +843,7 @@ func TestInterruptedUpdateCheckpointRequiresInterruption(t *testing.T) {
 	}
 }
 
-func TestInterruptedUpdateCheckpointRejectsExistingRecoveryRecord(t *testing.T) {
+func TestShareProbeRejectsExistingRecoveryRecord(t *testing.T) {
 	dir := t.TempDir()
 	initialize(t, dir)
 	const key = "downloads"
@@ -854,18 +854,13 @@ func TestInterruptedUpdateCheckpointRejectsExistingRecoveryRecord(t *testing.T) 
 	}); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(dir, stateDir, stateFile)
-	before, err := os.ReadFile(path)
+	_, before, err := readProject(dir, read)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	for _, mode := range []string{"before-replace", "after-replace"} {
+	for _, mode := range []string{"before-replace", "after-replace", "probe-hold-recovery"} {
 		t.Run(mode, func(t *testing.T) {
-			original, err := os.Stat(path)
-			if err != nil {
-				t.Fatal(err)
-			}
 			writer := startPeer(t, mode, alternatePath(t, dir), key)
 			if err := writer.stdin.Close(); err != nil {
 				t.Fatal(err)
@@ -878,13 +873,14 @@ func TestInterruptedUpdateCheckpointRejectsExistingRecoveryRecord(t *testing.T) 
 			if err := writer.cmd.Wait(); !errors.As(err, &exit) ||
 				bytes.Contains(output, []byte("ready\n")) ||
 				!bytes.Contains(output, []byte(`probe recovery record "downloads" already exists`)) {
-				t.Errorf("checkpoint did not reject existing recovery record: %v\n%s%s", err, output, &writer.stderr)
+				t.Errorf("probe did not reject existing recovery record: %v\n%s%s", err, output, &writer.stderr)
 			}
-			if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, before) {
-				t.Errorf("checkpoint changed the published snapshot bytes: %v", err)
+			_, after, err := readProject(dir, read)
+			if err != nil {
+				t.Fatal(err)
 			}
-			if current, err := os.Stat(path); err != nil || !os.SameFile(original, current) {
-				t.Errorf("checkpoint replaced the published snapshot: %v", err)
+			if !bytes.Equal(before.data, after.data) || !os.SameFile(before.info, after.info) {
+				t.Error("probe changed the published snapshot")
 			}
 		})
 	}
@@ -1266,19 +1262,6 @@ func TestStatePeer(t *testing.T) {
 		switch mode {
 		case "hold", "probe-hold":
 			return pause()
-		case "probe-hold-recovery":
-			snapshot, err := locked.Read()
-			if err != nil {
-				return err
-			}
-			if snapshot.Recovery == nil {
-				snapshot.Recovery = make(map[string]json.RawMessage)
-			}
-			snapshot.Recovery[key] = json.RawMessage(pendingRecord)
-			if err := locked.Publish(snapshot.Records); err != nil {
-				return err
-			}
-			return pause()
 		case "before-initialize", "after-initialize":
 			_, err := locked.initialize(func(root *os.Root, staged, target string) error {
 				if mode == "after-initialize" {
@@ -1331,7 +1314,7 @@ func TestStatePeer(t *testing.T) {
 			}
 			snapshot.Ownership[key] = json.RawMessage(fmt.Sprintf("%q", snapshot.ID))
 			return locked.Publish(snapshot.Records)
-		case "before-replace", "after-replace":
+		case "before-replace", "after-replace", "probe-hold-recovery":
 			snapshot, err := locked.Read()
 			if err != nil {
 				return err
@@ -1341,6 +1324,13 @@ func TestStatePeer(t *testing.T) {
 			}
 			if snapshot.Recovery == nil {
 				snapshot.Recovery = make(map[string]json.RawMessage)
+			}
+			if mode == "probe-hold-recovery" {
+				snapshot.Recovery[key] = json.RawMessage(pendingRecord)
+				if err := locked.Publish(snapshot.Records); err != nil {
+					return err
+				}
+				return pause()
 			}
 			snapshot.Recovery[key] = json.RawMessage(nextRecord)
 			return locked.publish(snapshot.Records, func(root *os.Root, staged, target string) error {

@@ -108,7 +108,7 @@ cat "$project/.apc/state.json"
 Get-Content -LiteralPath (Join-Path $project '.apc/state.json')
 ```
 
-In both environments, read the published snapshot and confirm the same project ID and `peer` record. For the initialized-project case, start a holder that publishes a pending recovery record while retaining the lock. Run both `probe-blocked` and `probe-cancelled` in the other environment once the holder prints `ready`.
+In both environments, read the published snapshot and confirm the same project ID and `peer` record. For the initialized-project case, start a holder that publishes a pending recovery record while retaining the lock. Use a fresh recovery key. The holder rejects an existing key and preserves the published snapshot. Run both `probe-blocked` and `probe-cancelled` in the other environment once the holder prints `ready`.
 
 ```sh
 /tmp/projectstate.test -test.run='^TestStatePeer$' -- probe-hold-recovery "$project" downloads
@@ -278,7 +278,7 @@ The automated SIGINT test passed five times as part of the full state suite on L
 
 Both interrupted-update checkpoints previously reported success when the writer resumed without interruption. The new regression checks that both return an error and preserve the snapshot visible at the checkpoint. The state suite passed five runs without skips on Linux overlay, tmpfs, and workspace VirtioFS. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
 
-Reusing a recovery key previously reached both update checkpoints and could replace the published file with identical bytes at the after-publication checkpoint. Both checkpoints now reject the reused key before staging and preserve the published file's identity and bytes. The state suite passed five runs without skips on each of Linux overlay, tmpfs, and workspace VirtioFS. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
+The recovery holder and both update checkpoints reject reused recovery keys before publication. The regression checks that each probe preserves the published file's identity and bytes. With Go 1.27.4, the state suite passed five runs without skips on each of Linux overlay, tmpfs, and workspace VirtioFS. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
 
 The competing-writers probe previously allowed a waiter to publish after the holder exited without writing its record. The waiter now requires a fresh holder record for the same project ID before publishing. The regression terminates the holder after the waiter encounters contention and verifies that the waiter preserves the published file and its bytes. The state suite passed five runs without skips on Linux overlay, tmpfs, and workspace VirtioFS. The competing-writer probe tests passed 100 additional runs on workspace VirtioFS. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
 
