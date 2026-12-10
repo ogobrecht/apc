@@ -349,16 +349,20 @@ type Locked struct {
 	lock      *os.File
 	projectID string
 	base      *snapshotFile
+	observed  bool
 }
 
 // Read returns the latest snapshot under the state lock and makes it the
-// baseline for Publish. It reports a state change if the observed project
-// identity disappears or changes while this lock is held.
+// baseline for Publish. It reports an unexpected appearance, disappearance,
+// or change of project identity while this lock is held.
 func (l *Locked) Read() (Snapshot, error) {
 	snapshot, file, err := l.read()
 	if err == nil {
 		l.projectID = snapshot.ID
 		l.base = file
+	}
+	if err == nil || errors.Is(err, ErrMissing) {
+		l.observed = true
 	}
 	return snapshot, err
 }
@@ -382,6 +386,9 @@ func (l *Locked) readWith(load func(*os.Root) (Snapshot, *snapshotFile, error)) 
 	}
 	if l.base != nil && errors.Is(err, ErrMissing) {
 		return Snapshot{}, nil, stateError(path, errors.New("snapshot changed since it was read: file disappeared"))
+	}
+	if err == nil && l.observed && l.base == nil {
+		return Snapshot{}, nil, stateError(path, errors.New("snapshot appeared after state was read as missing"))
 	}
 	if err == nil && l.projectID != "" && snapshot.ID != l.projectID {
 		return Snapshot{}, nil, stateError(path, errors.New("snapshot changed since it was read: project identity changed"))

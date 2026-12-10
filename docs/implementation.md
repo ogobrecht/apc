@@ -54,7 +54,7 @@ Before rename, APC also compares the staged file's identity, metadata, and bytes
 
 APC verifies the state directory again before a read returns a snapshot or reports missing state from an open directory. Locked reads verify the lock file too. If the lock loses its directory link after inspection, APC reports a changed lock. An open snapshot with zero links can still supply the prior complete snapshot after an atomic replacement. A displacement detected during validation also prevents the lock callback from starting. If the state directory disappears after the lock setup creates it or finds that it already exists, APC reports that the directory changed.
 
-After APC observes or publishes a project identity under a lock, later locked reads report a snapshot change if the snapshot disappears or contains a different project ID. The lock session can refresh records for its original project ID.
+After APC observes or publishes a project identity under a lock, later locked reads report a snapshot change if the snapshot disappears or contains a different project ID. The lock session can refresh records for its original project ID. If APC observes missing state under the lock, it reports an error if a snapshot appears before that session initializes the project. The next lock session can read and validate the published snapshot.
 
 ## Pod and container names
 

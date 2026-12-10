@@ -618,6 +618,37 @@ func TestInitializeRejectsSnapshotLostUnderSameLock(t *testing.T) {
 	}
 }
 
+func TestInitializeRejectsSnapshotAppearingUnderSameLock(t *testing.T) {
+	dir := t.TempDir()
+	other := initialize(t, t.TempDir())
+	path := filepath.Join(dir, stateDir, stateFile)
+	replacement := `{"version":1,"project_id":"` + other.ID + `","recovery":{"downloads":{"phase":"pending"}}}`
+
+	err := WithLock(t.Context(), dir, func(locked *Locked) error {
+		// WithLock observed missing state. Simulate a writer that did not
+		// share the lock publishing before this caller initializes.
+		writeFile(t, path+".replacement", replacement)
+		if err := locked.dir.Rename(stateFile+".replacement", stateFile); err != nil {
+			return err
+		}
+		for _, read := range []func() (Snapshot, error){locked.Read, locked.Initialize} {
+			snapshot, err := read()
+			assertStateDiagnostic(t, err, "snapshot appeared")
+			if snapshot.ID != "" {
+				t.Fatalf("accepted unexpected project ID %q", snapshot.ID)
+			}
+		}
+		return locked.Publish(Records{})
+	})
+	assertStateDiagnostic(t, err, "snapshot appeared")
+	if got, err := os.ReadFile(path); err != nil || string(got) != replacement {
+		t.Fatalf("unexpected snapshot was changed: %q, %v", got, err)
+	}
+	if got := initialize(t, dir); got.ID != other.ID || string(got.Recovery["downloads"]) != pendingRecord {
+		t.Fatalf("new lock session did not retain the published snapshot: %+v", got)
+	}
+}
+
 func TestLockedReadRejectsChangedProjectIdentity(t *testing.T) {
 	dir := t.TempDir()
 	initial := initialize(t, dir)
