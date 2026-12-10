@@ -182,6 +182,33 @@ func TestWaitingWriterKeepsRecoveryAfterOwnerExit(t *testing.T) {
 	}
 }
 
+func TestShareProbeWaitingWriterRejectsDisappearedSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	initialize(t, dir)
+	owner := startPeer(t, "probe-hold-recovery", dir, "downloads")
+	owner.ready(t)
+	waiter := startPeer(t, "probe-wait-owner-exit", alternatePath(t, dir), "waiting-writer")
+	waiter.ready(t)
+
+	// Simulate a change outside the lock protocol while the owner is alive.
+	if err := os.Remove(filepath.Join(dir, stateDir, stateFile)); err != nil {
+		t.Fatal(err)
+	}
+	owner.kill(t)
+
+	output, err := io.ReadAll(waiter.stdout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var exit *exec.ExitError
+	if err := waiter.cmd.Wait(); !errors.As(err, &exit) || !bytes.Contains(output, []byte("project state changed while waiting for the owner to exit")) {
+		t.Fatalf("expected refusal before publication, got %v\n%s%s", err, output, &waiter.stderr)
+	}
+	if _, err := Read(dir); !errors.Is(err, ErrMissing) {
+		t.Fatalf("waiter initialized a new project after the snapshot disappeared: %v", err)
+	}
+}
+
 func waitForWriterAfterOwnerExit(t *testing.T, dir, alias string, owner *statePeer) {
 	t.Helper()
 	_, before, err := readProject(dir, read)
@@ -211,8 +238,7 @@ func waitForWriterAfterOwnerExit(t *testing.T, dir, alias string, owner *statePe
 	if err != nil && !errors.Is(err, ErrMissing) {
 		t.Fatal(err)
 	}
-	if (before == nil) != (during == nil) ||
-		(before != nil && (!os.SameFile(before.info, during.info) || !bytes.Equal(before.data, during.data))) {
+	if !sameProbeSnapshot(before, during) {
 		t.Fatal("waiting writer changed state while the owner was alive")
 	}
 	owner.kill(t)
@@ -1342,11 +1368,17 @@ func probeLockWait(ctx context.Context, dir string, want error, onContention fun
 	if err != nil && !errors.Is(err, ErrMissing) {
 		return err
 	}
-	if (before == nil) != (after == nil) ||
-		(before != nil && (!os.SameFile(before.info, after.info) || !bytes.Equal(before.data, after.data))) {
+	if !sameProbeSnapshot(before, after) {
 		return errors.New("project state changed during the blocked wait")
 	}
 	return nil
+}
+
+func sameProbeSnapshot(before, after *snapshotFile) bool {
+	if before == nil || after == nil {
+		return before == after
+	}
+	return os.SameFile(before.info, after.info) && bytes.Equal(before.data, after.data)
 }
 
 func probeReadAcrossPublication(dir, key string, pause func() error) error {
@@ -1478,6 +1510,7 @@ func TestStatePeer(t *testing.T) {
 	}
 	var onContention func()
 	var baseline Snapshot
+	var ownerSnapshot *snapshotFile
 	contended := false
 	waitsForOwner := mode == "probe-wait-update" || mode == "probe-wait-owner-exit"
 	if mode == "probe-wait-update" {
@@ -1488,6 +1521,13 @@ func TestStatePeer(t *testing.T) {
 		}
 		if _, exists := baseline.Ownership[holderKey]; exists {
 			t.Fatalf("holder's ownership record %q already exists", holderKey)
+		}
+	}
+	if mode == "probe-wait-owner-exit" {
+		var err error
+		_, ownerSnapshot, err = readProject(dir, read)
+		if err != nil && !errors.Is(err, ErrMissing) {
+			t.Fatal(err)
 		}
 	}
 	if waitsForOwner {
@@ -1526,6 +1566,9 @@ func TestStatePeer(t *testing.T) {
 			var err error
 			if waitsForOwner && !contended {
 				return errors.New("waiting writer acquired the state lock without observing contention")
+			}
+			if mode == "probe-wait-owner-exit" && !sameProbeSnapshot(ownerSnapshot, locked.base) {
+				return errors.New("project state changed while waiting for the owner to exit")
 			}
 			switch mode {
 			case "probe-wait-update":
