@@ -15,28 +15,31 @@ import (
 func TestImageExists(t *testing.T) {
 	const reference = "example.org/web:latest"
 	for _, tc := range []struct {
-		name     string
-		exitCode int
-		want     bool
+		name       string
+		exitCode   int
+		wantExists bool
+		wantError  bool
 	}{
-		{name: "present", want: true},
+		{name: "present", wantExists: true},
 		{name: "missing", exitCode: 1},
-		{name: "storage failure", exitCode: 125},
+		{name: "storage failure", exitCode: 125, wantError: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cli := fixtureCLI(t, tc.exitCode, "image", "exists", "--", reference)
 			exists, err := cli.ImageExists(t.Context(), reference)
-			if tc.exitCode == 125 {
+			if tc.wantError {
 				var exitErr *exec.ExitError
-				if !errors.As(err, &exitErr) || exitErr.ExitCode() != 125 ||
-					!strings.Contains(err.Error(), "fixture diagnostic") || !strings.Contains(err.Error(), reference) {
-					t.Fatalf("ImageExists error = %v, want exit 125 with reference and stderr", err)
+				if !errors.As(err, &exitErr) || exitErr.ExitCode() != tc.exitCode {
+					t.Fatalf("ImageExists error = %v, want exit %d", err, tc.exitCode)
+				}
+				if !strings.Contains(err.Error(), "fixture diagnostic") || !strings.Contains(err.Error(), reference) {
+					t.Errorf("ImageExists error = %v, want reference and stderr", err)
 				}
 			} else if err != nil {
 				t.Fatal(err)
 			}
-			if exists != tc.want {
-				t.Errorf("exists = %v, want %v", exists, tc.want)
+			if exists != tc.wantExists {
+				t.Errorf("exists = %v, want %v", exists, tc.wantExists)
 			}
 		})
 	}

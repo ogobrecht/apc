@@ -51,16 +51,21 @@ func TestPullImages(t *testing.T) {
 		{Reference: serviceOnly, Services: []string{"web"}, Err: accessErr},
 	}
 	if len(results) != len(wantResults) {
-		t.Fatalf("results = %+v, want %d", results, len(wantResults))
+		t.Fatalf("got %d results, want %d: %+v", len(results), len(wantResults), results)
 	}
 	for i, want := range wantResults {
 		result := results[i]
-		if !errors.Is(result.Err, want.Err) {
-			t.Errorf("%s result error = %v, want %v", result.Reference, result.Err, want.Err)
+		if result.Reference != want.Reference {
+			t.Errorf("result %d reference = %q, want %q", i, result.Reference, want.Reference)
 		}
-		result.Err, want.Err = nil, nil
-		if !reflect.DeepEqual(result, want) {
-			t.Errorf("result = %+v, want %+v", result, want)
+		if !reflect.DeepEqual(result.Services, want.Services) {
+			t.Errorf("%s services = %#v, want %#v", want.Reference, result.Services, want.Services)
+		}
+		if !reflect.DeepEqual(result.Clients, want.Clients) {
+			t.Errorf("%s clients = %#v, want %#v", want.Reference, result.Clients, want.Clients)
+		}
+		if !errors.Is(result.Err, want.Err) {
+			t.Errorf("%s result error = %v, want %v", want.Reference, result.Err, want.Err)
 		}
 	}
 }
