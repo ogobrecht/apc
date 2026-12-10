@@ -755,9 +755,10 @@ func TestInterruptedStatePublication(t *testing.T) {
 			alias := alternatePath(t, dir)
 			first := initialize(t, dir)
 			if err := WithLock(t.Context(), dir, func(locked *Locked) error {
-				return locked.Publish(Records{Recovery: map[string]json.RawMessage{
-					"downloads": json.RawMessage(pendingRecord),
-				}})
+				return locked.Publish(Records{
+					Ownership: map[string]json.RawMessage{"original": json.RawMessage(fmt.Sprintf("%q", first.ID))},
+					Recovery:  map[string]json.RawMessage{"downloads": json.RawMessage(pendingRecord)},
+				})
 			}); err != nil {
 				t.Fatal(err)
 			}
@@ -779,7 +780,10 @@ func TestInterruptedStatePublication(t *testing.T) {
 
 			writer := startPeer(t, tt.mode, alias, "certificates")
 			writer.ready(t)
-			assertRecovery(t, dir, first.ID, tt.want)
+			atCheckpoint := assertRecovery(t, dir, first.ID, tt.want)
+			if got := string(atCheckpoint.Ownership["original"]); got != fmt.Sprintf("%q", first.ID) {
+				t.Fatalf("original ownership record at checkpoint = %q, want the project ID %q", got, first.ID)
+			}
 			stagedEntries, err := os.ReadDir(filepath.Dir(path))
 			if err != nil {
 				t.Fatal(err)
@@ -807,8 +811,9 @@ func TestInterruptedStatePublication(t *testing.T) {
 					t.Fatalf("staged snapshot is incomplete: %v", err)
 				}
 				if staged.ID != first.ID || string(staged.Recovery["downloads"]) != pendingRecord ||
-					string(staged.Recovery["certificates"]) != nextRecord {
-					t.Fatalf("staged update lost the project ID or recovery records: %+v", staged)
+					string(staged.Recovery["certificates"]) != nextRecord ||
+					string(staged.Ownership["original"]) != fmt.Sprintf("%q", first.ID) {
+					t.Fatalf("staged update lost the project ID or earlier records: %+v", staged)
 				}
 			} else if stagedPath != "" {
 				t.Fatalf("staged snapshot still present after publication: %s", stagedPath)
@@ -844,6 +849,9 @@ func TestInterruptedStatePublication(t *testing.T) {
 			snapshot := assertRecovery(t, dir, first.ID, tt.want)
 			if got := string(snapshot.Ownership["retry"]); got != fmt.Sprintf("%q", first.ID) {
 				t.Fatalf("retry ownership record = %q, want the project ID %q", got, first.ID)
+			}
+			if err := checkProbeRecords(atCheckpoint.Records, snapshot.Records, "retry"); err != nil {
+				t.Fatal(err)
 			}
 		})
 	}
