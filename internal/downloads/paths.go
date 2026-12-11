@@ -35,42 +35,51 @@ func openParent(path string, create bool) (*os.Root, error) {
 		if component == "" {
 			continue
 		}
-		info, err := exactEntry(root, component)
-		if errors.Is(err, os.ErrNotExist) && create {
-			err = root.Mkdir(component, 0o755)
-			if err == nil || errors.Is(err, os.ErrExist) {
-				info, err = exactEntry(root, component)
-			}
-		}
-		if err != nil {
-			root.Close()
-			return nil, err
-		}
-		if !info.IsDir() {
-			root.Close()
-			return nil, fmt.Errorf("unsafe parent %q: expected a directory entry", component)
-		}
-		child, err := root.OpenRoot(component)
-		if err == nil {
-			var opened, current os.FileInfo
-			opened, err = child.Stat(".")
-			if err == nil {
-				current, err = exactEntry(root, component)
-			}
-			if err == nil && (!current.IsDir() || !os.SameFile(info, opened) || !os.SameFile(opened, current)) {
-				err = fmt.Errorf("parent %q changed while opening", component)
-			}
-		}
+		child, err := openChild(root, component, create)
 		root.Close()
 		if err != nil {
-			if child != nil {
-				child.Close()
-			}
 			return nil, err
 		}
 		root = child
 	}
 	return root, nil
+}
+
+// openChild checks the directory entry before opening it and verifies that the
+// opened handle and the current entry still identify the checked directory.
+func openChild(root *os.Root, name string, create bool) (*os.Root, error) {
+	before, err := exactEntry(root, name)
+	if errors.Is(err, os.ErrNotExist) && create {
+		if err := root.Mkdir(name, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
+			return nil, err
+		}
+		before, err = exactEntry(root, name)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !before.IsDir() {
+		return nil, fmt.Errorf("unsafe parent %q: expected a directory entry", name)
+	}
+	child, err := root.OpenRoot(name)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := child.Stat(".")
+	if err != nil {
+		child.Close()
+		return nil, err
+	}
+	current, err := exactEntry(root, name)
+	if err != nil {
+		child.Close()
+		return nil, err
+	}
+	if !current.IsDir() || !os.SameFile(before, opened) || !os.SameFile(opened, current) {
+		child.Close()
+		return nil, fmt.Errorf("parent %q changed while opening", name)
+	}
+	return child, nil
 }
 
 func exactEntry(dir *os.Root, name string) (os.FileInfo, error) {

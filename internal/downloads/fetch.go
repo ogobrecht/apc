@@ -49,7 +49,7 @@ type Fetcher struct {
 
 // Fetch recovers and fetches the named download from a validated project.
 // An interrupted or failed transfer can be retried from the beginning.
-func (f Fetcher) Fetch(ctx context.Context, project *config.Project, name string, mode Mode) (result Result, err error) {
+func (f Fetcher) Fetch(ctx context.Context, project *config.Project, name string, mode Mode) (Result, error) {
 	download, ok := project.Downloads[name]
 	if !ok {
 		return Result{}, fmt.Errorf("unknown download %q", name)
@@ -58,13 +58,14 @@ func (f Fetcher) Fetch(ctx context.Context, project *config.Project, name string
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(project.Directory, path)
 	}
-	path, err = filepath.Abs(path)
+	path, err := filepath.Abs(path)
 	if err != nil {
 		return Result{}, fmt.Errorf("resolve download %q target: %w", name, err)
 	}
 	if path == filepath.Dir(path) {
 		return Result{}, fmt.Errorf("download %q target %q must be a file path", name, path)
 	}
+	var result Result
 	err = projectstate.WithLock(ctx, project.Directory, func(lock *projectstate.Locked) error {
 		var err error
 		result, err = f.fetchLocked(ctx, lock, project.Directory, name, path, download, mode)
@@ -87,8 +88,7 @@ func (f Fetcher) fetchLocked(ctx context.Context, lock *projectstate.Locked, con
 		return Result{}, err
 	}
 	targetName := filepath.Base(path)
-	var dir *os.Root
-	dir, err = openParent(path, false)
+	dir, err := openParent(path, false)
 	if err != nil && (!errors.Is(err, os.ErrNotExist) || pending != nil) {
 		return Result{}, fmt.Errorf("open target parent: %w", err)
 	}
@@ -117,16 +117,16 @@ func (f Fetcher) fetchLocked(ctx context.Context, lock *projectstate.Locked, con
 		}
 	}
 
-	var parent string
+	var parentID string
 	if target != nil {
 		if target.links != 1 {
 			return Result{}, errors.New("unsafe target: file has hard links")
 		}
-		parent, err = parentIdentity(dir)
+		parentID, err = parentIdentity(dir)
 		if err != nil {
 			return Result{}, err
 		}
-		owned := owner.Name == name && owner.Parent == parent
+		owned := owner.Name == name && owner.Parent == parentID
 		if mode != ExplicitPull || !download.FetchAlways {
 			if err := verifyParent(path, dir); err != nil {
 				return Result{}, err
@@ -171,38 +171,23 @@ func (f Fetcher) fetchLocked(ctx context.Context, lock *projectstate.Locked, con
 			return Result{}, fmt.Errorf("create target parent: %w", err)
 		}
 	}
-	if parent == "" {
-		parent, err = parentIdentity(dir)
+	if parentID == "" {
+		parentID, err = parentIdentity(dir)
 		if err != nil {
 			return Result{}, err
 		}
 	}
-	next := intent{Owner: ownership{Name: name, Generation: rand.Text(), Parent: parent}}
+	next := intent{Owner: ownership{Name: name, Generation: rand.Text(), Parent: parentID}}
 	if target != nil {
 		next.Previous = &target.fingerprint
 	}
 
 	stageName := next.stage()
-	file, err := dir.OpenFile(stageName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	created, digest, err := f.writeStage(transferCtx, dir, stageName, &input)
 	if err != nil {
-		return Result{}, fmt.Errorf("create download stage: %w", err)
+		return Result{}, err
 	}
-	created, statErr := file.Stat()
-	keepStage := false
-	defer func() {
-		if !keepStage && created != nil {
-			if current, err := dir.Lstat(stageName); err == nil && os.SameFile(created, current) {
-				_ = dir.Remove(stageName)
-			}
-		}
-	}()
-	digest, transferErr := f.transfer(transferCtx, input, file)
-	closeSourceErr := input.Close()
-	input.ReadCloser = nil
-	if err := errors.Join(statErr, transferErr, closeSourceErr, file.Close()); err != nil {
-		return Result{}, fmt.Errorf("stage download: %w", err)
-	}
-	keepStage = true
+	// Preserve the stage when its identity or link count cannot be verified.
 	staged, err := inspect(ctx, dir, stageName, false)
 	if err != nil {
 		return Result{}, err
@@ -212,7 +197,12 @@ func (f Fetcher) fetchLocked(ctx context.Context, lock *projectstate.Locked, con
 	}
 	staged.SHA256 = digest
 	next.Next = staged.fingerprint
-	keepStage = false
+	removeStage := true
+	defer func() {
+		if removeStage {
+			removeStageIfSame(dir, stageName, created)
+		}
+	}()
 
 	if snapshot.ID == "" {
 		snapshot, err = lock.Initialize()
@@ -221,7 +211,7 @@ func (f Fetcher) fetchLocked(ctx context.Context, lock *projectstate.Locked, con
 		}
 	}
 	// Once the journal can reference the stage, recovery owns its cleanup.
-	keepStage = true
+	removeStage = false
 	if err := publishIntent(lock, &snapshot.Records, key, next); err != nil {
 		return Result{}, err
 	}
@@ -261,6 +251,36 @@ func (f Fetcher) fetchLocked(ctx context.Context, lock *projectstate.Locked, con
 		return Result{}, err
 	}
 	return Result{Path: path, Fetched: true, Generation: next.Owner.Generation}, nil
+}
+
+// writeStage closes the input after attempting the transfer. It cleans up a
+// failed transfer when the stage name still points to the file it created.
+func (f Fetcher) writeStage(ctx context.Context, dir *os.Root, name string, input *source) (os.FileInfo, string, error) {
+	file, err := dir.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return nil, "", fmt.Errorf("create download stage: %w", err)
+	}
+	created, statErr := file.Stat()
+	complete := false
+	defer func() {
+		if !complete && created != nil {
+			removeStageIfSame(dir, name, created)
+		}
+	}()
+	digest, transferErr := f.transfer(ctx, *input, file)
+	closeSourceErr := input.Close()
+	input.ReadCloser = nil
+	if err := errors.Join(statErr, transferErr, closeSourceErr, file.Close()); err != nil {
+		return nil, "", fmt.Errorf("stage download: %w", err)
+	}
+	complete = true
+	return created, digest, nil
+}
+
+func removeStageIfSame(dir *os.Root, name string, created os.FileInfo) {
+	if current, err := dir.Lstat(name); err == nil && os.SameFile(created, current) {
+		_ = dir.Remove(name)
+	}
 }
 
 func verifyContents(ctx context.Context, dir *os.Root, name string, expected *entry) error {

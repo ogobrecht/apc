@@ -168,15 +168,16 @@ func resolveIntent(ctx context.Context, lock *projectstate.Locked, records *proj
 	if parent != pending.Owner.Parent {
 		return errors.New("download recovery conflict: target parent changed")
 	}
-	staged, err := inspect(ctx, dir, pending.stage(), true)
+	stageName := pending.stage()
+	staged, err := inspect(ctx, dir, stageName, true)
 	if err != nil {
 		return err
 	}
 	if staged != nil && !staged.matches(&pending.Next) {
 		return conflict
 	}
-	name := filepath.Base(path)
-	target, err := inspect(ctx, dir, name, true)
+	targetName := filepath.Base(path)
+	target, err := inspect(ctx, dir, targetName, true)
 	if err != nil {
 		return err
 	}
@@ -199,11 +200,11 @@ func resolveIntent(ctx context.Context, lock *projectstate.Locked, records *proj
 		return conflict
 	}
 
-	if err := verifyMutation(ctx, lock, path, dir, name, target, pending.stage(), staged); err != nil {
+	if err := verifyMutation(ctx, lock, path, dir, targetName, target, stageName, staged); err != nil {
 		return err
 	}
 	if staged != nil {
-		if err := dir.Remove(pending.stage()); err != nil {
+		if err := dir.Remove(stageName); err != nil {
 			return fmt.Errorf("remove verified download stage: %w", err)
 		}
 	}
