@@ -21,24 +21,27 @@ func newPullCommand(loadProject func(*cobra.Command) (*config.Project, error), a
 			if err != nil {
 				return err
 			}
-			return service.PullProject(cmd.Context(), adapter, project, service.PullOptions{
-				Fetcher: downloads.Fetcher{
-					Warn: func(path string) {
-						cmd.PrintErrf("Warning: replacing download output %q\n", path)
-					},
-					Progress: func(received, total int64) {
-						if total < 0 {
-							cmd.PrintErrf("Download progress: %d bytes\n", received)
-						} else if received < total {
-							cmd.PrintErrf("Download progress: %d/%d bytes\n", received, total)
-						}
-					},
+			fetcher := downloads.Fetcher{
+				Warn: func(path string) {
+					cmd.PrintErrf("Warning: replacing download output %q\n", path)
 				},
+				Progress: func(received, total int64) {
+					switch {
+					case total < 0:
+						cmd.PrintErrf("Download progress: %d bytes\n", received)
+					case received < total:
+						cmd.PrintErrf("Download progress: %d/%d bytes\n", received, total)
+					}
+				},
+			}
+			return service.PullProject(cmd.Context(), adapter, project, service.PullOptions{
+				Fetcher: fetcher,
 				ImageResult: func(result service.ImagePullResult) {
 					printImagePullResult(cmd, result)
 				},
 				DownloadResult: func(name string, result downloads.Result, err error) {
-					printDownloadResult(cmd, name, result, project.Downloads[name].ExtractTo != nil, err)
+					extractionConfigured := project.Downloads[name].ExtractTo != nil
+					printDownloadResult(cmd, name, result, extractionConfigured, err)
 				},
 			})
 		},
@@ -60,7 +63,7 @@ func printImagePullResult(cmd *cobra.Command, result service.ImagePullResult) {
 	fmt.Fprintf(cmd.OutOrStdout(), "Image %q (%s): %s\n", result.Reference, strings.Join(users, " / "), status)
 }
 
-func printDownloadResult(cmd *cobra.Command, name string, result downloads.Result, extract bool, err error) {
+func printDownloadResult(cmd *cobra.Command, name string, result downloads.Result, extractionConfigured bool, err error) {
 	if err != nil {
 		fmt.Fprintf(cmd.OutOrStdout(), "Download %q: failed\n", name)
 		return
@@ -71,7 +74,7 @@ func printDownloadResult(cmd *cobra.Command, name string, result downloads.Resul
 	}
 	if result.Extracted {
 		status += ", extracted"
-	} else if extract {
+	} else if extractionConfigured {
 		status += ", extraction already present"
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "Download %q: %s (%q)\n", name, status, result.Path)

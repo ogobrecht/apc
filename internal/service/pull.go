@@ -21,8 +21,8 @@ type PullOptions struct {
 // project. It reports results synchronously and joins all failures.
 func PullProject(ctx context.Context, adapter ImagePodman, project *config.Project, options PullOptions) error {
 	images, imageErr := PullImages(ctx, adapter, project)
-	for _, image := range images {
-		if options.ImageResult != nil {
+	if options.ImageResult != nil {
+		for _, image := range images {
 			options.ImageResult(image)
 		}
 	}

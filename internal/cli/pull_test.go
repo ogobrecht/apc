@@ -34,12 +34,16 @@ func TestPullProject(t *testing.T) {
 		}
 		return string(data)
 	}
-	assertOutput := func(output string, fragments ...string) {
+	assertOutputOrder := func(output string, fragments ...string) {
 		t.Helper()
+		remaining := output
 		for _, fragment := range fragments {
-			if !strings.Contains(output, fragment) {
-				t.Errorf("output = %q, want %q", output, fragment)
+			_, rest, found := strings.Cut(remaining, fragment)
+			if !found {
+				t.Errorf("output = %q, want fragments in order %q", output, fragments)
+				return
 			}
+			remaining = rest
 		}
 	}
 	const selected = "project/selected.toml"
@@ -66,7 +70,6 @@ esac
 	write("apc.toml", "[unterminated", 0o600)
 	write(selected, "version = 99\n[pod]\nname = 'demo'\n[services.web]\nimage = 'example.org/a:latest'\n", 0o600)
 	run := func() (string, string, error) {
-		t.Helper()
 		var stdout, stderr bytes.Buffer
 		cmd := cli.NewRootCommand("dev")
 		cmd.SetArgs([]string{"pull", "--config", selected})
@@ -120,9 +123,12 @@ target = './output/notes.txt'
 	if err != nil {
 		t.Fatalf("initial pull failed: %v (%s)", err, stderr)
 	}
-	assertOutput(stdout, `Image "example.org/a:latest" (services: web / clients: shell): pulled`,
-		`Image "example.org/z:1" (clients: tool): pulled`, `Download "assets": fetched, extracted`,
-		`Download "notes": fetched`)
+	assertOutputOrder(stdout,
+		`Image "example.org/a:latest" (services: web / clients: shell): pulled`,
+		`Image "example.org/z:1" (clients: tool): pulled`,
+		`Download "assets": fetched, extracted`,
+		`Download "notes": fetched`,
+	)
 	if got := read("project/assets/item.txt"); got != "archive contents" {
 		t.Errorf("extracted contents = %q", got)
 	}
@@ -139,9 +145,13 @@ target = './output/notes.txt'
 	if err == nil {
 		t.Fatal("pull with mixed results succeeded")
 	}
-	assertOutput(stdout, `Image "example.org/a:latest" (services: web / clients: shell): failed`,
-		`Image "example.org/z:1" (clients: tool): pulled`, `Download "assets": failed`, `Download "notes": fetched`)
-	assertOutput(stderr, "fixture registry failure", `download "assets"`, "source")
+	assertOutputOrder(stdout,
+		`Image "example.org/a:latest" (services: web / clients: shell): failed`,
+		`Image "example.org/z:1" (clients: tool): pulled`,
+		`Download "assets": failed`,
+		`Download "notes": fetched`,
+	)
+	assertOutputOrder(stderr, "fixture registry failure", `download "assets"`, "source")
 	if _, err := os.Stat("project/assets"); !os.IsNotExist(err) {
 		t.Errorf("extraction ran after failed refresh, destination stat error = %v", err)
 	}
@@ -156,8 +166,8 @@ target = './output/notes.txt'
 	if err != nil {
 		t.Fatalf("retry failed: %v (%s)", err, stderr)
 	}
-	assertOutput(stdout, `Download "assets": fetched, extracted`, `Download "notes": already present`)
-	assertOutput(stderr, "Warning: replacing download output", "assets.zip")
+	assertOutputOrder(stdout, `Download "assets": fetched, extracted`, `Download "notes": already present`)
+	assertOutputOrder(stderr, "Warning: replacing download output", "assets.zip")
 	if got := read("project/output/notes.txt"); got != "notes" {
 		t.Errorf("download without fetch_always was refreshed: %q", got)
 	}
