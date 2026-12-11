@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/ogobrecht/apc/internal/config"
+	"github.com/ogobrecht/apc/internal/podman"
 	"github.com/spf13/cobra"
 )
 
@@ -45,7 +46,7 @@ func NewRootCommand(version string) *cobra.Command {
 		_, err := loadProject(cmd)
 		return err
 	}
-	root.AddCommand(validate)
+	root.AddCommand(validate, newInspectCommand(loadProject, podman.CLI{}))
 
 	defaultHelp := root.HelpFunc()
 	root.SetHelpFunc(func(cmd *cobra.Command, args []string) {

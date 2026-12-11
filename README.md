@@ -22,3 +22,7 @@ Use `apc validate --config path/to/project.toml` to select a file explicitly.
 Validation requires neither Podman nor project state. The generated JSON
 mirrors the TOML, including environment values and relative paths. See the
 [configuration reference](docs/configuration.md) for the v1 schema.
+
+Run `apc inspect --pod` to print the Podman inspection JSON for an existing
+project pod. APC validates the configuration and checks the pod's ownership
+labels against the saved project identity before printing the JSON.

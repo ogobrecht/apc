@@ -51,6 +51,13 @@ restrictions on environment, command, and mount values.
 | Infra identity | Pod `InfraContainerID` matches a member's `Id` and the inspected infra container's `Id`. That container also reports `IsInfra: true` and inherits some pod labels. The pod's reported infra ID establishes which member is the infra container. |
 | Published ports | Pod `InfraConfig.PortBindings` maps container port/protocol to a list of `HostIp` and string `HostPort` values. Omitted TCP and explicit `/tcp` produced equal mappings after reversing the order of the publish flags. A changed host port was visible. An omitted host IP was represented by an empty string, while an explicit loopback IP was preserved. The infra container's `HostConfig.PortBindings` matched the pod. A service's `HostConfig.PortBindings` was empty even though its `NetworkSettings.Ports` repeated the pod's mappings. |
 
+The CLI test for issue #14 replays the baseline pod object from this capture
+through a Podman subprocess fixture and seeds the project with the matching
+identity. It checks that APC emits the entire fixture object, including fields
+it does not use for verification. The test also exercises a single-result array
+and ownership and state failures. To run it on Linux, use
+`go test ./internal/cli -run '^TestInspectPod$'`.
+
 ## Service settings
 
 Container case names below are suffixes after `apc-inspect-fixture-`.
