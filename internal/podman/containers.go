@@ -28,11 +28,8 @@ func (cli CLI) InspectContainer(ctx context.Context, name string) (ContainerInsp
 	if err != nil {
 		return ContainerInspection{}, cli.diagnoseContainerInspectError(ctx, name, err)
 	}
-	object, err := inspectionObject(output, "container")
 	var container ContainerInspection
-	if err == nil {
-		err = json.Unmarshal(object, &container)
-	}
+	object, err := decodeInspection(output, "container", &container)
 	if err != nil {
 		return ContainerInspection{}, fmt.Errorf("decode container inspection for %q: %w", name, err)
 	}
@@ -51,8 +48,8 @@ func (cli CLI) diagnoseContainerInspectError(ctx context.Context, name string, i
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("inspect container %q: %w", name, err)
 	}
-	// Podman documents exit 1 for an absent container.
-	if errors.As(existsErr, &exitErr) && exitErr.ExitCode() == 1 {
+	var existsExitErr *exec.ExitError
+	if errors.As(existsErr, &existsExitErr) && existsExitErr.ExitCode() == inspectionTargetMissingExitCode {
 		return fmt.Errorf("%q: %w", name, ErrContainerMissing)
 	}
 	return inspectErr

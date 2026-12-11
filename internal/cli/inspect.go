@@ -20,24 +20,29 @@ func newInspectCommand(loadProject func(*cobra.Command) (*config.Project, error)
 			if err != nil {
 				return err
 			}
-			var data any
-			if podOnly {
-				data, err = service.InspectProjectPod(cmd.Context(), adapter, project)
-			} else {
-				var skipped []string
-				data, skipped, err = service.InspectProjectServices(cmd.Context(), adapter, project, args)
-				for _, name := range skipped {
-					cmd.PrintErrf("Skipping service %q: container is missing\n", name)
-				}
-			}
-			if err != nil {
-				return err
-			}
 			output := json.NewEncoder(cmd.OutOrStdout())
 			output.SetIndent("", "  ")
 			output.SetEscapeHTML(false)
-			if err := output.Encode(data); err != nil {
-				return fmt.Errorf("write inspection JSON: %w", err)
+
+			var writeErr error
+			if podOnly {
+				pod, err := service.InspectProjectPod(cmd.Context(), adapter, project)
+				if err != nil {
+					return err
+				}
+				writeErr = output.Encode(pod)
+			} else {
+				objects, skipped, err := service.InspectProjectServices(cmd.Context(), adapter, project, args)
+				for _, name := range skipped {
+					cmd.PrintErrf("Skipping service %q: container is missing\n", name)
+				}
+				if err != nil {
+					return err
+				}
+				writeErr = output.Encode(objects)
+			}
+			if writeErr != nil {
+				return fmt.Errorf("write inspection JSON: %w", writeErr)
 			}
 			return nil
 		},

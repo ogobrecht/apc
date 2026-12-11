@@ -17,14 +17,14 @@ type PodInspector interface {
 }
 
 type verifiedPod struct {
-	pod       podman.PodInspection
-	projectID string
+	inspection podman.PodInspection
+	projectID  string
 }
 
 // InspectProjectPod returns the original inspection object after checking project ownership.
 func InspectProjectPod(ctx context.Context, adapter PodInspector, project *config.Project) (json.RawMessage, error) {
 	pod, err := verifyProjectPod(ctx, adapter, project)
-	return pod.pod.JSON, err
+	return pod.inspection.JSON, err
 }
 
 func verifyProjectPod(ctx context.Context, adapter PodInspector, project *config.Project) (verifiedPod, error) {
@@ -43,5 +43,5 @@ func verifyProjectPod(ctx context.Context, adapter PodInspector, project *config
 	if pod.Name != name || pod.Labels["managed_by"] != "apc" || pod.Labels["apc.project_id"] != state.ID {
 		return verifiedPod{}, fmt.Errorf("pod %q has an ownership conflict: expected the project pod name and matching managed_by and apc.project_id labels", name)
 	}
-	return verifiedPod{pod: pod, projectID: state.ID}, nil
+	return verifiedPod{inspection: pod, projectID: state.ID}, nil
 }

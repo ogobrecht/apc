@@ -48,7 +48,10 @@ func TestInspectServices(t *testing.T) {
 		Containers []json.RawMessage
 	}
 	if err := json.Unmarshal(capture, &fixture); err != nil {
-		t.Fatal(err)
+		t.Fatalf("load service inspection capture: %v", err)
+	}
+	if len(fixture.Pods) == 0 {
+		t.Fatal("service inspection capture contains no pods")
 	}
 	containers := make(map[string]string)
 	for _, raw := range fixture.Containers {
@@ -89,7 +92,7 @@ func TestInspectServices(t *testing.T) {
 			want: []string{"base"}, wantCalls: podCall + containerCall("inspect", "base"),
 		},
 		{
-			name: "explicit selection", services: []string{"alias", "base", "broken"}, args: []string{"base", "alias"},
+			name: "explicit selection accepts an object and single-result array", services: []string{"alias", "base", "broken"}, args: []string{"base", "alias"},
 			overrides: map[string]string{"alias": containers["alias"]},
 			want:      []string{"base", "alias"}, wantCalls: podCall + containerCall("inspect", "base") + containerCall("inspect", "alias"),
 		},

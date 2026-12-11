@@ -20,7 +20,7 @@ type ServiceInspector interface {
 
 // InspectProjectServices verifies the selected Services and returns their original
 // inspection objects. Skipped names are returned for implicit selection, even on failure.
-func InspectProjectServices(ctx context.Context, adapter ServiceInspector, project *config.Project, names []string) (objects []json.RawMessage, skipped []string, err error) {
+func InspectProjectServices(ctx context.Context, adapter ServiceInspector, project *config.Project, names []string) ([]json.RawMessage, []string, error) {
 	explicit := len(names) != 0
 	if explicit {
 		var unknown []string
@@ -40,6 +40,7 @@ func InspectProjectServices(ctx context.Context, adapter ServiceInspector, proje
 	if err != nil {
 		return nil, nil, err
 	}
+	var objects []json.RawMessage
 	var missing []string
 	var failures []error
 	for _, name := range names {
@@ -47,7 +48,7 @@ func InspectProjectServices(ctx context.Context, adapter ServiceInspector, proje
 			failures = append(failures, err)
 			break
 		}
-		container, err := pod.lookupService(ctx, adapter, name)
+		container, err := pod.inspectService(ctx, adapter, name)
 		switch {
 		case errors.Is(err, podman.ErrContainerMissing):
 			missing = append(missing, name)
@@ -57,15 +58,15 @@ func InspectProjectServices(ctx context.Context, adapter ServiceInspector, proje
 			objects = append(objects, container.JSON)
 		}
 	}
-	if explicit {
-		if len(missing) != 0 {
-			failures = append(failures, fmt.Errorf("missing service containers: %q", missing))
-		}
-	} else {
+	var skipped []string
+	switch {
+	case !explicit:
 		skipped = missing
 		if len(missing) == len(names) {
 			failures = append(failures, errors.New("no configured service containers exist"))
 		}
+	case len(missing) != 0:
+		failures = append(failures, fmt.Errorf("missing service containers: %q", missing))
 	}
 	if err := errors.Join(failures...); err != nil {
 		return nil, skipped, err
@@ -73,10 +74,8 @@ func InspectProjectServices(ctx context.Context, adapter ServiceInspector, proje
 	return objects, skipped, nil
 }
 
-// lookupService checks the expected container of a configured Service against
-// the verified pod snapshot and returns the observation, including its Podman ID.
-func (p verifiedPod) lookupService(ctx context.Context, adapter ServiceInspector, name string) (podman.ContainerInspection, error) {
-	expectedName := p.pod.Name + "-" + name
+func (p verifiedPod) inspectService(ctx context.Context, adapter ServiceInspector, name string) (podman.ContainerInspection, error) {
+	expectedName := p.inspection.Name + "-" + name
 	container, err := adapter.InspectContainer(ctx, expectedName)
 	if err != nil {
 		return podman.ContainerInspection{}, fmt.Errorf("inspect service %q: %w", name, err)
@@ -86,10 +85,18 @@ func (p verifiedPod) lookupService(ctx context.Context, adapter ServiceInspector
 		labels["apc.project_id"] != p.projectID || labels["apc.role"] != "service" || labels["apc.name"] != name {
 		return podman.ContainerInspection{}, fmt.Errorf("service %q container %q has an ownership conflict: expected the container name and matching APC service labels", name, expectedName)
 	}
-	if p.pod.ID == "" || container.PodID != p.pod.ID || container.ID == "" ||
-		container.ID == p.pod.InfraContainerID ||
-		!slices.Contains(p.pod.Containers, podman.PodContainer{ID: container.ID}) {
-		return podman.ContainerInspection{}, fmt.Errorf("service %q container %q has an ownership conflict: membership in verified pod %q could not be established", name, expectedName, p.pod.Name)
+	if !p.hasServiceMember(container) {
+		return podman.ContainerInspection{}, fmt.Errorf("service %q container %q has an ownership conflict: membership in verified pod %q could not be established", name, expectedName, p.inspection.Name)
 	}
 	return container, nil
+}
+
+func (p verifiedPod) hasServiceMember(container podman.ContainerInspection) bool {
+	pod := p.inspection
+	if pod.ID == "" || container.PodID != pod.ID || container.ID == "" || container.ID == pod.InfraContainerID {
+		return false
+	}
+	return slices.ContainsFunc(pod.Containers, func(member podman.PodContainer) bool {
+		return member.ID == container.ID
+	})
 }
