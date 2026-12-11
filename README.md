@@ -23,6 +23,21 @@ Validation requires neither Podman nor project state. The generated JSON
 mirrors the TOML, including environment values and relative paths. See the
 [configuration reference](docs/configuration.md) for the v1 schema.
 
+Run `apc pull` to fetch all Service and Client images and process all
+configured Downloads. Use `apc pull --config path/to/project.toml` to select
+a file explicitly. APC asks Podman to refresh each distinct image reference
+on every run. Recreate existing containers when you want them to use the
+updated images.
+
+APC fetches missing download targets and refreshes existing targets marked
+`fetch_always = true` when it can verify ownership and replace them safely.
+It also processes configured archive extractions, including retrying a
+failed or missing extraction. APC reports each image and download result,
+continues after individual failures, and exits nonzero if any fail. Service
+bind-mount sources can be created after pulling. See the [download
+workflow](docs/implementation.md#downloads-and-pull) for ownership and
+recovery details.
+
 Run `apc inspect` to print an indented JSON array of the project's Service
 containers, or pass names with `apc inspect web db` to inspect a selection.
 APC verifies each container's ownership and membership in the project pod.

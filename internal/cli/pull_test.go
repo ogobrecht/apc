@@ -1,0 +1,168 @@
+package cli_test
+
+import (
+	"archive/zip"
+	"bytes"
+	"os"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/ogobrecht/apc/internal/cli"
+)
+
+func TestPullProject(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Podman fixture executable requires a POSIX shell")
+	}
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := os.Mkdir("project", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(path, contents string, mode os.FileMode) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(contents), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(path string) string {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	assertOutput := func(output string, fragments ...string) {
+		t.Helper()
+		for _, fragment := range fragments {
+			if !strings.Contains(output, fragment) {
+				t.Errorf("output = %q, want %q", output, fragment)
+			}
+		}
+	}
+	const selected = "project/selected.toml"
+	const calls = "podman-calls"
+	write("podman", `#!/bin/sh
+printf '%s\n' "$*" >> podman-calls
+if [ "$#" != 4 ] || [ "$1:$2:$3" != pull:--policy=always:-- ] || [ ! -f project/apc.json ]; then
+    printf 'unexpected Podman call or missing JSON export\n' >&2
+    exit 125
+fi
+case "$4" in
+    example.org/a:latest)
+        if [ "${APC_PULL_FAIL:-}" = 1 ]; then
+            printf 'fixture registry failure\n' >&2
+            exit 125
+        fi
+        ;;
+    example.org/z:1) ;;
+    *) exit 125 ;;
+esac
+`, 0o700)
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("APC_PULL_FAIL", "0")
+	write("apc.toml", "[unterminated", 0o600)
+	write(selected, "version = 99\n[pod]\nname = 'demo'\n[services.web]\nimage = 'example.org/a:latest'\n", 0o600)
+	run := func() (string, string, error) {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		cmd := cli.NewRootCommand("dev")
+		cmd.SetArgs([]string{"pull", "--config", selected})
+		cmd.SetOut(&stdout)
+		cmd.SetErr(&stderr)
+		err := cmd.ExecuteContext(t.Context())
+		return stdout.String(), stderr.String(), err
+	}
+	if _, stderr, err := run(); err == nil || !strings.Contains(stderr, "validate configuration") {
+		t.Fatalf("invalid config gave error %v and stderr %q", err, stderr)
+	}
+	if _, err := os.Stat(calls); !os.IsNotExist(err) {
+		t.Fatalf("Podman called before validation, call log stat error = %v", err)
+	}
+
+	write(selected, `version = 1
+[pod]
+name = 'demo'
+[services.web]
+image = 'example.org/a:latest'
+volumes = ['./missing-bind:/work']
+[clients.shell]
+image = 'example.org/a:latest'
+[clients.tool]
+image = 'example.org/z:1'
+[downloads.assets]
+source = './assets.zip'
+target = './output/assets.zip'
+extract_to = './assets'
+fetch_always = true
+[downloads.notes]
+source = './notes.txt'
+target = './output/notes.txt'
+`, 0o600)
+	var archive bytes.Buffer
+	writer := zip.NewWriter(&archive)
+	entry, err := writer.Create("assets/item.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := entry.Write([]byte("archive contents")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	write("project/assets.zip", archive.String(), 0o600)
+	write("project/notes.txt", "notes", 0o600)
+
+	stdout, stderr, err := run()
+	if err != nil {
+		t.Fatalf("initial pull failed: %v (%s)", err, stderr)
+	}
+	assertOutput(stdout, `Image "example.org/a:latest" (services: web / clients: shell): pulled`,
+		`Image "example.org/z:1" (clients: tool): pulled`, `Download "assets": fetched, extracted`,
+		`Download "notes": fetched`)
+	if got := read("project/assets/item.txt"); got != "archive contents" {
+		t.Errorf("extracted contents = %q", got)
+	}
+
+	// A failed refresh must not extract the previous archive, even when the
+	// extraction destination is missing.
+	for _, path := range []string{"project/assets/item.txt", "project/assets", "project/assets.zip", "project/output/notes.txt"} {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("APC_PULL_FAIL", "1")
+	stdout, stderr, err = run()
+	if err == nil {
+		t.Fatal("pull with mixed results succeeded")
+	}
+	assertOutput(stdout, `Image "example.org/a:latest" (services: web / clients: shell): failed`,
+		`Image "example.org/z:1" (clients: tool): pulled`, `Download "assets": failed`, `Download "notes": fetched`)
+	assertOutput(stderr, "fixture registry failure", `download "assets"`, "source")
+	if _, err := os.Stat("project/assets"); !os.IsNotExist(err) {
+		t.Errorf("extraction ran after failed refresh, destination stat error = %v", err)
+	}
+	if got := read("project/output/notes.txt"); got != "notes" {
+		t.Errorf("later download contents = %q", got)
+	}
+
+	write("project/assets.zip", archive.String(), 0o600)
+	write("project/notes.txt", "source changed", 0o600)
+	t.Setenv("APC_PULL_FAIL", "0")
+	stdout, stderr, err = run()
+	if err != nil {
+		t.Fatalf("retry failed: %v (%s)", err, stderr)
+	}
+	assertOutput(stdout, `Download "assets": fetched, extracted`, `Download "notes": already present`)
+	assertOutput(stderr, "Warning: replacing download output", "assets.zip")
+	if got := read("project/output/notes.txt"); got != "notes" {
+		t.Errorf("download without fetch_always was refreshed: %q", got)
+	}
+	const pulls = "pull --policy=always -- example.org/a:latest\npull --policy=always -- example.org/z:1\n"
+	if got := read(calls); got != strings.Repeat(pulls, 3) {
+		t.Errorf("Podman calls = %q, want only the two distinct image pulls per invocation", got)
+	}
+}
