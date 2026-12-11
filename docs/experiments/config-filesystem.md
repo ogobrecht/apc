@@ -338,3 +338,11 @@ The project state suite passed five runs without skips on each of Linux overlay,
 
 - Run the full state suite on native macOS APFS and Windows NTFS and record the results. Use the Windows sharing tests to verify replacement with an open reader and preservation of the old snapshot on a sharing failure.
 - Run the share probe from each side of the actual Podman machine shares. Record contention, cancellation, owner exit, and interrupted publication with the holder or writer running first on the host and then in the guest. Keep state writers on one side of the boundary until the share passes both directions. The tested Linux QEMU VirtioFS setup failed this requirement.
+
+## Download publication verification
+
+Run the download package tests with temporary project directories on the volume under test. On Linux, build the test binary once with `go test -c -o /tmp/apc-downloads.test ./internal/downloads`, then run it with `TMPDIR` set to a writable directory on that volume. On Windows, use `TEMP` to select the volume. Keep the executable on a volume that permits execution.
+
+`TestDownloadRecoveryAfterProcessExit` exits a separate writer after recording its intent and again in a separate run immediately after publishing. For first publication, recovery must remove the staged name when both names identify the same file. For refresh, recovery must advance the generation when rename has consumed the stage, including when both generations have identical bytes. Before publication, recovery must keep an existing target and its generation or fetch again if there was no target. The conflict tests substitute byte-identical files, edit bytes while restoring the original modification time, and change paths. They check that recovery preserves unexpected content.
+
+The suite passed five runs each on Linux arm64 with Go 1.27.4 on overlay, tmpfs, and the workspace VirtioFS mount. The VirtioFS run used one Linux guest for all writers. The macOS arm64 and Windows amd64 test binaries cross-compiled. Native APFS, NTFS, and Podman machine share verification remain open. The tests cover process exit and recovery.

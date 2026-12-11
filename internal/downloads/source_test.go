@@ -1,0 +1,139 @@
+package downloads
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {
+	return f(request)
+}
+
+func TestRemoteFetchAndSafeRetry(t *testing.T) {
+	for _, scheme := range []string{"http", "https"} {
+		t.Run(scheme, func(t *testing.T) {
+			dir := physicalTempDir(t)
+			project := testProject(dir, scheme+"://example.test/archive", true)
+			target := filepath.Join(dir, "output")
+			var (
+				body   = "original"
+				length = int64(len(body))
+				status = http.StatusOK
+				warned bool
+				total  int64
+			)
+			fetcher := Fetcher{
+				Client: &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+					if request.Method != http.MethodGet || request.URL.String() != scheme+"://example.test/archive" {
+						t.Fatalf("unexpected request %s %s", request.Method, request.URL)
+					}
+					return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), ContentLength: length}, nil
+				})},
+				Warn: func(path string) {
+					if path != target {
+						t.Fatalf("warning for %q, want %q", path, target)
+					}
+					checkFile(t, path, "original")
+					warned = true
+				},
+				Progress: func(received, expected int64) {
+					if expected != length {
+						t.Fatalf("reported length %d, want %d", expected, length)
+					}
+					total = received
+				},
+			}
+			if _, err := fetcher.Fetch(t.Context(), project, "archive", ExplicitPull); err != nil {
+				t.Fatal(err)
+			}
+			if warned || total != length {
+				t.Fatalf("initial transfer warned=%t received=%d", warned, total)
+			}
+			body = "broken"
+			if _, err := fetcher.Fetch(t.Context(), project, "archive", ExplicitPull); err == nil {
+				t.Fatal("truncated source was published")
+			}
+			checkFile(t, target, "original")
+			status = http.StatusNotFound
+			if _, err := fetcher.Fetch(t.Context(), project, "archive", ExplicitPull); err == nil {
+				t.Fatal("failed HTTP status was published")
+			}
+			checkFile(t, target, "original")
+			status = http.StatusOK
+			body, length = "retry", -1
+			if _, err := fetcher.Fetch(t.Context(), project, "archive", ExplicitPull); err != nil {
+				t.Fatal(err)
+			}
+			if !warned {
+				t.Fatal("overwrite warning was not reported")
+			}
+			checkFile(t, target, "retry")
+		})
+	}
+}
+
+func TestCancelTransferLeavesNoPartialTarget(t *testing.T) {
+	dir := physicalTempDir(t)
+	project := testProject(dir, "https://example.test/slow", true)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	fetcher := Fetcher{
+		Client: &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK, ContentLength: -1,
+				Body: io.NopCloser(io.MultiReader(strings.NewReader("partial"), waitForCancellation{request.Context()})),
+			}, nil
+		})},
+		Progress: func(_, _ int64) { cancel() },
+	}
+	if _, err := fetcher.Fetch(ctx, project, "archive", ExplicitPull); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled fetch = %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "output")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("partial target was published: %v", err)
+	}
+	stages, err := filepath.Glob(filepath.Join(dir, ".apc-download-*"))
+	if err != nil || len(stages) != 0 {
+		t.Fatalf("staging files after cancellation = %v, %v", stages, err)
+	}
+	writeFile(t, filepath.Join(dir, "input"), "retry")
+	if _, err := (Fetcher{}).Fetch(t.Context(), testProject(dir, "input", true), "archive", Startup); err != nil {
+		t.Fatal(err)
+	}
+	checkFile(t, filepath.Join(dir, "output"), "retry")
+}
+
+type waitForCancellation struct{ context.Context }
+
+func (r waitForCancellation) Read([]byte) (int, error) {
+	<-r.Done()
+	return 0, r.Err()
+}
+
+func TestLocalRefreshOpensSourceBeforeReplacement(t *testing.T) {
+	dir := physicalTempDir(t)
+	target := filepath.Join(dir, "output")
+	writeFile(t, filepath.Join(dir, "input"), "original")
+	fetcher := Fetcher{}
+	if _, err := fetcher.Fetch(t.Context(), testProject(dir, "input", true), "archive", ExplicitPull); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fetcher.Fetch(t.Context(), testProject(dir, "missing", true), "archive", ExplicitPull); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing source = %v", err)
+	}
+	checkFile(t, target, "original")
+	fetcher.Warn = func(path string) { checkFile(t, path, "original") }
+	result, err := fetcher.Fetch(t.Context(), testProject(dir, "output", true), "archive", ExplicitPull)
+	if err != nil || !result.Fetched {
+		t.Fatalf("source and target at the same path = %+v, %v", result, err)
+	}
+	checkFile(t, target, "original")
+}

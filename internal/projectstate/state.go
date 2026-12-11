@@ -142,6 +142,16 @@ func (l *Locked) initialize(replace func(*os.Root, string, string) error) (Snaps
 	return snapshot, nil
 }
 
+// Check verifies that the lock and published snapshot still match the
+// baseline before a caller acts on a recorded intent.
+func (l *Locked) Check() error {
+	if err := l.ctx.Err(); err != nil {
+		return err
+	}
+	_, err := l.checkBaseline()
+	return err
+}
+
 // Publish replaces the complete record set while preserving the project ID.
 // It rejects changes to the snapshot observed at lock acquisition or by the
 // last Read, Initialize, or successful Publish. Call Initialize first if the
@@ -153,15 +163,23 @@ func (l *Locked) Publish(records Records) error {
 func (l *Locked) publish(records Records, replace func(*os.Root, string, string) error) error {
 	// Diagnose an invalid current snapshot or displaced lock before staging.
 	// The publication check still uses the baseline that the caller saw.
-	snapshot, current, err := l.readCurrent()
+	snapshot, err := l.checkBaseline()
 	if err != nil {
 		return err
 	}
-	if l.baseline == nil || !l.baseline.sameFileAndBytes(current) {
-		return stateError(filepath.Join(l.dir.Name(), stateFile), errors.New("snapshot changed since it was read"))
-	}
 	snapshot.Records = records
 	return l.write(snapshot, l.baseline, replace)
+}
+
+func (l *Locked) checkBaseline() (Snapshot, error) {
+	snapshot, current, err := l.readCurrent()
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if l.baseline == nil || !l.baseline.sameFileAndBytes(current) {
+		return Snapshot{}, stateError(filepath.Join(l.dir.Name(), stateFile), errors.New("snapshot changed since it was read"))
+	}
+	return snapshot, nil
 }
 
 func (l *Locked) write(snapshot Snapshot, previous *snapshotFile, replace func(*os.Root, string, string) error) error {
