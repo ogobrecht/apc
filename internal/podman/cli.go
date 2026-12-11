@@ -19,13 +19,7 @@ func (cli CLI) run(ctx context.Context, timeout time.Duration, args ...string) (
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	var cmd *exec.Cmd
-	if cli.command == nil {
-		cmd = exec.CommandContext(ctx, "podman", args...)
-	} else {
-		cmd = cli.command(ctx, args...)
-	}
-	cmd.WaitDelay = 2 * time.Second
+	cmd := cli.newCommand(ctx, args...)
 	output, err := cmd.Output()
 	if err == nil {
 		return output, nil
@@ -41,4 +35,15 @@ func (cli CLI) run(ctx context.Context, timeout time.Duration, args ...string) (
 		}
 	}
 	return nil, fmt.Errorf("podman %q: %w", args, err)
+}
+
+func (cli CLI) newCommand(ctx context.Context, args ...string) *exec.Cmd {
+	var cmd *exec.Cmd
+	if cli.command == nil {
+		cmd = exec.CommandContext(ctx, "podman", args...)
+	} else {
+		cmd = cli.command(ctx, args...)
+	}
+	cmd.WaitDelay = 2 * time.Second
+	return cmd
 }

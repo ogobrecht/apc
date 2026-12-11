@@ -21,6 +21,23 @@ type ServiceInspector interface {
 // InspectProjectServices verifies the selected Services and returns their original
 // inspection objects. Skipped names are returned for implicit selection, even on failure.
 func InspectProjectServices(ctx context.Context, adapter ServiceInspector, project *config.Project, names []string) ([]json.RawMessage, []string, error) {
+	selected, skipped, err := selectServices(ctx, adapter, project, names)
+	if err != nil {
+		return nil, skipped, err
+	}
+	objects := make([]json.RawMessage, 0, len(selected))
+	for _, service := range selected {
+		objects = append(objects, service.container.JSON)
+	}
+	return objects, skipped, nil
+}
+
+type verifiedService struct {
+	name      string
+	container podman.ContainerInspection
+}
+
+func selectServices(ctx context.Context, adapter ServiceInspector, project *config.Project, names []string) ([]verifiedService, []string, error) {
 	explicit := len(names) != 0
 	if explicit {
 		var unknown []string
@@ -40,7 +57,7 @@ func InspectProjectServices(ctx context.Context, adapter ServiceInspector, proje
 	if err != nil {
 		return nil, nil, err
 	}
-	var objects []json.RawMessage
+	var selected []verifiedService
 	var missing []string
 	var failures []error
 	for _, name := range names {
@@ -55,7 +72,7 @@ func InspectProjectServices(ctx context.Context, adapter ServiceInspector, proje
 		case err != nil:
 			failures = append(failures, err)
 		default:
-			objects = append(objects, container.JSON)
+			selected = append(selected, verifiedService{name: name, container: container})
 		}
 	}
 	var skipped []string
@@ -71,7 +88,7 @@ func InspectProjectServices(ctx context.Context, adapter ServiceInspector, proje
 	if err := errors.Join(failures...); err != nil {
 		return nil, skipped, err
 	}
-	return objects, skipped, nil
+	return selected, skipped, nil
 }
 
 func (p verifiedPod) inspectService(ctx context.Context, adapter ServiceInspector, name string) (podman.ContainerInspection, error) {

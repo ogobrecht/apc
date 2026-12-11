@@ -46,7 +46,8 @@ func NewRootCommand(version string) *cobra.Command {
 		_, err := loadProject(cmd)
 		return err
 	}
-	root.AddCommand(validate, newInspectCommand(loadProject, podman.CLI{}))
+	backend := podman.CLI{}
+	root.AddCommand(validate, newInspectCommand(loadProject, backend), newLogsCommand(loadProject, backend))
 
 	defaultHelp := root.HelpFunc()
 	root.SetHelpFunc(func(cmd *cobra.Command, args []string) {

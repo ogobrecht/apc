@@ -30,3 +30,12 @@ With no names, APC reports missing containers on stderr and succeeds if at
 least one Service can be inspected and no inspection fails. A named selection
 requires every selected container to exist. Use `apc inspect --pod` to print
 the verified pod's inspection as a JSON object.
+
+Run `apc logs` to read logs from all configured Service containers, or use
+`apc logs web db` to select Services. Use `apc logs -f web` or
+`apc logs --follow web` to keep streaming until the stream ends or you press
+`Ctrl+C`. Each line starts with its Service name. APC colors the prefix on
+terminal output and preserves Podman's stdout and stderr streams. Logs use
+the same container verification and missing-Service rules as inspection. If
+logging fails, APC reports the affected Service and exits unsuccessfully.
+Output already written remains available.
