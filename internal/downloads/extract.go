@@ -1,0 +1,333 @@
+package downloads
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+type extractionPhase int
+
+const (
+	extractionStaged extractionPhase = iota
+	extractionJournaled
+	extractionBackedUp
+	extractionPublished
+	extractionRecorded
+	extractionCleaning
+)
+
+func runExtractionCheckpoint(checkpoint func(extractionPhase) error, phase extractionPhase) error {
+	if checkpoint == nil {
+		return nil
+	}
+	return checkpoint(phase)
+}
+
+func resolveExtractionPath(configDir, target, destination string) (string, error) {
+	if !filepath.IsAbs(destination) {
+		destination = filepath.Join(configDir, destination)
+	}
+	destination, err := filepath.Abs(destination)
+	if err != nil {
+		return "", err
+	}
+	if containsPath(destination, configDir) || containsPath(destination, target) || containsPath(target, destination) {
+		return "", fmt.Errorf("unsafe extraction destination %q: overlaps the project directory or archive", destination)
+	}
+	return destination, nil
+}
+
+func containsPath(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func (f Fetcher) extractLocked(ctx context.Context, x extraction, result *Result) error {
+	snapshot, success, _, err := x.read()
+	if err != nil {
+		return err
+	}
+	archiveParent, err := openParent(result.Path, false)
+	if err != nil {
+		return err
+	}
+	defer archiveParent.Close()
+	archiveName := filepath.Base(result.Path)
+	archive, err := inspect(ctx, archiveParent, archiveName, true)
+	if err != nil {
+		return err
+	}
+	if archive == nil || archive.links != 1 {
+		return errors.New("archive is missing or has hard links")
+	}
+	if err := verifyParent(result.Path, archiveParent); err != nil {
+		return err
+	}
+
+	parent, err := openParent(x.path, true)
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	parentID, err := parentIdentity(parent)
+	if err != nil {
+		return err
+	}
+	destination := filepath.Base(x.path)
+	previous, err := inspectDirectory(parent, destination)
+	if err != nil {
+		return err
+	}
+	unownedEmpty := false
+	if previous != nil {
+		if success.Owner.Name == "" {
+			unownedEmpty, err = directoryEmpty(parent, destination)
+			if err != nil {
+				return err
+			}
+		}
+		owned := success.Owner.Name == x.name && success.Owner.Parent == parentID && success.Directory == previous.ID
+		if !owned && !unownedEmpty {
+			return errors.New("move the existing destination aside or select a different extract_to path because its ownership cannot be verified")
+		}
+		if err := verifyTreeVolume(ctx, parent, destination); err != nil {
+			return err
+		}
+		if owned && !result.Fetched && success.ArchivePath == result.Path &&
+			success.ArchiveGeneration == result.Generation && archive.matches(&success.Archive) {
+			return verifyParent(x.path, parent)
+		}
+	}
+
+	next := extractionIntent{
+		Success: extractionSuccess{
+			Owner:             ownership{Name: x.name, Parent: parentID, Generation: rand.Text()},
+			ArchivePath:       result.Path,
+			ArchiveGeneration: result.Generation,
+			Archive:           archive.fingerprint,
+		},
+		Previous:      previous,
+		PreviousEmpty: unownedEmpty,
+	}
+	staged, err := stageExtraction(ctx, parent, next.stage(), destination, archiveParent, archiveName, archive)
+	if err != nil {
+		return fmt.Errorf("stage archive: %w", err)
+	}
+	next.Stage = *staged
+	next.Success.Directory = staged.ID
+	stagedUnrecorded := true
+	defer func() {
+		if stagedUnrecorded {
+			_ = removeExtractionTree(context.WithoutCancel(ctx), parent, next.stage(), staged)
+		}
+	}()
+	if err := runExtractionCheckpoint(f.extractCheckpoint, extractionStaged); err != nil {
+		return err
+	}
+	if err := verifyParent(result.Path, archiveParent); err != nil {
+		return err
+	}
+	if err := verifyContents(ctx, archiveParent, archiveName, archive); err != nil {
+		return err
+	}
+
+	if snapshot.ID == "" {
+		snapshot, err = x.lock.Initialize()
+		if err != nil {
+			return err
+		}
+	}
+	entries := replacementEntries{destination: previous, stage: staged}
+	if err := x.verify(parent, next, entries); err != nil {
+		return err
+	}
+	if err := setRecord(&snapshot.Recovery, x.key(), next); err != nil {
+		return err
+	}
+	stagedUnrecorded = false
+	if err := x.lock.Publish(snapshot.Records); err != nil {
+		return err
+	}
+	if err := runExtractionCheckpoint(f.extractCheckpoint, extractionJournaled); err != nil {
+		return err
+	}
+	if previous != nil {
+		if f.Warn != nil {
+			f.Warn(x.path)
+		}
+		if unownedEmpty {
+			empty, err := directoryEmpty(parent, destination)
+			if err != nil {
+				return err
+			}
+			if !empty {
+				return errors.New("unowned extraction destination is no longer empty")
+			}
+		}
+		if err := verifyTreeVolume(ctx, parent, destination); err != nil {
+			return err
+		}
+		if err := x.verify(parent, next, entries); err != nil {
+			return err
+		}
+		if err := renameDirectory(parent, destination, parent, next.backup()); err != nil {
+			return fmt.Errorf("back up extraction destination: %w", err)
+		}
+		entries.destination, entries.backup = nil, previous
+		if err := runExtractionCheckpoint(f.extractCheckpoint, extractionBackedUp); err != nil {
+			return err
+		}
+	}
+	if err := x.verify(parent, next, entries); err != nil {
+		return err
+	}
+	if err := renameDirectory(parent, next.stage(), parent, destination); err != nil {
+		return fmt.Errorf("publish extraction: %w", err)
+	}
+	if err := runExtractionCheckpoint(f.extractCheckpoint, extractionPublished); err != nil {
+		return err
+	}
+	if err := x.finish(ctx, &snapshot.Records, parent, next, false, true, f.extractCheckpoint); err != nil {
+		return err
+	}
+	result.Extracted = true
+	return nil
+}
+
+func stageExtraction(ctx context.Context, parent *os.Root, stageName, wrapper string, archiveParent *os.Root, archiveName string, expected *entry) (*directoryStamp, error) {
+	archive, err := archiveParent.OpenFile(archiveName, os.O_RDONLY|nonblock, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer archive.Close()
+	info, err := archive.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !sameEntry(expected.info, info) {
+		return nil, errors.New("archive changed before extraction")
+	}
+	workName := stageName + "-work"
+	if err := parent.Mkdir(workName, 0o700); err != nil {
+		return nil, err
+	}
+	work, err := openChild(parent, workName, false)
+	if err != nil {
+		return nil, err
+	}
+	created, err := parentIdentity(work)
+	if err != nil {
+		work.Close()
+		return nil, err
+	}
+	defer func() {
+		work.Close()
+		if current, err := inspectDirectory(parent, workName); err == nil && current != nil && current.ID == created {
+			_ = removeExtractionTree(context.WithoutCancel(ctx), parent, workName, current)
+		}
+	}()
+	if err := expandArchive(ctx, archive, info.Size(), work); err != nil {
+		return nil, err
+	}
+	names, err := fs.ReadDir(work.FS(), ".")
+	if err != nil {
+		return nil, err
+	}
+	from, name := parent, workName
+	if len(names) == 1 && names[0].Name() == wrapper && names[0].IsDir() {
+		from, name = work, wrapper
+	} else {
+		if err := work.Chmod(".", 0o755); err != nil {
+			return nil, err
+		}
+		work.Close()
+	}
+	payload, err := inspectDirectory(from, name)
+	if err != nil {
+		return nil, err
+	}
+	if payload == nil || (from == parent && payload.ID != created) {
+		return nil, errors.New("extraction work directory changed")
+	}
+	if err := renameDirectory(from, name, parent, stageName); err != nil {
+		return nil, err
+	}
+	current, err := inspectDirectory(parent, stageName)
+	if err != nil {
+		return nil, err
+	}
+	if !current.matches(payload) {
+		return nil, errors.New("staged extraction changed")
+	}
+	return current, nil
+}
+
+func removeExtractionTree(ctx context.Context, parent *os.Root, name string, expected *directoryStamp) error {
+	if err := verifyTreeVolume(ctx, parent, name); err != nil {
+		return err
+	}
+	current, err := inspectDirectory(parent, name)
+	if err != nil {
+		return err
+	}
+	if !current.matches(expected) {
+		return fmt.Errorf("directory %q changed before cleanup", name)
+	}
+	return parent.RemoveAll(name)
+}
+
+// verifyTreeVolume refuses to walk or remove directories mounted from
+// elsewhere. WalkDir does not follow symlinks in a managed tree.
+func verifyTreeVolume(ctx context.Context, parent *os.Root, name string) error {
+	volume, err := volumeAt(parent, ".")
+	if err != nil {
+		return err
+	}
+	root, err := openChild(parent, name, false)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return fs.WalkDir(root.FS(), ".", func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil || !entry.IsDir() {
+			return err
+		}
+		value, err := volumeAt(root, path)
+		if err != nil {
+			return err
+		}
+		if value != volume {
+			return fmt.Errorf("extraction directory %q crosses a filesystem mount", filepath.Join(name, path))
+		}
+		return nil
+	})
+}
+
+func volumeAt(root *os.Root, path string) (string, error) {
+	file, err := root.OpenFile(path, os.O_RDONLY|nonblock, 0)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("path %q changed: expected a directory", path)
+	}
+	return directoryVolume(file, info)
+}
+
+func extractionError(name, path string, err error) error {
+	return fmt.Errorf("download %q extraction destination %q: %w", name, path, err)
+}
