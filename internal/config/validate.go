@@ -250,7 +250,8 @@ func validMountOptions(options string) bool {
 	return true
 }
 
-func downloadSource(dir, source string) (string, error) {
+// ResolveDownloadSource classifies an HTTP(S) URL or resolves a local source path.
+func ResolveDownloadSource(dir, source string) (string, error) {
 	if source == "" || strings.ContainsRune(source, 0) {
 		return "", fmt.Errorf("expected a local path or HTTP(S) URL")
 	}

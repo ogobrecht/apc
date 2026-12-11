@@ -1,0 +1,300 @@
+// Package downloads fetches project files and recovers interrupted publications.
+package downloads
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+
+	"github.com/ogobrecht/apc/internal/config"
+	"github.com/ogobrecht/apc/internal/projectstate"
+)
+
+// Mode selects how an existing download target is handled.
+type Mode int
+
+const (
+	// Startup fetches missing files and recovers interrupted publications.
+	Startup Mode = iota
+	// ExplicitPull also refreshes existing owned targets marked fetch_always.
+	ExplicitPull
+)
+
+// Result describes a completed fetch or a skipped existing target.
+type Result struct {
+	Path    string
+	Fetched bool
+	// Generation changes on each publication, including a byte-identical
+	// refresh. It is empty for an existing target without matching ownership.
+	// It tracks APC publications. Callers must account for edits separately.
+	Generation string
+}
+
+// Fetcher downloads one configured file at a time. Callbacks run synchronously
+// under the project state lock and must not reenter the fetcher.
+type Fetcher struct {
+	Client   *http.Client                // Defaults to a standard HTTP client.
+	Warn     func(path string)           // Called before overwriting an existing file.
+	Progress func(received, total int64) // Total is -1 when the server omits it.
+
+	checkpoint func(published bool) error
+}
+
+// Fetch recovers and fetches the named download from a validated project.
+// An interrupted or failed transfer can be retried from the beginning.
+func (f Fetcher) Fetch(ctx context.Context, project *config.Project, name string, mode Mode) (result Result, err error) {
+	download, ok := project.Downloads[name]
+	if !ok {
+		return Result{}, fmt.Errorf("unknown download %q", name)
+	}
+	path := download.Target
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(project.Directory, path)
+	}
+	path, err = filepath.Abs(path)
+	if err != nil {
+		return Result{}, fmt.Errorf("resolve download %q target: %w", name, err)
+	}
+	if path == filepath.Dir(path) {
+		return Result{}, fmt.Errorf("download %q target %q must be a file path", name, path)
+	}
+	err = projectstate.WithLock(ctx, project.Directory, func(lock *projectstate.Locked) error {
+		var err error
+		result, err = f.fetchLocked(ctx, lock, project.Directory, name, path, download, mode)
+		return err
+	})
+	if err != nil {
+		return Result{}, fmt.Errorf("download %q target %q: %w", name, path, err)
+	}
+	return result, nil
+}
+
+func (f Fetcher) fetchLocked(ctx context.Context, lock *projectstate.Locked, configDir, name, path string, download config.Download, mode Mode) (Result, error) {
+	snapshot, err := lock.Read()
+	if err != nil && !errors.Is(err, projectstate.ErrMissing) {
+		return Result{}, err
+	}
+	key := "download.target:" + path
+	owner, pending, err := readRecords(snapshot.Records, key)
+	if err != nil {
+		return Result{}, err
+	}
+	targetName := filepath.Base(path)
+	var dir *os.Root
+	dir, err = openParent(path, false)
+	if err != nil && (!errors.Is(err, os.ErrNotExist) || pending != nil) {
+		return Result{}, fmt.Errorf("open target parent: %w", err)
+	}
+	defer func() {
+		if dir != nil {
+			dir.Close()
+		}
+	}()
+	var target *entry
+	if dir != nil {
+		if pending != nil {
+			if pending.Owner.Name != name {
+				return Result{}, fmt.Errorf("restore download name %q to recover its pending publication", pending.Owner.Name)
+			}
+			if err := resolveIntent(ctx, lock, &snapshot.Records, key, path, dir, *pending, false); err != nil {
+				return Result{}, err
+			}
+			owner, _, err = readRecords(snapshot.Records, key)
+			if err != nil {
+				return Result{}, err
+			}
+		}
+		target, err = inspect(ctx, dir, targetName, false)
+		if err != nil {
+			return Result{}, err
+		}
+	}
+
+	var parent string
+	if target != nil {
+		if target.links != 1 {
+			return Result{}, errors.New("unsafe target: file has hard links")
+		}
+		parent, err = parentIdentity(dir)
+		if err != nil {
+			return Result{}, err
+		}
+		owned := owner.Name == name && owner.Parent == parent
+		if mode != ExplicitPull || !download.FetchAlways {
+			if err := verifyParent(path, dir); err != nil {
+				return Result{}, err
+			}
+			result := Result{Path: path}
+			if owned {
+				result.Generation = owner.Generation
+			}
+			return result, nil
+		}
+		if !owned {
+			return Result{}, errors.New("move or remove the existing target to fetch again because its ownership cannot be verified")
+		}
+		previous, err := inspect(ctx, dir, targetName, true)
+		if err != nil {
+			return Result{}, err
+		}
+		if previous == nil || !sameEntry(target.info, previous.info) || previous.links != 1 {
+			return Result{}, errors.New("target changed before transfer")
+		}
+		target = previous
+	}
+
+	sourcePath, err := config.ResolveDownloadSource(configDir, download.Source)
+	if err != nil {
+		return Result{}, fmt.Errorf("source: %w", err)
+	}
+	transferCtx, cancel := context.WithTimeout(ctx, fetchTimeout)
+	defer cancel()
+	input, err := f.openSource(transferCtx, sourcePath)
+	if err != nil {
+		return Result{}, fmt.Errorf("open source: %w", err)
+	}
+	defer func() {
+		if input.ReadCloser != nil {
+			input.Close()
+		}
+	}()
+	if dir == nil {
+		dir, err = openParent(path, true)
+		if err != nil {
+			return Result{}, fmt.Errorf("create target parent: %w", err)
+		}
+	}
+	if parent == "" {
+		parent, err = parentIdentity(dir)
+		if err != nil {
+			return Result{}, err
+		}
+	}
+	next := intent{Owner: ownership{Name: name, Generation: rand.Text(), Parent: parent}}
+	if target != nil {
+		next.Previous = &target.fingerprint
+	}
+
+	stageName := next.stage()
+	file, err := dir.OpenFile(stageName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return Result{}, fmt.Errorf("create download stage: %w", err)
+	}
+	created, statErr := file.Stat()
+	keepStage := false
+	defer func() {
+		if !keepStage && created != nil {
+			if current, err := dir.Lstat(stageName); err == nil && os.SameFile(created, current) {
+				_ = dir.Remove(stageName)
+			}
+		}
+	}()
+	digest, transferErr := f.transfer(transferCtx, input, file)
+	closeSourceErr := input.Close()
+	input.ReadCloser = nil
+	if err := errors.Join(statErr, transferErr, closeSourceErr, file.Close()); err != nil {
+		return Result{}, fmt.Errorf("stage download: %w", err)
+	}
+	keepStage = true
+	staged, err := inspect(ctx, dir, stageName, false)
+	if err != nil {
+		return Result{}, err
+	}
+	if staged == nil || staged.links != 1 || !os.SameFile(created, staged.info) {
+		return Result{}, errors.New("staged download changed")
+	}
+	staged.SHA256 = digest
+	next.Next = staged.fingerprint
+	keepStage = false
+
+	if snapshot.ID == "" {
+		snapshot, err = lock.Initialize()
+		if err != nil {
+			return Result{}, err
+		}
+	}
+	// Once the journal can reference the stage, recovery owns its cleanup.
+	keepStage = true
+	if err := publishIntent(lock, &snapshot.Records, key, next); err != nil {
+		return Result{}, err
+	}
+	if f.checkpoint != nil {
+		if err := f.checkpoint(false); err != nil {
+			return Result{}, err
+		}
+	}
+	if target != nil && f.Warn != nil {
+		f.Warn(path)
+	}
+	if err := verifyContents(ctx, dir, stageName, staged); err != nil {
+		return Result{}, err
+	}
+	if err := verifyContents(ctx, dir, targetName, target); err != nil {
+		return Result{}, err
+	}
+	if err := verifyMutation(ctx, lock, path, dir, targetName, target, stageName, staged); err != nil {
+		return Result{}, err
+	}
+	if target == nil {
+		// Link publishes the complete file without replacing an occupant
+		// that appeared after the absence check.
+		err = dir.Link(stageName, targetName)
+	} else {
+		err = dir.Rename(stageName, targetName)
+	}
+	if err != nil {
+		return Result{}, fmt.Errorf("publish download: %w", err)
+	}
+	if f.checkpoint != nil {
+		if err := f.checkpoint(true); err != nil {
+			return Result{}, err
+		}
+	}
+	if err := resolveIntent(ctx, lock, &snapshot.Records, key, path, dir, next, true); err != nil {
+		return Result{}, err
+	}
+	return Result{Path: path, Fetched: true, Generation: next.Owner.Generation}, nil
+}
+
+func verifyContents(ctx context.Context, dir *os.Root, name string, expected *entry) error {
+	current, err := inspect(ctx, dir, name, expected != nil)
+	if err != nil {
+		return err
+	}
+	if current == nil && expected == nil {
+		return nil
+	}
+	if current == nil || expected == nil || !current.matches(&expected.fingerprint) || current.links != expected.links {
+		return fmt.Errorf("file %q changed before download publication", name)
+	}
+	return nil
+}
+
+func (f Fetcher) transfer(ctx context.Context, input source, file *os.File) (string, error) {
+	progress := &progressWriter{report: f.Progress, total: input.size}
+	digest := sha256.New()
+	count, err := io.Copy(io.MultiWriter(file, digest, progress), contextReader{ctx, input})
+	if err != nil {
+		return "", err
+	}
+	if input.size >= 0 && count != input.size {
+		return "", fmt.Errorf("source length changed: received %d bytes, expected %d", count, input.size)
+	}
+	if f.Progress != nil {
+		f.Progress(count, input.size)
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if err := file.Sync(); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(digest.Sum(nil)), nil
+}
