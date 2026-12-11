@@ -1,4 +1,4 @@
-// Package downloads fetches project files and recovers interrupted publications.
+// Package downloads fetches and extracts project files and recovers interrupted publications.
 package downloads
 
 import (
@@ -27,10 +27,13 @@ const (
 	ExplicitPull
 )
 
-// Result describes a completed fetch or a skipped existing target.
+// Result describes which download outputs were published during the operation.
 type Result struct {
 	Path    string
 	Fetched bool
+	// Extracted reports a fresh extraction. A recovered or skipped extraction
+	// can already be present when this field is false.
+	Extracted bool
 	// Generation changes on each publication, including a byte-identical
 	// refresh. It is empty for an existing target without matching ownership.
 	// It tracks APC publications. Callers must account for edits separately.
@@ -41,13 +44,14 @@ type Result struct {
 // under the project state lock and must not reenter the fetcher.
 type Fetcher struct {
 	Client   *http.Client                // Defaults to a standard HTTP client.
-	Warn     func(path string)           // Called before overwriting an existing file.
+	Warn     func(path string)           // Called before replacing an existing output.
 	Progress func(received, total int64) // Total is -1 when the server omits it.
 
-	checkpoint func(published bool) error
+	checkpoint        func(published bool) error
+	extractCheckpoint func(extractionPhase) error
 }
 
-// Fetch recovers and fetches the named download from a validated project.
+// Fetch recovers, fetches, and extracts the named download from a validated project.
 // An interrupted or failed transfer can be retried from the beginning.
 func (f Fetcher) Fetch(ctx context.Context, project *config.Project, name string, mode Mode) (Result, error) {
 	download, ok := project.Downloads[name]
@@ -65,14 +69,35 @@ func (f Fetcher) Fetch(ctx context.Context, project *config.Project, name string
 	if path == filepath.Dir(path) {
 		return Result{}, fmt.Errorf("download %q target %q must be a file path", name, path)
 	}
+	var destination string
+	if download.ExtractTo != nil {
+		destination, err = resolveExtractionPath(project.Directory, path, *download.ExtractTo)
+		if err != nil {
+			return Result{}, extractionError(name, *download.ExtractTo, err)
+		}
+	}
 	var result Result
 	err = projectstate.WithLock(ctx, project.Directory, func(lock *projectstate.Locked) error {
-		var err error
-		result, err = f.fetchLocked(ctx, lock, project.Directory, name, path, download, mode)
-		return err
+		x := extraction{lock: lock, path: destination, name: name}
+		if destination != "" {
+			if err := x.recover(ctx); err != nil {
+				return extractionError(name, destination, err)
+			}
+		}
+		fetched, err := f.fetchLocked(ctx, lock, project.Directory, name, path, download, mode)
+		if err != nil {
+			return fmt.Errorf("download %q target %q: %w", name, path, err)
+		}
+		result = fetched
+		if destination != "" {
+			if err := f.extractLocked(ctx, x, &result); err != nil {
+				return extractionError(name, destination, err)
+			}
+		}
+		return nil
 	})
 	if err != nil {
-		return Result{}, fmt.Errorf("download %q target %q: %w", name, path, err)
+		return Result{}, err
 	}
 	return result, nil
 }
