@@ -23,6 +23,10 @@ Validation requires neither Podman nor project state. The generated JSON
 mirrors the TOML, including environment values and relative paths. See the
 [configuration reference](docs/configuration.md) for the v1 schema.
 
-Run `apc inspect --pod` to print the Podman inspection JSON for an existing
-project pod. APC validates the configuration and checks the pod's ownership
-labels against the saved project identity before printing the JSON.
+Run `apc inspect` to print an indented JSON array of the project's Service
+containers, or pass names with `apc inspect web db` to inspect a selection.
+APC verifies each container's ownership and membership in the project pod.
+With no names, APC reports missing containers on stderr and succeeds if at
+least one Service can be inspected and no inspection fails. A named selection
+requires every selected container to exist. Use `apc inspect --pod` to print
+the verified pod's inspection as a JSON object.

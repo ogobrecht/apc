@@ -16,22 +16,32 @@ type PodInspector interface {
 	InspectPod(ctx context.Context, name string) (podman.PodInspection, error)
 }
 
+type verifiedPod struct {
+	pod       podman.PodInspection
+	projectID string
+}
+
 // InspectProjectPod returns the original inspection object after checking project ownership.
 func InspectProjectPod(ctx context.Context, adapter PodInspector, project *config.Project) (json.RawMessage, error) {
+	pod, err := verifyProjectPod(ctx, adapter, project)
+	return pod.pod.JSON, err
+}
+
+func verifyProjectPod(ctx context.Context, adapter PodInspector, project *config.Project) (verifiedPod, error) {
 	name := project.Pod.Name
 	pod, err := adapter.InspectPod(ctx, name)
 	if err != nil {
-		return nil, err
+		return verifiedPod{}, err
 	}
 	state, err := projectstate.Read(project.Directory)
 	if errors.Is(err, projectstate.ErrMissing) {
-		return nil, fmt.Errorf("verify pod %q: %w; if project identity is lost, remove the old pod directly with Podman before creating a new one with APC", name, err)
+		return verifiedPod{}, fmt.Errorf("verify pod %q: %w; if project identity is lost, remove the old pod directly with Podman before creating a new one with APC", name, err)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("verify pod %q: %w", name, err)
+		return verifiedPod{}, fmt.Errorf("verify pod %q: %w", name, err)
 	}
 	if pod.Name != name || pod.Labels["managed_by"] != "apc" || pod.Labels["apc.project_id"] != state.ID {
-		return nil, fmt.Errorf("pod %q has an ownership conflict: expected the project pod name and matching managed_by and apc.project_id labels", name)
+		return verifiedPod{}, fmt.Errorf("pod %q has an ownership conflict: expected the project pod name and matching managed_by and apc.project_id labels", name)
 	}
-	return pod.JSON, nil
+	return verifiedPod{pod: pod, projectID: state.ID}, nil
 }

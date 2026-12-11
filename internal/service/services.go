@@ -1,0 +1,95 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+
+	"github.com/ogobrecht/apc/internal/config"
+	"github.com/ogobrecht/apc/internal/podman"
+)
+
+// ServiceInspector reads pod and container observations from the selected backend.
+type ServiceInspector interface {
+	PodInspector
+	InspectContainer(ctx context.Context, name string) (podman.ContainerInspection, error)
+}
+
+// InspectProjectServices verifies the selected Services and returns their original
+// inspection objects. Skipped names are returned for implicit selection, even on failure.
+func InspectProjectServices(ctx context.Context, adapter ServiceInspector, project *config.Project, names []string) (objects []json.RawMessage, skipped []string, err error) {
+	explicit := len(names) != 0
+	if explicit {
+		var unknown []string
+		for _, name := range names {
+			if _, configured := project.Services[name]; !configured {
+				unknown = append(unknown, name)
+			}
+		}
+		if len(unknown) != 0 {
+			return nil, nil, fmt.Errorf("unknown services: %q", unknown)
+		}
+	} else {
+		names = slices.Sorted(maps.Keys(project.Services))
+	}
+
+	pod, err := verifyProjectPod(ctx, adapter, project)
+	if err != nil {
+		return nil, nil, err
+	}
+	var missing []string
+	var failures []error
+	for _, name := range names {
+		if err := ctx.Err(); err != nil {
+			failures = append(failures, err)
+			break
+		}
+		container, err := pod.lookupService(ctx, adapter, name)
+		switch {
+		case errors.Is(err, podman.ErrContainerMissing):
+			missing = append(missing, name)
+		case err != nil:
+			failures = append(failures, err)
+		default:
+			objects = append(objects, container.JSON)
+		}
+	}
+	if explicit {
+		if len(missing) != 0 {
+			failures = append(failures, fmt.Errorf("missing service containers: %q", missing))
+		}
+	} else {
+		skipped = missing
+		if len(missing) == len(names) {
+			failures = append(failures, errors.New("no configured service containers exist"))
+		}
+	}
+	if err := errors.Join(failures...); err != nil {
+		return nil, skipped, err
+	}
+	return objects, skipped, nil
+}
+
+// lookupService checks the expected container of a configured Service against
+// the verified pod snapshot and returns the observation, including its Podman ID.
+func (p verifiedPod) lookupService(ctx context.Context, adapter ServiceInspector, name string) (podman.ContainerInspection, error) {
+	expectedName := p.pod.Name + "-" + name
+	container, err := adapter.InspectContainer(ctx, expectedName)
+	if err != nil {
+		return podman.ContainerInspection{}, fmt.Errorf("inspect service %q: %w", name, err)
+	}
+	labels := container.Config.Labels
+	if container.Name != expectedName || labels["managed_by"] != "apc" ||
+		labels["apc.project_id"] != p.projectID || labels["apc.role"] != "service" || labels["apc.name"] != name {
+		return podman.ContainerInspection{}, fmt.Errorf("service %q container %q has an ownership conflict: expected the container name and matching APC service labels", name, expectedName)
+	}
+	if p.pod.ID == "" || container.PodID != p.pod.ID || container.ID == "" ||
+		container.ID == p.pod.InfraContainerID ||
+		!slices.Contains(p.pod.Containers, podman.PodContainer{ID: container.ID}) {
+		return podman.ContainerInspection{}, fmt.Errorf("service %q container %q has an ownership conflict: membership in verified pod %q could not be established", name, expectedName, p.pod.Name)
+	}
+	return container, nil
+}

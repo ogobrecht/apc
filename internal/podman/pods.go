@@ -10,21 +10,29 @@ import (
 	"time"
 )
 
-// PodInspection holds the reported name, labels, and original JSON for one pod.
+// PodInspection holds the reported identity, membership, and original JSON for one pod.
 type PodInspection struct {
-	Name   string            `json:"Name"`
-	Labels map[string]string `json:"Labels"`
-	JSON   json.RawMessage   `json:"-"`
+	ID               string            `json:"Id"`
+	Name             string            `json:"Name"`
+	Labels           map[string]string `json:"Labels"`
+	InfraContainerID string            `json:"InfraContainerID"`
+	Containers       []PodContainer    `json:"Containers"`
+	JSON             json.RawMessage   `json:"-"`
 }
 
-const podLookupTimeout = 30 * time.Second
+// PodContainer identifies a container listed in a pod inspection.
+type PodContainer struct {
+	ID string `json:"Id"`
+}
+
+const inspectionTimeout = 30 * time.Second
 
 // podman pod exists returns 1 for an absent pod.
 const podMissingExitCode = 1
 
 // InspectPod reads one pod from the selected Podman backend.
 func (cli CLI) InspectPod(ctx context.Context, name string) (PodInspection, error) {
-	output, err := cli.run(ctx, podLookupTimeout, "pod", "inspect", "--", name)
+	output, err := cli.run(ctx, inspectionTimeout, "pod", "inspect", "--", name)
 	if err != nil {
 		return PodInspection{}, cli.diagnosePodInspectError(ctx, name, err)
 	}
@@ -42,7 +50,7 @@ func (cli CLI) diagnosePodInspectError(ctx context.Context, name string, inspect
 	}
 
 	// Use a separate lookup to distinguish an absent pod from other inspect failures.
-	_, existsErr := cli.run(ctx, podLookupTimeout, "pod", "exists", "--", name)
+	_, existsErr := cli.run(ctx, inspectionTimeout, "pod", "exists", "--", name)
 	var existsExitErr *exec.ExitError
 	if errors.As(existsErr, &existsExitErr) && existsExitErr.ExitCode() == podMissingExitCode {
 		return fmt.Errorf("pod %q is missing", name)
@@ -54,24 +62,32 @@ func (cli CLI) diagnosePodInspectError(ctx context.Context, name string, inspect
 }
 
 func decodePodInspection(data []byte) (PodInspection, error) {
-	data = bytes.TrimSpace(data)
-	if bytes.HasPrefix(data, []byte("[")) {
-		var pods []json.RawMessage
-		if err := json.Unmarshal(data, &pods); err != nil {
-			return PodInspection{}, err
-		}
-		if len(pods) != 1 {
-			return PodInspection{}, fmt.Errorf("expected one pod inspection object, got %d", len(pods))
-		}
-		data = pods[0]
-	}
-	if !bytes.HasPrefix(data, []byte("{")) {
-		return PodInspection{}, errors.New("expected a pod inspection object")
-	}
-	var pod PodInspection
-	if err := json.Unmarshal(data, &pod); err != nil {
+	object, err := inspectionObject(data, "pod")
+	if err != nil {
 		return PodInspection{}, err
 	}
-	pod.JSON = data
+	var pod PodInspection
+	if err := json.Unmarshal(object, &pod); err != nil {
+		return PodInspection{}, err
+	}
+	pod.JSON = object
 	return pod, nil
+}
+
+func inspectionObject(data []byte, kind string) (json.RawMessage, error) {
+	data = bytes.TrimSpace(data)
+	if bytes.HasPrefix(data, []byte("[")) {
+		var objects []json.RawMessage
+		if err := json.Unmarshal(data, &objects); err != nil {
+			return nil, err
+		}
+		if len(objects) != 1 {
+			return nil, fmt.Errorf("expected one %s inspection object, got %d", kind, len(objects))
+		}
+		data = objects[0]
+	}
+	if !bytes.HasPrefix(data, []byte("{")) {
+		return nil, fmt.Errorf("expected a %s inspection object", kind)
+	}
+	return data, nil
 }

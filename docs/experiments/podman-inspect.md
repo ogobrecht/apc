@@ -58,6 +58,13 @@ it does not use for verification. The test also exercises a single-result array
 and ownership and state failures. To run it on Linux, use
 `go test ./internal/cli -run '^TestInspectPod$'`.
 
+The CLI test for issue #15 replays the pod and container objects through a
+Podman subprocess fixture. It adapts the captured Service names in
+`apc.name` to match the test configuration and keeps the captured membership
+IDs. It covers conflicting labels, a correctly labeled container in a
+different pod, and an inspection failure after a successful lookup. Run it
+with `go test ./internal/cli -run '^TestInspectServices$'`.
+
 ## Service settings
 
 Container case names below are suffixes after `apc-inspect-fixture-`.

@@ -1,9 +1,7 @@
 package cli
 
 import (
-	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 
 	"github.com/ogobrecht/apc/internal/config"
@@ -11,31 +9,35 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func newInspectCommand(loadProject func(*cobra.Command) (*config.Project, error), adapter service.PodInspector) *cobra.Command {
+func newInspectCommand(loadProject func(*cobra.Command) (*config.Project, error), adapter service.ServiceInspector) *cobra.Command {
 	var podOnly bool
 	cmd := &cobra.Command{
 		Use:          "inspect [service...]",
-		Short:        "Inspect the project pod with --pod",
+		Short:        "Inspect project services or the project pod",
 		SilenceUsage: true,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			project, err := loadProject(cmd)
 			if err != nil {
 				return err
 			}
-			if !podOnly {
-				return errors.New("service inspection is not implemented; use --pod to inspect the project pod")
+			var data any
+			if podOnly {
+				data, err = service.InspectProjectPod(cmd.Context(), adapter, project)
+			} else {
+				var skipped []string
+				data, skipped, err = service.InspectProjectServices(cmd.Context(), adapter, project, args)
+				for _, name := range skipped {
+					cmd.PrintErrf("Skipping service %q: container is missing\n", name)
+				}
 			}
-			data, err := service.InspectProjectPod(cmd.Context(), adapter, project)
 			if err != nil {
 				return err
 			}
-			var output bytes.Buffer
-			if err := json.Indent(&output, data, "", "  "); err != nil {
-				return fmt.Errorf("format pod inspection JSON: %w", err)
-			}
-			output.WriteByte('\n')
-			if _, err := output.WriteTo(cmd.OutOrStdout()); err != nil {
-				return fmt.Errorf("write pod inspection JSON: %w", err)
+			output := json.NewEncoder(cmd.OutOrStdout())
+			output.SetIndent("", "  ")
+			output.SetEscapeHTML(false)
+			if err := output.Encode(data); err != nil {
+				return fmt.Errorf("write inspection JSON: %w", err)
 			}
 			return nil
 		},
