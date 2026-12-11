@@ -2,34 +2,23 @@
 package projectstate
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"math/big"
 	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
-	"unicode/utf8"
 )
 
 const (
-	stateDir     = ".apc"
-	stateFile    = "state.json"
-	stateVersion = 1
-	idBytes      = 16
+	stateDir  = ".apc"
+	stateFile = "state.json"
 )
 
 // ErrMissing indicates that no project snapshot has been published.
 var ErrMissing = errors.New("project state is missing")
-
-var errSnapshotChanged = errors.New("snapshot changed while opening")
-var errHardLinkedStateFile = errors.New("hard links to project state files are unsupported")
 
 // Records holds ownership and recovery data keyed by workflow. The workflow
 // that owns a record defines and validates its JSON payload.
@@ -46,7 +35,7 @@ type Snapshot struct {
 
 // Read reads the last complete snapshot without locking or creating files.
 func Read(configDir string) (Snapshot, error) {
-	snapshot, _, err := readProject(configDir, read)
+	snapshot, _, err := readProject(configDir, loadSnapshot)
 	return snapshot, err
 }
 
@@ -72,273 +61,6 @@ func readProject(configDir string, load func(*os.Root) (Snapshot, *snapshotFile,
 	return snapshot, file, err
 }
 
-func openStateDir(project *os.Root, required bool) (*os.Root, error) {
-	info, err := project.Lstat(stateDir)
-	if errors.Is(err, os.ErrNotExist) {
-		if required {
-			return nil, fmt.Errorf("state directory changed: %w", err)
-		}
-		return nil, ErrMissing
-	}
-	if err != nil {
-		return nil, err
-	}
-	if !info.IsDir() {
-		return nil, errors.New(".apc must be a directory entry in the project")
-	}
-	return openStateDirEntry(project, info)
-}
-
-func openStateDirEntry(project *os.Root, observed os.FileInfo) (*os.Root, error) {
-	dir, err := project.OpenRoot(stateDir)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("state directory changed: %w", err)
-	}
-	if err != nil {
-		return nil, err
-	}
-	if err := checkStateDir(project, dir, observed); err != nil {
-		dir.Close()
-		return nil, err
-	}
-	return dir, nil
-}
-
-func checkStateDir(project, dir *os.Root, observed os.FileInfo) error {
-	// Lstat rejects a symlink even when it points to the original directory.
-	entry, err := project.Lstat(stateDir)
-	if errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("state directory changed: %w", err)
-	}
-	if err != nil {
-		return err
-	}
-	info, err := dir.Stat(".")
-	if err != nil {
-		return err
-	}
-	if !entry.IsDir() || !os.SameFile(info, entry) || (observed != nil && !os.SameFile(info, observed)) {
-		return errors.New("state directory changed")
-	}
-	return nil
-}
-
-type snapshotFile struct {
-	info os.FileInfo
-	data []byte
-}
-
-func read(dir *os.Root) (Snapshot, *snapshotFile, error) {
-	path := filepath.Join(dir.Name(), stateFile)
-	published, err := readSnapshotFile(dir, stateFile)
-	if err != nil {
-		return Snapshot{}, nil, stateError(path, err)
-	}
-	snapshot, err := decodeSnapshot(published.data)
-	if err != nil {
-		return Snapshot{}, nil, stateError(path, err)
-	}
-	return snapshot, published, nil
-}
-
-func readSnapshotFile(dir *os.Root, name string) (*snapshotFile, error) {
-	return readSnapshotFileWith(dir, name, readSnapshotEntry)
-}
-
-func readSnapshotFileWith(dir *os.Root, name string, open func(*os.Root, string, os.FileInfo) (*snapshotFile, error)) (*snapshotFile, error) {
-	// Several publications can race with the read. VirtioFS can report a
-	// transient missing entry while opening a snapshot during replacement.
-	const attempts = 5
-	var lastErr error
-	for attempt := range attempts {
-		entry, err := regularEntry(dir, name)
-		if attempt == 0 && errors.Is(err, os.ErrNotExist) {
-			return nil, ErrMissing
-		}
-		if err == nil {
-			snapshot, openErr := open(dir, name, entry)
-			if openErr == nil {
-				return snapshot, nil
-			}
-			err = openErr
-		}
-		if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, errSnapshotChanged) {
-			return nil, err
-		}
-		lastErr = err
-	}
-	// This read already observed a snapshot. Preserve the underlying error
-	// so callers cannot interpret disappearance as uninitialized state.
-	return nil, lastErr
-}
-
-func readSnapshotEntry(dir *os.Root, name string, entry os.FileInfo) (*snapshotFile, error) {
-	file, err := dir.OpenFile(name, os.O_RDONLY|nonblock, 0)
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if err := checkOpenedFile(file, info); err != nil {
-		return nil, err
-	}
-	// OpenFile can follow an in-root symlink introduced after inspection.
-	// Require a regular current entry and match either generation so readers
-	// can still use a complete old snapshot during ordinary publication.
-	current, err := regularEntry(dir, name)
-	if err != nil {
-		return nil, err
-	}
-	if !os.SameFile(entry, info) && !os.SameFile(current, info) {
-		return nil, errSnapshotChanged
-	}
-	data, err := io.ReadAll(file)
-	if err != nil {
-		return nil, err
-	}
-	return &snapshotFile{info: info, data: data}, nil
-}
-
-func regularEntry(dir *os.Root, name string) (os.FileInfo, error) {
-	info, err := dir.Lstat(name)
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, errors.New("expected a regular file")
-	}
-	return info, nil
-}
-
-func checkOpenedFile(file *os.File, info os.FileInfo) error {
-	if !info.Mode().IsRegular() {
-		return errors.New("expected a regular file")
-	}
-	links, err := linkCount(file, info)
-	if err != nil {
-		return err
-	}
-	// Zero links is valid: a reader may hold the old snapshot after replacement.
-	if links > 1 {
-		return errHardLinkedStateFile
-	}
-	return nil
-}
-
-func decodeSnapshot(data []byte) (Snapshot, error) {
-	fields, err := decodeFields(data)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	var version *big.Int
-	if err := json.Unmarshal(fields["version"], &version); err != nil || version == nil {
-		return Snapshot{}, errors.New("malformed state: version must be an integer")
-	}
-	switch version.Cmp(big.NewInt(stateVersion)) {
-	case -1:
-		return Snapshot{}, fmt.Errorf("unsupported state version %s (this APC supports version %d)", version, stateVersion)
-	case 1:
-		return Snapshot{}, fmt.Errorf("unsupported state version %s; a newer APC may be needed", version)
-	}
-	var snapshot Snapshot
-	if err := json.Unmarshal(fields["project_id"], &snapshot.ID); err != nil || !validID(snapshot.ID) {
-		return Snapshot{}, errors.New("malformed state: project_id must contain 32 lowercase hexadecimal digits")
-	}
-	for key, raw := range fields {
-		var records *map[string]json.RawMessage
-		switch key {
-		case "version", "project_id":
-			continue
-		case "ownership":
-			records = &snapshot.Ownership
-		case "recovery":
-			records = &snapshot.Recovery
-		default:
-			return Snapshot{}, errors.New("malformed state: unexpected field")
-		}
-		entries, err := decodeFields(raw)
-		if err != nil {
-			return Snapshot{}, fmt.Errorf("%s must be an object with unique keys: %w", key, err)
-		}
-		*records = entries
-	}
-	return snapshot, nil
-}
-
-func decodeFields(data []byte) (map[string]json.RawMessage, error) {
-	// Check the entire document and require an object with unique field names.
-	if !utf8.Valid(data) || !json.Valid(data) || bytes.TrimSpace(data)[0] != '{' {
-		return nil, errors.New("malformed state: expected a JSON object")
-	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	_, _ = decoder.Token() // Validated opening brace.
-	fields := make(map[string]json.RawMessage)
-	for decoder.More() {
-		start := decoder.InputOffset()
-		token, err := decoder.Token()
-		if err != nil {
-			return nil, errors.New("malformed state: invalid field name")
-		}
-		key := token.(string)
-		if strings.ContainsRune(key, utf8.RuneError) && hasUnpairedSurrogate(data[start:decoder.InputOffset()]) {
-			return nil, errors.New("malformed state: field name contains an unpaired Unicode surrogate")
-		}
-		if _, exists := fields[key]; exists {
-			return nil, errors.New("malformed state: repeated field name")
-		}
-		var value json.RawMessage
-		if err := decoder.Decode(&value); err != nil {
-			return nil, errors.New("malformed state: invalid field value")
-		}
-		fields[key] = value
-	}
-	return fields, nil
-}
-
-// hasUnpairedSurrogate examines the escapes in a validated JSON field name.
-// encoding/json substitutes U+FFFD for unpaired surrogates, which would rename
-// the record the next time we publish its snapshot.
-func hasUnpairedSurrogate(raw []byte) bool {
-	for {
-		escape := bytes.IndexByte(raw, '\\')
-		if escape < 0 {
-			return false
-		}
-		raw = raw[escape+1:]
-		if raw[0] != 'u' {
-			raw = raw[1:]
-			continue
-		}
-		code, _ := strconv.ParseUint(string(raw[1:5]), 16, 16)
-		raw = raw[5:]
-		switch {
-		case code >= 0xDC00 && code <= 0xDFFF:
-			return true
-		case code >= 0xD800 && code <= 0xDBFF:
-			if len(raw) < 6 || raw[0] != '\\' || raw[1] != 'u' {
-				return true
-			}
-			low, _ := strconv.ParseUint(string(raw[2:6]), 16, 16)
-			if low < 0xDC00 || low > 0xDFFF {
-				return true
-			}
-			raw = raw[6:]
-		}
-	}
-}
-
-func validID(id string) bool {
-	if len(id) != hex.EncodedLen(idBytes) || strings.ToLower(id) != id {
-		return false
-	}
-	var decoded [idBytes]byte
-	_, err := hex.Decode(decoded[:], []byte(id))
-	return err == nil
-}
-
 func stateError(path string, err error) error {
 	return fmt.Errorf("project state %q: %w", path, err)
 }
@@ -346,35 +68,35 @@ func stateError(path string, err error) error {
 // Locked offers state operations for the duration of a WithLock callback.
 // Use it serially and only within that callback.
 type Locked struct {
-	ctx       context.Context
-	project   *os.Root
-	dir       *os.Root
-	lock      *os.File
-	projectID string
-	base      *snapshotFile
-	observed  bool
+	ctx              context.Context
+	project          *os.Root
+	dir              *os.Root
+	lock             *os.File
+	projectID        string
+	baseline         *snapshotFile
+	baselineObserved bool // A nil baseline can represent observed missing state.
 }
 
 // Read returns the latest snapshot under the state lock and makes it the
 // baseline for Publish. It reports an unexpected appearance, disappearance,
 // or change of project identity while this lock is held.
 func (l *Locked) Read() (Snapshot, error) {
-	snapshot, file, err := l.read()
+	snapshot, file, err := l.readCurrent()
 	if err == nil {
 		l.projectID = snapshot.ID
-		l.base = file
+		l.baseline = file
 	}
 	if err == nil || errors.Is(err, ErrMissing) {
-		l.observed = true
+		l.baselineObserved = true
 	}
 	return snapshot, err
 }
 
-func (l *Locked) read() (Snapshot, *snapshotFile, error) {
-	return l.readWith(read)
+func (l *Locked) readCurrent() (Snapshot, *snapshotFile, error) {
+	return l.readCurrentWith(loadSnapshot)
 }
 
-func (l *Locked) readWith(load func(*os.Root) (Snapshot, *snapshotFile, error)) (Snapshot, *snapshotFile, error) {
+func (l *Locked) readCurrentWith(load func(*os.Root) (Snapshot, *snapshotFile, error)) (Snapshot, *snapshotFile, error) {
 	path := filepath.Join(l.dir.Name(), stateFile)
 	if err := l.checkLock(); err != nil {
 		return Snapshot{}, nil, stateError(path, err)
@@ -387,10 +109,10 @@ func (l *Locked) readWith(load func(*os.Root) (Snapshot, *snapshotFile, error)) 
 	if lockErr := l.checkLock(); lockErr != nil {
 		return Snapshot{}, nil, stateError(path, lockErr)
 	}
-	if l.base != nil && errors.Is(err, ErrMissing) {
+	if l.baseline != nil && errors.Is(err, ErrMissing) {
 		return Snapshot{}, nil, stateError(path, errors.New("snapshot changed since it was read: file disappeared"))
 	}
-	if err == nil && l.observed && l.base == nil {
+	if err == nil && l.baselineObserved && l.baseline == nil {
 		return Snapshot{}, nil, stateError(path, errors.New("snapshot appeared after state was read as missing"))
 	}
 	if err == nil && l.projectID != "" && snapshot.ID != l.projectID {
@@ -431,15 +153,15 @@ func (l *Locked) Publish(records Records) error {
 func (l *Locked) publish(records Records, replace func(*os.Root, string, string) error) error {
 	// Diagnose an invalid current snapshot or displaced lock before staging.
 	// The publication check still uses the baseline that the caller saw.
-	snapshot, current, err := l.read()
+	snapshot, current, err := l.readCurrent()
 	if err != nil {
 		return err
 	}
-	if l.base == nil || !os.SameFile(l.base.info, current.info) || !bytes.Equal(l.base.data, current.data) {
+	if l.baseline == nil || !l.baseline.sameFileAndBytes(current) {
 		return stateError(filepath.Join(l.dir.Name(), stateFile), errors.New("snapshot changed since it was read"))
 	}
 	snapshot.Records = records
-	return l.write(snapshot, l.base, replace)
+	return l.write(snapshot, l.baseline, replace)
 }
 
 func (l *Locked) write(snapshot Snapshot, previous *snapshotFile, replace func(*os.Root, string, string) error) error {
@@ -453,27 +175,15 @@ func (l *Locked) writeSnapshot(snapshot Snapshot, previous *snapshotFile, replac
 	if err := l.ctx.Err(); err != nil {
 		return err
 	}
-	if err := validateRecordKeys("ownership", snapshot.Ownership); err != nil {
+	data, err := encodeSnapshot(snapshot)
+	if err != nil {
 		return err
-	}
-	if err := validateRecordKeys("recovery", snapshot.Recovery); err != nil {
-		return err
-	}
-	data, err := json.Marshal(struct {
-		Version int `json:"version"`
-		Snapshot
-	}{Version: stateVersion, Snapshot: snapshot})
-	// RawMessage payloads can marshal individually but exceed the decoder's
-	// nesting limit once embedded in the snapshot.
-	if err != nil || !utf8.Valid(data) || !json.Valid(data) {
-		return errors.New("snapshot must contain valid JSON")
 	}
 	staged := ".state-" + rand.Text()
 	file, err := l.dir.OpenFile(staged, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
-	data = append(data, '\n')
 	_, err = file.Write(data)
 	if err == nil {
 		err = file.Sync()
@@ -495,7 +205,7 @@ func (l *Locked) writeSnapshot(snapshot Snapshot, previous *snapshotFile, replac
 		return err
 	}
 	l.projectID = snapshot.ID
-	l.base = source
+	l.baseline = source
 	return nil
 }
 
@@ -556,21 +266,10 @@ func checkSnapshotUnchanged(dir *os.Root, name string, previous *snapshotFile) e
 	if err != nil {
 		return err
 	}
-	if !os.SameFile(previous.info, observed.info) || !bytes.Equal(previous.data, observed.data) ||
+	if !previous.sameFileAndBytes(observed) ||
 		!os.SameFile(previous.info, current) || previous.info.Size() != current.Size() ||
 		!previous.info.ModTime().Equal(current.ModTime()) || previous.info.Mode() != current.Mode() {
 		return errors.New("snapshot changed since it was read")
-	}
-	return nil
-}
-
-func validateRecordKeys(category string, records map[string]json.RawMessage) error {
-	for key := range records {
-		// encoding/json substitutes invalid UTF-8 bytes, which can change or
-		// collide with another record key.
-		if !utf8.ValidString(key) {
-			return fmt.Errorf("%s record keys must be valid UTF-8", category)
-		}
 	}
 	return nil
 }

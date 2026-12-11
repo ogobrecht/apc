@@ -543,7 +543,7 @@ func TestPublicationPreservesSnapshotChangedSinceRead(t *testing.T) {
 			path := filepath.Join(dir, stateDir, stateFile)
 			const replacement = `{"version":2,"future_record":true}`
 			err := WithLock(t.Context(), dir, func(locked *Locked) error {
-				pending, previous, err := locked.read()
+				pending, previous, err := locked.readCurrent()
 				if name == "initialization" {
 					if !errors.Is(err, ErrMissing) {
 						t.Fatalf("read = %v, want missing state", err)
@@ -724,7 +724,7 @@ func TestPublicationPreservesSameSizeEditWithRestoredModTime(t *testing.T) {
 		t.Fatal("fixture is missing version 1")
 	}
 	err = WithLock(t.Context(), dir, func(locked *Locked) error {
-		pending, previous, err := locked.read()
+		pending, previous, err := locked.readCurrent()
 		if err != nil {
 			return err
 		}
@@ -745,7 +745,7 @@ func TestPublicationUsesClosedStagedSnapshotTimestamp(t *testing.T) {
 	initial := initialize(t, dir)
 	path := filepath.Join(dir, stateDir, stateFile)
 	err := WithLock(t.Context(), dir, func(locked *Locked) error {
-		_, previous, err := locked.read()
+		_, previous, err := locked.readCurrent()
 		if err != nil {
 			return err
 		}
@@ -796,7 +796,7 @@ func TestPublicationRejectsChangedStagedSnapshot(t *testing.T) {
 				t.Fatal(err)
 			}
 			err = WithLock(t.Context(), dir, func(locked *Locked) error {
-				_, previous, err := locked.read()
+				_, previous, err := locked.readCurrent()
 				if err != nil {
 					return err
 				}
@@ -838,7 +838,7 @@ func TestPublicationRejectsDisappearingSnapshot(t *testing.T) {
 			dir := t.TempDir()
 			first := initialize(t, dir)
 			err := WithLock(t.Context(), dir, func(locked *Locked) error {
-				_, previous, err := locked.read()
+				_, previous, err := locked.readCurrent()
 				if err != nil {
 					return err
 				}
@@ -971,7 +971,7 @@ func TestReadRejectsDisplacementDuringValidation(t *testing.T) {
 			defer root.Close()
 			var replacement Snapshot
 			snapshot, file, err := readProject(project, func(dir *os.Root) (Snapshot, *snapshotFile, error) {
-				snapshot, file, err := read(dir)
+				snapshot, file, err := loadSnapshot(dir)
 				if !errors.Is(err, tt.wantErr) {
 					t.Fatalf("read before displacement = %v, want %v", err, tt.wantErr)
 				}
@@ -1006,8 +1006,8 @@ func TestLockedReadRejectsDisplacementDuringValidation(t *testing.T) {
 				initialize(t, dir)
 			}
 			err := WithLock(t.Context(), dir, func(locked *Locked) error {
-				snapshot, file, err := locked.readWith(func(root *os.Root) (Snapshot, *snapshotFile, error) {
-					snapshot, file, err := read(root)
+				snapshot, file, err := locked.readCurrentWith(func(root *os.Root) (Snapshot, *snapshotFile, error) {
+					snapshot, file, err := loadSnapshot(root)
 					if (err != nil && !errors.Is(err, ErrMissing)) || errors.Is(err, ErrMissing) != tt.missing {
 						t.Fatalf("read before displacement = %v, want missing state: %t", err, tt.missing)
 					}
