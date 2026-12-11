@@ -23,11 +23,11 @@ func (cli CLI) ContainerLogs(ctx context.Context, id string, follow bool, stdout
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	err := cmd.Run()
-	if err != nil {
-		if ctx.Err() != nil {
-			err = ctx.Err()
-		}
-		return fmt.Errorf("podman %q: %w", args, err)
+	if err == nil {
+		return nil
 	}
-	return nil
+	if contextErr := ctx.Err(); contextErr != nil {
+		err = contextErr
+	}
+	return fmt.Errorf("podman %q: %w", args, err)
 }

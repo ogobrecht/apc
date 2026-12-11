@@ -34,7 +34,7 @@ func newInspectCommand(loadProject func(*cobra.Command) (*config.Project, error)
 			} else {
 				objects, skipped, err := service.InspectProjectServices(cmd.Context(), adapter, project, args)
 				for _, name := range skipped {
-					cmd.PrintErrf("Skipping service %q: container is missing\n", name)
+					printMissingService(cmd, name)
 				}
 				if err != nil {
 					return err
@@ -49,4 +49,8 @@ func newInspectCommand(loadProject func(*cobra.Command) (*config.Project, error)
 	}
 	cmd.Flags().BoolVar(&podOnly, "pod", false, "Inspect only the project pod")
 	return cmd
+}
+
+func printMissingService(cmd *cobra.Command, name string) {
+	cmd.PrintErrf("Skipping service %q: container is missing\n", name)
 }

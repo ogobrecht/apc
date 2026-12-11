@@ -26,14 +26,18 @@ func newLogsCommand(loadProject func(*cobra.Command) (*config.Project, error), a
 				Follow: follow,
 				Stdout: stdout,
 				Stderr: stderr,
-				Prefix: func(name string, stderr bool) string {
-					if (stderr && colorErr) || (!stderr && colorOut) {
+				Prefix: func(name string, toStderr bool) string {
+					color := colorOut
+					if toStderr {
+						color = colorErr
+					}
+					if color {
 						return "\x1b[36m" + name + ":\x1b[0m "
 					}
 					return name + ": "
 				},
 				Skipped: func(name string) {
-					cmd.PrintErrf("Skipping service %q: container is missing\n", name)
+					printMissingService(cmd, name)
 				},
 			})
 		},

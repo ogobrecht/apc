@@ -35,27 +35,31 @@ func LogProjectServices(ctx context.Context, adapter ServiceLogger, project *con
 		return err
 	}
 
-	streamCtx, stopStreams := context.WithCancel(ctx)
+	streamsCtx, stopStreams := context.WithCancel(ctx)
 	defer stopStreams()
 	var streams sync.WaitGroup
 	var outputMu sync.Mutex
 	failures := make([]error, len(selected))
-	for i, service := range selected {
-		stdout := logLineWriter{out: options.Stdout, mu: &outputMu, prefix: options.Prefix(service.name, false)}
-		stderr := logLineWriter{out: options.Stderr, mu: &outputMu, prefix: options.Prefix(service.name, true)}
+	for i, target := range selected {
+		stdoutPrefix := options.Prefix(target.name, false)
+		stderrPrefix := options.Prefix(target.name, true)
+		processCtx, stopProcess := context.WithCancel(streamsCtx)
+		stdout := logLineWriter{out: options.Stdout, mu: &outputMu, prefix: stdoutPrefix, stopProcess: stopProcess}
+		stderr := logLineWriter{out: options.Stderr, mu: &outputMu, prefix: stderrPrefix, stopProcess: stopProcess}
 		streams.Go(func() {
-			runCtx, stop := context.WithCancel(streamCtx)
-			defer stop()
-			stdout.stop, stderr.stop = stop, stop
-			err := adapter.ContainerLogs(runCtx, service.container.ID, options.Follow, &stdout, &stderr)
+			defer stopProcess()
+			err := adapter.ContainerLogs(processCtx, target.container.ID, options.Follow, &stdout, &stderr)
 			if writeErr := errors.Join(stdout.finish(), stderr.finish()); writeErr != nil {
 				err = fmt.Errorf("write log output: %w", writeErr)
 			}
-			// A sibling's failure already explains cancellation of this stream.
-			if err == nil || (errors.Is(err, context.Canceled) && streamCtx.Err() != nil && ctx.Err() == nil) {
+			if err == nil {
 				return
 			}
-			failures[i] = fmt.Errorf("logs for service %q: %w", service.name, err)
+			// A sibling's failure already explains cancellation of this stream.
+			if errors.Is(err, context.Canceled) && streamsCtx.Err() != nil && ctx.Err() == nil {
+				return
+			}
+			failures[i] = fmt.Errorf("logs for service %q: %w", target.name, err)
 			stopStreams()
 		})
 	}
@@ -66,12 +70,12 @@ func LogProjectServices(ctx context.Context, adapter ServiceLogger, project *con
 // Each Podman stream can split a line across writes. Buffer until a complete
 // line is available so concurrent streams cannot splice their output together.
 type logLineWriter struct {
-	out    io.Writer
-	mu     *sync.Mutex
-	prefix string
-	line   bytes.Buffer
-	stop   context.CancelFunc
-	err    error
+	out         io.Writer
+	mu          *sync.Mutex
+	prefix      string
+	stopProcess context.CancelFunc
+	line        bytes.Buffer
+	err         error
 }
 
 func (w *logLineWriter) Write(data []byte) (int, error) {
@@ -90,7 +94,8 @@ func (w *logLineWriter) Write(data []byte) (int, error) {
 		}
 		w.line.Write(remaining[:newline+1])
 		if err := w.flush(); err != nil {
-			w.stop()
+			// A follow process can keep running after its output writer fails.
+			w.stopProcess()
 			return len(data) - len(remaining), err
 		}
 		remaining = remaining[newline+1:]
