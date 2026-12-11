@@ -17,30 +17,40 @@ type PodInspection struct {
 	JSON   json.RawMessage   `json:"-"`
 }
 
+const podLookupTimeout = 30 * time.Second
+
+// podman pod exists returns 1 for an absent pod.
+const podMissingExitCode = 1
+
 // InspectPod reads one pod from the selected Podman backend.
 func (cli CLI) InspectPod(ctx context.Context, name string) (PodInspection, error) {
-	const timeout = 30 * time.Second
-	output, err := cli.run(ctx, timeout, "pod", "inspect", "--", name)
+	output, err := cli.run(ctx, podLookupTimeout, "pod", "inspect", "--", name)
 	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			// Inspect can fail for reasons other than absence. Use the
-			// documented exit status of pod exists to distinguish them.
-			_, existsErr := cli.run(ctx, timeout, "pod", "exists", "--", name)
-			if errors.As(existsErr, &exitErr) && exitErr.ExitCode() == 1 {
-				return PodInspection{}, fmt.Errorf("pod %q is missing", name)
-			}
-			if ctx.Err() != nil {
-				return PodInspection{}, fmt.Errorf("inspect pod %q: %w", name, ctx.Err())
-			}
-		}
-		return PodInspection{}, err
+		return PodInspection{}, cli.diagnosePodInspectError(ctx, name, err)
 	}
 	pod, err := decodePodInspection(output)
 	if err != nil {
 		return PodInspection{}, fmt.Errorf("decode pod inspection for %q: %w", name, err)
 	}
 	return pod, nil
+}
+
+func (cli CLI) diagnosePodInspectError(ctx context.Context, name string, inspectErr error) error {
+	var exitErr *exec.ExitError
+	if !errors.As(inspectErr, &exitErr) {
+		return inspectErr
+	}
+
+	// Use a separate lookup to distinguish an absent pod from other inspect failures.
+	_, existsErr := cli.run(ctx, podLookupTimeout, "pod", "exists", "--", name)
+	var existsExitErr *exec.ExitError
+	if errors.As(existsErr, &existsExitErr) && existsExitErr.ExitCode() == podMissingExitCode {
+		return fmt.Errorf("pod %q is missing", name)
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("inspect pod %q: %w", name, err)
+	}
+	return inspectErr
 }
 
 func decodePodInspection(data []byte) (PodInspection, error) {

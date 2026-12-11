@@ -13,14 +13,35 @@ import (
 	"github.com/ogobrecht/apc/internal/cli"
 )
 
+const inspectPodName = "apc-inspect-fixture"
+
+const inspectPodmanScript = `#!/bin/sh
+printf '%s\n' "$2" >> "$APC_FIXTURE/calls"
+if [ "$#" != 4 ] || [ "$1" != pod ] || [ "$3" != -- ] || [ "$4" != ` + inspectPodName + ` ]; then
+    printf 'unexpected Podman arguments: %s\n' "$*" >&2
+    exit 125
+fi
+case "$2:$APC_BACKEND" in
+    inspect:) /bin/cat "$APC_FIXTURE/pod.json"; printf 'fixture warning\n' >&2 ;;
+    inspect:missing) exit 125 ;;
+    exists:missing) exit 1 ;;
+    inspect:present) printf 'fixture inspection failed\n' >&2; exit 125 ;;
+    exists:present) exit 0 ;;
+    inspect:unavailable) printf 'fixture backend unavailable\n' >&2; exit 125 ;;
+    exists:unavailable) printf 'fixture existence check failed\n' >&2; exit 125 ;;
+    *) exit 125 ;;
+esac
+`
+
 func TestInspectPod(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Podman fixture executable requires a POSIX shell")
 	}
-	const pod = "apc-inspect-fixture"
 	const projectID = "0123456789abcdef0123456789abcdef"
-	const config = "version = 1\n[pod]\nname = '" + pod + "'\n[services.web]\nimage = 'example/web'\n"
+	const config = "version = 1\n[pod]\nname = '" + inspectPodName + "'\n[services.web]\nimage = 'example/web'\n"
 	const state = `{"version":1,"project_id":"` + projectID + `"}`
+	const inspectCall = "inspect\n"
+	const inspectAndExistsCalls = "inspect\nexists\n"
 	capture, err := os.ReadFile("../../docs/experiments/fixtures/podman-inspect-linux-arm64-4.3.1.json")
 	if err != nil {
 		t.Fatal(err)
@@ -28,8 +49,11 @@ func TestInspectPod(t *testing.T) {
 	var fixture struct {
 		Pods []json.RawMessage
 	}
-	if err := json.Unmarshal(capture, &fixture); err != nil || len(fixture.Pods) == 0 {
+	if err := json.Unmarshal(capture, &fixture); err != nil {
 		t.Fatalf("load pod inspection capture: %v", err)
+	}
+	if len(fixture.Pods) == 0 {
+		t.Fatal("pod inspection capture contains no pods")
 	}
 	var compact bytes.Buffer
 	if err := json.Compact(&compact, fixture.Pods[0]); err != nil {
@@ -53,19 +77,41 @@ func TestInspectPod(t *testing.T) {
 		wantError string
 		wantCalls string
 	}{
-		{name: "verified Podman capture", config: config, state: state, output: object, wantJSON: wantJSON, wantCalls: "inspect\n"},
-		{name: "single result array", config: config, state: state, output: "[" + object + "]", wantJSON: wantJSON, wantCalls: "inspect\n"},
+		{name: "verified Podman capture", config: config, state: state, output: object, wantJSON: wantJSON, wantCalls: inspectCall},
+		{name: "single result array", config: config, state: state, output: "[" + object + "]", wantJSON: wantJSON, wantCalls: inspectCall},
 		{name: "invalid configuration", config: strings.Replace(config, "version = 1", "version = 99", 1), state: state, output: object, wantError: "validate configuration"},
 		{name: "invalid flag", config: config, state: state, extraArgs: []string{"--unknown"}, wantError: "unknown flag"},
-		{name: "missing pod", config: config, backend: "missing", wantError: `pod "` + pod + `" is missing`, wantCalls: "inspect\nexists\n"},
-		{name: "backend failure", config: config, state: state, backend: "unavailable", wantError: "fixture backend unavailable", wantCalls: "inspect\nexists\n"},
-		{name: "conflicting project ID", config: config, state: state, output: strings.Replace(object, projectID, strings.Repeat("a", 32), 1), wantError: "ownership conflict", wantCalls: "inspect\n"},
-		{name: "missing APC label", config: config, state: state, output: strings.Replace(object, `,"managed_by":"apc"`, "", 1), wantError: "ownership conflict", wantCalls: "inspect\n"},
-		{name: "different pod name", config: config, state: state, output: strings.Replace(object, `"Name":"`+pod+`"`, `"Name":"other"`, 1), wantError: "ownership conflict", wantCalls: "inspect\n"},
-		{name: "missing state", config: config, output: object, wantError: "project state is missing", wantCalls: "inspect\n"},
-		{name: "corrupt state", config: config, state: "{", output: object, wantError: "state.json", wantCalls: "inspect\n"},
-		{name: "malformed inspection", config: config, state: state, output: object + "{", wantError: "decode pod inspection", wantCalls: "inspect\n"},
-		{name: "multiple results", config: config, state: state, output: "[" + object + "," + object + "]", wantError: "expected one", wantCalls: "inspect\n"},
+		{name: "missing pod", config: config, backend: "missing", wantError: `pod "` + inspectPodName + `" is missing`, wantCalls: inspectAndExistsCalls},
+		{name: "inspection fails for an existing pod", config: config, state: state, backend: "present", wantError: "fixture inspection failed", wantCalls: inspectAndExistsCalls},
+		{name: "backend failure", config: config, state: state, backend: "unavailable", wantError: "fixture backend unavailable", wantCalls: inspectAndExistsCalls},
+		{
+			name:      "conflicting project ID",
+			config:    config,
+			state:     state,
+			output:    strings.Replace(object, projectID, strings.Repeat("a", 32), 1),
+			wantError: "ownership conflict",
+			wantCalls: inspectCall,
+		},
+		{
+			name:      "missing APC label",
+			config:    config,
+			state:     state,
+			output:    strings.Replace(object, `,"managed_by":"apc"`, "", 1),
+			wantError: "ownership conflict",
+			wantCalls: inspectCall,
+		},
+		{
+			name:      "different pod name",
+			config:    config,
+			state:     state,
+			output:    strings.Replace(object, `"Name":"`+inspectPodName+`"`, `"Name":"other"`, 1),
+			wantError: "ownership conflict",
+			wantCalls: inspectCall,
+		},
+		{name: "missing state", config: config, output: object, wantError: "project state is missing", wantCalls: inspectCall},
+		{name: "corrupt state", config: config, state: "{", output: object, wantError: "state.json", wantCalls: inspectCall},
+		{name: "malformed inspection", config: config, state: state, output: object + "{", wantError: "decode pod inspection", wantCalls: inspectCall},
+		{name: "multiple results", config: config, state: state, output: "[" + object + "," + object + "]", wantError: "expected one", wantCalls: inspectCall},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -85,20 +131,7 @@ func TestInspectPod(t *testing.T) {
 			}
 			write("pod.json", tt.output, 0o600)
 			write("calls", "", 0o600)
-			write("podman", `#!/bin/sh
-printf '%s\n' "$2" >> "$APC_FIXTURE/calls"
-if [ "$#" != 4 ] || [ "$1" != pod ] || [ "$3" != -- ] || [ "$4" != apc-inspect-fixture ]; then
-    printf 'unexpected Podman arguments: %s\n' "$*" >&2
-    exit 125
-fi
-case "$2:$APC_BACKEND" in
-    inspect:) /bin/cat "$APC_FIXTURE/pod.json"; printf 'fixture warning\n' >&2 ;;
-    inspect:missing) exit 125 ;;
-    exists:missing) exit 1 ;;
-    inspect:unavailable|exists:unavailable) printf 'fixture backend unavailable\n' >&2; exit 125 ;;
-    *) exit 125 ;;
-esac
-`, 0o700)
+			write("podman", inspectPodmanScript, 0o700)
 			t.Setenv("PATH", dir)
 			t.Setenv("APC_FIXTURE", dir)
 			t.Setenv("APC_BACKEND", tt.backend)
@@ -113,6 +146,9 @@ esac
 			if tt.wantError == "" {
 				if err != nil {
 					t.Fatal(err)
+				}
+				if stderr.Len() != 0 {
+					t.Errorf("stderr = %q, want empty", &stderr)
 				}
 			} else if err == nil || !strings.Contains(stderr.String(), tt.wantError) {
 				t.Errorf("error = %v, stderr = %q, want %q", err, &stderr, tt.wantError)
