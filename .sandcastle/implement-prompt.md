@@ -23,6 +23,7 @@ Here are the last 10 commits:
 Explore the repo and fill your context window with relevant information that will allow you to complete the task.
 
 Pay extra attention to test files that touch the relevant parts of the code.
+If you are missing macOS and Windows for testing, then note it down as an open decision for later and do not let this hold the issue forever as incomplete.
 
 ## EXECUTION
 
