@@ -49,9 +49,20 @@ type extractionIntent struct {
 	Cleaning      bool              `json:"cleaning,omitempty"`
 }
 
+func (i extractionIntent) valid() bool {
+	if !i.Success.valid() || !i.Stage.valid() || i.Stage.ID != i.Success.Directory {
+		return false
+	}
+	if i.Previous == nil {
+		return !i.PreviousEmpty
+	}
+	return i.Previous.valid() && i.Previous.ID != i.Stage.ID
+}
+
 func (i extractionIntent) stage() string {
 	return ".apc-extract-" + i.Success.Owner.Generation + "-stage"
 }
+
 func (i extractionIntent) backup() string {
 	return ".apc-extract-" + i.Success.Owner.Generation + "-backup"
 }
@@ -77,26 +88,11 @@ func (x extraction) read() (projectstate.Snapshot, extractionSuccess, *extractio
 	}
 	var pending *extractionIntent
 	if raw, ok := snapshot.Recovery[x.key()]; ok {
-		if err := json.Unmarshal(raw, &pending); err != nil || pending == nil ||
-			!pending.Success.valid() || !pending.Stage.valid() || pending.Stage.ID != pending.Success.Directory ||
-			(pending.PreviousEmpty && pending.Previous == nil) ||
-			(pending.Previous != nil && (!pending.Previous.valid() || pending.Previous.ID == pending.Stage.ID)) {
+		if err := json.Unmarshal(raw, &pending); err != nil || pending == nil || !pending.valid() {
 			return snapshot, success, nil, errors.New("invalid extraction recovery record")
 		}
 	}
 	return snapshot, success, pending, nil
-}
-
-func setRecord(records *map[string]json.RawMessage, key string, value any) error {
-	raw, err := json.Marshal(value)
-	if err != nil {
-		return err
-	}
-	if *records == nil {
-		*records = make(map[string]json.RawMessage)
-	}
-	(*records)[key] = raw
-	return nil
 }
 
 func inspectDirectory(parent *os.Root, name string) (*directoryStamp, error) {
@@ -162,7 +158,11 @@ func (x extraction) recover(ctx context.Context) error {
 		return fmt.Errorf("open recorded extraction parent: %w", err)
 	}
 	defer parent.Close()
-	if err := x.finish(ctx, &snapshot.Records, parent, *pending, success.Owner == pending.Success.Owner, false, nil); err != nil {
+	completion := recoverExtraction
+	if success.Owner == pending.Success.Owner {
+		completion = resumeExtractionCleanup
+	}
+	if err := x.finish(ctx, &snapshot.Records, parent, *pending, completion, nil); err != nil {
 		return fmt.Errorf("%w (stage %q, backup %q)", err, filepath.Join(filepath.Dir(x.path), pending.stage()),
 			filepath.Join(filepath.Dir(x.path), pending.backup()))
 	}
@@ -176,22 +176,19 @@ type replacementEntries struct {
 }
 
 func (x extraction) entries(parent *os.Root, p extractionIntent) (replacementEntries, error) {
-	var entries replacementEntries
-	for _, entry := range []struct {
-		name  string
-		stamp **directoryStamp
-	}{
-		{filepath.Base(x.path), &entries.destination},
-		{p.stage(), &entries.stage},
-		{p.backup(), &entries.backup},
-	} {
-		stamp, err := inspectDirectory(parent, entry.name)
-		if err != nil {
-			return entries, err
-		}
-		*entry.stamp = stamp
+	destination, err := inspectDirectory(parent, filepath.Base(x.path))
+	if err != nil {
+		return replacementEntries{}, err
 	}
-	return entries, nil
+	stage, err := inspectDirectory(parent, p.stage())
+	if err != nil {
+		return replacementEntries{}, err
+	}
+	backup, err := inspectDirectory(parent, p.backup())
+	if err != nil {
+		return replacementEntries{}, err
+	}
+	return replacementEntries{destination: destination, stage: stage, backup: backup}, nil
 }
 
 func (x extraction) verify(parent *os.Root, p extractionIntent, expected replacementEntries) error {
@@ -221,7 +218,15 @@ func (x extraction) verify(parent *os.Root, p extractionIntent, expected replace
 
 var errExtractionConflict = errors.New("extraction recovery conflict: inspect the destination and its recorded stage or backup before retrying")
 
-func (x extraction) finish(ctx context.Context, records *projectstate.Records, parent *os.Root, p extractionIntent, recorded, requirePublished bool, checkpoint func(extractionPhase) error) error {
+type extractionCompletion int
+
+const (
+	requireExtractionPublication extractionCompletion = iota
+	recoverExtraction
+	resumeExtractionCleanup
+)
+
+func (x extraction) finish(ctx context.Context, records *projectstate.Records, parent *os.Root, p extractionIntent, completion extractionCompletion, checkpoint func(extractionPhase) error) error {
 	entries, err := x.entries(parent, p)
 	if err != nil {
 		return errors.Join(errExtractionConflict, err)
@@ -230,17 +235,18 @@ func (x extraction) finish(ctx context.Context, records *projectstate.Records, p
 		return errors.Join(errExtractionConflict, err)
 	}
 
-	published := entries.destination.matches(&p.Stage)
 	switch {
-	case recorded:
+	case completion == resumeExtractionCleanup:
 		// Once success is recorded, cleanup may have partially removed the
 		// backup after journaling cleanup. Its identity must still match.
-		if entries.stage != nil || entries.destination == nil || entries.destination.ID != p.Stage.ID ||
-			(!p.Cleaning && !entries.backup.matches(p.Previous)) ||
-			(p.Cleaning && entries.backup != nil && !matchesCleanup(entries.backup, p.Previous, true)) {
+		if entries.stage != nil || entries.destination == nil || entries.destination.ID != p.Stage.ID {
 			return errExtractionConflict
 		}
-	case published:
+		backupRemoved := p.Cleaning && entries.backup == nil
+		if !backupRemoved && !matchesCleanup(entries.backup, p.Previous, p.Cleaning) {
+			return errExtractionConflict
+		}
+	case entries.destination.matches(&p.Stage):
 		if p.Cleaning || entries.stage != nil || !entries.backup.matches(p.Previous) {
 			return errExtractionConflict
 		}
@@ -253,31 +259,42 @@ func (x extraction) finish(ctx context.Context, records *projectstate.Records, p
 		if err := runExtractionCheckpoint(checkpoint, extractionRecorded); err != nil {
 			return err
 		}
-	case requirePublished:
+	case completion == requireExtractionPublication:
 		return errExtractionConflict
 	default:
-		if entries.stage != nil && !matchesCleanup(entries.stage, &p.Stage, p.Cleaning) {
-			return errExtractionConflict
-		}
-		switch {
-		case entries.backup == nil && entries.destination.matches(p.Previous):
-			// The old destination was never moved, or recovery restored it.
-		case !p.Cleaning && entries.destination == nil && entries.backup != nil && entries.backup.matches(p.Previous) && entries.stage != nil:
-			if err := verifyTreeVolume(ctx, parent, p.backup()); err != nil {
-				return err
-			}
-			if err := x.verify(parent, p, entries); err != nil {
-				return errors.Join(errExtractionConflict, err)
-			}
-			if err := renameDirectory(parent, p.backup(), parent, filepath.Base(x.path)); err != nil {
-				return fmt.Errorf("restore extraction backup: %w", err)
-			}
-			entries.destination, entries.backup = entries.backup, nil
-		default:
-			return errExtractionConflict
+		if err := x.rollback(ctx, parent, p, &entries); err != nil {
+			return err
 		}
 	}
+	return x.cleanup(ctx, records, parent, p, entries, checkpoint)
+}
 
+func (x extraction) rollback(ctx context.Context, parent *os.Root, p extractionIntent, entries *replacementEntries) error {
+	if entries.stage != nil && !matchesCleanup(entries.stage, &p.Stage, p.Cleaning) {
+		return errExtractionConflict
+	}
+	if entries.backup == nil && entries.destination.matches(p.Previous) {
+		// The old destination was never moved, or recovery restored it.
+		return nil
+	}
+	if p.Cleaning || entries.destination != nil || entries.backup == nil ||
+		!entries.backup.matches(p.Previous) || entries.stage == nil {
+		return errExtractionConflict
+	}
+	if err := verifyTreeVolume(ctx, parent, p.backup()); err != nil {
+		return err
+	}
+	if err := x.verify(parent, p, *entries); err != nil {
+		return errors.Join(errExtractionConflict, err)
+	}
+	if err := renameDirectory(parent, p.backup(), parent, filepath.Base(x.path)); err != nil {
+		return fmt.Errorf("restore extraction backup: %w", err)
+	}
+	entries.destination, entries.backup = entries.backup, nil
+	return nil
+}
+
+func (x extraction) cleanup(ctx context.Context, records *projectstate.Records, parent *os.Root, p extractionIntent, entries replacementEntries, checkpoint func(extractionPhase) error) error {
 	if p.PreviousEmpty && entries.backup != nil {
 		empty, err := directoryEmpty(parent, p.backup())
 		if err != nil {

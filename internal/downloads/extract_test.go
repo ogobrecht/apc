@@ -356,6 +356,33 @@ func TestExtractionCheckpointProcess(t *testing.T) {
 	t.Fatal("extraction missed the checkpoint")
 }
 
+func TestExtractionRecoveryBeforeFirstPublication(t *testing.T) {
+	dir := physicalTempDir(t)
+	project := extractionProject(dir, false)
+	writeZIP(t, filepath.Join(dir, "input"), "tree/file", "first")
+
+	interrupted := errors.New("stop before first extraction publication")
+	fetcher := Fetcher{extractCheckpoint: func(phase extractionPhase) error {
+		if phase == extractionJournaled {
+			return interrupted
+		}
+		return nil
+	}}
+	if _, err := fetcher.Fetch(t.Context(), project, "archive", Startup); !errors.Is(err, interrupted) {
+		t.Fatalf("interrupted extraction = %v", err)
+	}
+	destination := filepath.Join(dir, "tree")
+	checkMissing(t, destination)
+	checkExtractionSiblings(t, dir, 1)
+
+	result, err := (Fetcher{}).Fetch(t.Context(), project, "archive", Startup)
+	if err != nil || result.Fetched || !result.Extracted {
+		t.Fatalf("retry after interrupted first extraction = %+v, %v", result, err)
+	}
+	checkFile(t, filepath.Join(destination, "file"), "first")
+	checkExtractionSiblings(t, dir, 0)
+}
+
 func checkMissing(t *testing.T, path string) {
 	t.Helper()
 	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {

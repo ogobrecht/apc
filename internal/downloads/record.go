@@ -148,15 +148,22 @@ func readRecords(records projectstate.Records, key string) (ownership, *intent, 
 }
 
 func publishIntent(lock *projectstate.Locked, records *projectstate.Records, key string, pending intent) error {
-	raw, err := json.Marshal(pending)
+	if err := setRecord(&records.Recovery, key, pending); err != nil {
+		return err
+	}
+	return lock.Publish(*records)
+}
+
+func setRecord(records *map[string]json.RawMessage, key string, value any) error {
+	raw, err := json.Marshal(value)
 	if err != nil {
 		return err
 	}
-	if records.Recovery == nil {
-		records.Recovery = make(map[string]json.RawMessage)
+	if *records == nil {
+		*records = make(map[string]json.RawMessage)
 	}
-	records.Recovery[key] = raw
-	return lock.Publish(*records)
+	(*records)[key] = raw
+	return nil
 }
 
 func resolveIntent(ctx context.Context, lock *projectstate.Locked, records *projectstate.Records, key, path string, dir *os.Root, pending intent, requirePublished bool) error {
@@ -209,14 +216,9 @@ func resolveIntent(ctx context.Context, lock *projectstate.Locked, records *proj
 		}
 	}
 	if published {
-		raw, err := json.Marshal(pending.Owner)
-		if err != nil {
+		if err := setRecord(&records.Ownership, key, pending.Owner); err != nil {
 			return err
 		}
-		if records.Ownership == nil {
-			records.Ownership = make(map[string]json.RawMessage)
-		}
-		records.Ownership[key] = raw
 	}
 	delete(records.Recovery, key)
 	return lock.Publish(*records)

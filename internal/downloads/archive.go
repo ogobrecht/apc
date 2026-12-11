@@ -27,13 +27,11 @@ func expandArchive(ctx context.Context, file *os.File, size int64, stage *os.Roo
 	if n == 2 && magic[0] == 0x1f && magic[1] == 0x8b {
 		return output.tarGzip(io.NewSectionReader(file, 0, size))
 	}
-	if err := output.zip(file, size); err != nil {
-		if errors.Is(err, zip.ErrFormat) {
-			return fmt.Errorf("unrecognized archive format (expected ZIP or gzip-compressed tar): %w", err)
-		}
-		return err
+	err = output.zip(file, size)
+	if errors.Is(err, zip.ErrFormat) {
+		return fmt.Errorf("unrecognized archive format (expected ZIP or gzip-compressed tar): %w", err)
 	}
-	return nil
+	return err
 }
 
 type archiveOutput struct {
@@ -131,45 +129,56 @@ func (a archiveOutput) add(name string, mode os.FileMode, input io.Reader) error
 	if err := a.ctx.Err(); err != nil {
 		return err
 	}
-	archiveName := name
-	for strings.HasPrefix(name, "./") && name != "./" {
-		name = strings.TrimPrefix(name, "./")
+	path, err := localizeArchivePath(name, mode.IsDir())
+	if err != nil {
+		return err
 	}
-	if mode.IsDir() {
-		name = strings.TrimSuffix(name, "/")
-		if name == "." {
-			return nil // An explicit root entry represents the stage itself.
-		}
-	}
-	path, err := filepath.Localize(name)
-	if err != nil || name == "." || strings.ContainsAny(name, "\\:\x00") {
-		return fmt.Errorf("unsafe archive entry %q", archiveName)
-	}
-	if runtime.GOOS == "windows" {
-		for component := range strings.SplitSeq(name, "/") {
-			if strings.TrimRight(component, ". ") != component {
-				return fmt.Errorf("unsafe archive entry %q", archiveName)
-			}
-		}
+	if path == "." {
+		return nil // An explicit root entry represents the stage itself.
 	}
 	if err := a.mkdir(filepath.Dir(path), false); err != nil {
-		return fmt.Errorf("prepare archive entry %q: %w", archiveName, err)
+		return fmt.Errorf("prepare archive entry %q: %w", name, err)
 	}
 	if mode.IsDir() {
 		if err := a.mkdir(path, true); err != nil {
-			return fmt.Errorf("create archive entry %q: %w", archiveName, err)
+			return fmt.Errorf("create archive entry %q: %w", name, err)
 		}
 		return nil
 	}
 	file, err := a.root.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644|mode.Perm()&0o111)
 	if err != nil {
-		return fmt.Errorf("create archive entry %q: %w", archiveName, err)
+		return fmt.Errorf("create archive entry %q: %w", name, err)
 	}
 	_, copyErr := io.Copy(file, contextReader{a.ctx, input})
 	if err := errors.Join(copyErr, file.Close()); err != nil {
-		return fmt.Errorf("write archive entry %q: %w", archiveName, err)
+		return fmt.Errorf("write archive entry %q: %w", name, err)
 	}
 	return nil
+}
+
+func localizeArchivePath(archiveName string, directory bool) (string, error) {
+	name := archiveName
+	for strings.HasPrefix(name, "./") && name != "./" {
+		name = strings.TrimPrefix(name, "./")
+	}
+	if directory {
+		name = strings.TrimSuffix(name, "/")
+		if name == "." {
+			return ".", nil
+		}
+	}
+	path, err := filepath.Localize(name)
+	if err != nil || name == "." || strings.ContainsAny(name, "\\:\x00") {
+		return "", fmt.Errorf("unsafe archive entry %q", archiveName)
+	}
+	if runtime.GOOS == "windows" {
+		for component := range strings.SplitSeq(name, "/") {
+			if strings.TrimRight(component, ". ") != component {
+				return "", fmt.Errorf("unsafe archive entry %q", archiveName)
+			}
+		}
+	}
+	return path, nil
 }
 
 func (a archiveOutput) mkdir(path string, explicit bool) error {

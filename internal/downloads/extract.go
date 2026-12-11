@@ -121,9 +121,9 @@ func (f Fetcher) extractLocked(ctx context.Context, x extraction, result *Result
 	}
 	next.Stage = *staged
 	next.Success.Directory = staged.ID
-	stagedUnrecorded := true
+	removeStage := true
 	defer func() {
-		if stagedUnrecorded {
+		if removeStage {
 			_ = removeExtractionTree(context.WithoutCancel(ctx), parent, next.stage(), staged)
 		}
 	}()
@@ -150,7 +150,8 @@ func (f Fetcher) extractLocked(ctx context.Context, x extraction, result *Result
 	if err := setRecord(&snapshot.Recovery, x.key(), next); err != nil {
 		return err
 	}
-	stagedUnrecorded = false
+	// Once the journal can reference the stage, recovery owns its cleanup.
+	removeStage = false
 	if err := x.lock.Publish(snapshot.Records); err != nil {
 		return err
 	}
@@ -193,7 +194,7 @@ func (f Fetcher) extractLocked(ctx context.Context, x extraction, result *Result
 	if err := runExtractionCheckpoint(f.extractCheckpoint, extractionPublished); err != nil {
 		return err
 	}
-	if err := x.finish(ctx, &snapshot.Records, parent, next, false, true, f.extractCheckpoint); err != nil {
+	if err := x.finish(ctx, &snapshot.Records, parent, next, requireExtractionPublication, f.extractCheckpoint); err != nil {
 		return err
 	}
 	result.Extracted = true
