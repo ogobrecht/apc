@@ -15,7 +15,7 @@ import (
 
 func TestPullImages(t *testing.T) {
 	const shared = "example.org/shared:latest"
-	const clientOnly = "example.org/tool:1"
+	const clientOnly = "example.org/shared:stable"
 	const serviceOnly = "example.org/web:1"
 	registryErr := errors.New("registry unavailable")
 	accessErr := errors.New("access denied")
