@@ -29,27 +29,35 @@ type ImagePullResult struct {
 // after failures. Results are ordered by image reference, with Service and
 // Client names sorted within each result. The returned error joins all failures.
 func PullImages(ctx context.Context, adapter ImagePodman, project *config.Project) ([]ImagePullResult, error) {
-	byReference := make(map[string]ImagePullResult)
+	type imageUsers struct {
+		services []string
+		clients  []string
+	}
+	usersByReference := make(map[string]imageUsers)
 	for name, container := range project.Services {
 		reference := container.Image
-		result := byReference[reference]
-		result.Services = append(result.Services, name)
-		byReference[reference] = result
+		users := usersByReference[reference]
+		users.services = append(users.services, name)
+		usersByReference[reference] = users
 	}
 	for name, container := range project.Clients {
 		reference := container.Image
-		result := byReference[reference]
-		result.Clients = append(result.Clients, name)
-		byReference[reference] = result
+		users := usersByReference[reference]
+		users.clients = append(users.clients, name)
+		usersByReference[reference] = users
 	}
 
-	results := make([]ImagePullResult, 0, len(byReference))
+	results := make([]ImagePullResult, 0, len(usersByReference))
 	var failures []error
-	for _, reference := range slices.Sorted(maps.Keys(byReference)) {
-		result := byReference[reference]
-		result.Reference = reference
-		slices.Sort(result.Services)
-		slices.Sort(result.Clients)
+	for _, reference := range slices.Sorted(maps.Keys(usersByReference)) {
+		users := usersByReference[reference]
+		slices.Sort(users.services)
+		slices.Sort(users.clients)
+		result := ImagePullResult{
+			Reference: reference,
+			Services:  users.services,
+			Clients:   users.clients,
+		}
 		if err := adapter.PullImage(ctx, reference, podman.PullAlways); err != nil {
 			result.Err = fmt.Errorf("pull image %q: %w", reference, err)
 			failures = append(failures, result.Err)

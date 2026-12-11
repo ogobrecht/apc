@@ -20,8 +20,8 @@ const (
 	PullMissing PullPolicy = "missing"
 )
 
-// podmanImageMissingExitCode is the exit status from podman image exists when the image is absent.
-const podmanImageMissingExitCode = 1
+// podman image exists returns 1 for an absent image.
+const imageMissingExitCode = 1
 
 // CLI runs Podman on the selected connection. Its zero value uses podman from PATH.
 type CLI struct {
@@ -35,7 +35,7 @@ func (cli CLI) ImageExists(ctx context.Context, reference string) (bool, error) 
 		return true, nil
 	}
 	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) && exitErr.ExitCode() == podmanImageMissingExitCode {
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == imageMissingExitCode {
 		return false, nil
 	}
 	return false, err
@@ -50,13 +50,12 @@ func (cli CLI) run(ctx context.Context, timeout time.Duration, args ...string) e
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	command := cli.command
-	if command == nil {
-		command = func(ctx context.Context, args ...string) *exec.Cmd {
-			return exec.CommandContext(ctx, "podman", args...)
-		}
+	var cmd *exec.Cmd
+	if cli.command == nil {
+		cmd = exec.CommandContext(ctx, "podman", args...)
+	} else {
+		cmd = cli.command(ctx, args...)
 	}
-	cmd := command(ctx, args...)
 	cmd.WaitDelay = 2 * time.Second
 	_, err := cmd.Output()
 	if err == nil {
