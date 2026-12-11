@@ -7,10 +7,14 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates \
         curl \
+        fuse-overlayfs \
         git \
         jq \
         openssh-client \
+        podman \
         ripgrep \
+        slirp4netns \
+        uidmap \
         xz-utils \
     && rm -rf /var/lib/apt/lists/*
 
