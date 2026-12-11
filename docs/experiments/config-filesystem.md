@@ -330,4 +330,11 @@ The owner-exit probe also rejects a snapshot that disappears after the waiter en
 
 The concurrent reader now checks for missing state before releasing the competing writers and samples again after they exit. Every observed publication must preserve the project ID and all ownership records from the preceding read. A fault injected into the reader's final sample confirmed that the check detects a missing record. The state suite passed five runs each on Linux overlay, tmpfs, and workspace VirtioFS with Go 1.27.4. The concurrent process test passed 200 additional workspace VirtioFS runs. The macOS arm64 and Windows amd64 and arm64 state test binaries cross-compiled.
 
-Native APFS and NTFS runs and bidirectional host/guest contention, cancellation, and interruption tests on the milestone's actual Podman machine shares remain pending.
+### Issue #13 verification
+
+The project state suite passed five runs without skips on each of Linux overlay, tmpfs, and workspace VirtioFS with Go 1.27.4 on arm64. These runs verified concurrent initialization and updates through alternate paths, cancelled and timed-out waits, recovery after the owner exited, and preservation of complete snapshots and prior recovery records across interrupted publication. All processes ran inside the same Linux guest. The full unit and race suites passed, and the state test binaries cross-compiled for macOS arm64 and Windows amd64 and arm64.
+
+### Open decisions for project state
+
+- Run the full state suite on native macOS APFS and Windows NTFS and record the results. Use the Windows sharing tests to verify replacement with an open reader and preservation of the old snapshot on a sharing failure.
+- Run the share probe from each side of the actual Podman machine shares. Record contention, cancellation, owner exit, and interrupted publication with the holder or writer running first on the host and then in the guest. Keep state writers on one side of the boundary until the share passes both directions. The tested Linux QEMU VirtioFS setup failed this requirement.
