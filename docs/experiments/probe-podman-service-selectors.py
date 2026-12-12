@@ -37,8 +37,11 @@ EXEC = [
 
 def run(command, *, expected=0, stdin=None):
     result = subprocess.run(command, input=stdin, text=True, capture_output=True, timeout=30)
-    print(f"+ {shlex.join(command)}\nexit {result.returncode} "
-          f"stdout={result.stdout!r} stderr={result.stderr!r}", flush=True)
+    print(
+        f"+ {shlex.join(command)}\nexit {result.returncode} "
+        f"stdout={result.stdout!r} stderr={result.stderr!r}",
+        flush=True,
+    )
     if expected is not None:
         assert result.returncode == expected, command
     return result
@@ -121,44 +124,67 @@ def intercept_selection(backend, proxy, original, replace):
 class Probe:
     def __init__(self, root, podman, sandbox):
         self.root = root
-        self.local = [podman, "--remote=false", "--root", str(root / "store"),
-                      "--runroot", str(root / "run"), "--tmpdir", str(root / "tmp"),
-                      "--storage-driver=vfs"]
+        self.store_root = root / "store"
+        self.run_root = root / "run"
+        self.local = [
+            podman,
+            "--remote=false",
+            "--root", str(self.store_root),
+            "--runroot", str(self.run_root),
+            "--tmpdir", str(root / "tmp"),
+            "--storage-driver=vfs",
+        ]
         self.label = f"org.apc.selector-probe={root.name}"
         self.image = f"localhost/{root.name}"
-        self.flags = []
+        self.sandbox_flags = []
         if sandbox:
             empty = root / "empty"
             empty.mkdir()
-            self.flags = ["--uts=host", "--volume", f"{empty}:/proc:ro",
-                          "--volume", f"{empty}:/sys/fs/cgroup:ro",
-                          "--volume", "/dev/pts:/dev/pts:rw"]
+            self.sandbox_flags = [
+                "--uts=host",
+                "--volume", f"{empty}:/proc:ro",
+                "--volume", f"{empty}:/sys/fs/cgroup:ro",
+                "--volume", "/dev/pts:/dev/pts:rw",
+            ]
 
     def setup(self, busybox):
-        info_format = ('rootless={{.Host.Security.Rootless}} remote={{.Host.ServiceIsRemote}}\n'
-                       'graph={{.Store.GraphRoot}} run={{.Store.RunRoot}}\n'
-                       'database={{.Host.DatabaseBackend}} network={{.Host.NetworkBackend}} '
-                       'storage={{.Store.GraphDriverName}} kernel={{.Host.Kernel}}\n'
-                       '{{.Host.Distribution.Distribution}} {{.Host.Distribution.Version}} '
-                       '{{.Host.Arch}}\n{{.Host.OCIRuntime.Version}}\n{{.Host.Conmon.Version}}')
-        info = run(self.local + ["info", "--format", info_format]).stdout.splitlines()
-        assert info[:2] == ["rootless=true remote=false",
-                           f"graph={self.root / 'store'} run={self.root / 'run'}"]
+        info_format = (
+            "rootless={{.Host.Security.Rootless}} remote={{.Host.ServiceIsRemote}}\n"
+            "graph={{.Store.GraphRoot}} run={{.Store.RunRoot}}\n"
+            "database={{.Host.DatabaseBackend}} network={{.Host.NetworkBackend}} "
+            "storage={{.Store.GraphDriverName}} kernel={{.Host.Kernel}}\n"
+            "{{.Host.Distribution.Distribution}} {{.Host.Distribution.Version}} "
+            "{{.Host.Arch}}\n{{.Host.OCIRuntime.Version}}\n{{.Host.Conmon.Version}}"
+        )
+        engine_info = run(self.local + ["info", "--format", info_format]).stdout.splitlines()
+        assert engine_info[:2] == [
+            "rootless=true remote=false",
+            f"graph={self.store_root} run={self.run_root}",
+        ]
         run(self.local + ["version"])
         archive = self.root / "rootfs.tar"
         with tarfile.open(archive, "w") as tar:
-            info = tar.gettarinfo(busybox, "busybox")
-            info.uid = info.gid = 0
-            info.uname = info.gname = "root"
+            busybox_entry = tar.gettarinfo(busybox, "busybox")
+            busybox_entry.uid = busybox_entry.gid = 0
+            busybox_entry.uname = busybox_entry.gname = "root"
             with open(busybox, "rb") as binary:
-                tar.addfile(info, binary)
+                tar.addfile(busybox_entry, binary)
         run(self.local + ["import", "--quiet", str(archive), self.image])
 
     def create(self, name, identity, running):
-        cid = run(self.local + ["create", "--network=none", "--pull=never", "--stop-timeout=1",
-                               "--stop-signal=KILL", "--label", self.label, "--name", name,
-                               "--env", f"PROBE_IDENTITY={identity}", *self.flags,
-                               self.image, "/busybox", "sleep", "300"]).stdout.strip()
+        args = [
+            "create",
+            "--network=none",
+            "--pull=never",
+            "--stop-timeout=1",
+            "--stop-signal=KILL",
+            "--label", self.label,
+            "--name", name,
+            "--env", f"PROBE_IDENTITY={identity}",
+            *self.sandbox_flags,
+            self.image, "/busybox", "sleep", "300",
+        ]
+        cid = run(self.local + args).stdout.strip()
         assert re.fullmatch("[0-9a-f]{64}", cid), cid
         if running:
             run(self.local + ["start", cid])
