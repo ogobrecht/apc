@@ -56,5 +56,13 @@ The same-host API server saw the fixture at the same absolute path.
 [Static bundle](https://github.com/mgoltzsche/podman-static/releases/tag/v6.2.1) ·
 [Related sandbox setup](podman-mutations.md#reproduce-the-probe)
 
-Native macOS and Windows workflow checks and the minimum Podman version
+On macOS 26.7.3 (25G342) on arm64, native APC passed the workflow and
+removed the disposable pod using the selected rootless connection to an
+existing `applehv` machine. The macOS client was 6.2.1 and the Linux arm64
+server was 5.4.2 with netavark, crun, and overlay storage. The fixture was
+under the shared home directory. The reader retried while the web Service
+started and then received the expected marker over loopback. A repeat
+`apc start` preserved the pod and both running Services.
+
+Native Windows workflow verification and the minimum Podman version
 remain in the [runtime open decision](../implementation.md#open-decisions).
