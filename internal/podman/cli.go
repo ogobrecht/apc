@@ -1,4 +1,4 @@
-// Package podman provides adapters for the Podman CLI.
+// Package podman provides adapters for the Podman CLI and API.
 package podman
 
 import (

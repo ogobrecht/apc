@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -10,7 +11,14 @@ import (
 	"time"
 
 	"github.com/ogobrecht/apc/internal/config"
+	"github.com/ogobrecht/apc/internal/podman"
 )
+
+// ServiceExecutor verifies the project Service and executes commands in it.
+type ServiceExecutor interface {
+	ServiceInspector
+	ExecService(context.Context, podman.ContainerInspection, []string, io.Reader, io.Writer, io.Writer) (int, error)
+}
 
 // CommandStreams are the standard streams inherited by a custom command.
 type CommandStreams struct {
@@ -18,13 +26,48 @@ type CommandStreams struct {
 	Stdout, Stderr io.Writer
 }
 
-// RunCustomCommand executes a validated custom command from the project directory.
-func RunCustomCommand(ctx context.Context, directory, name string, command config.Command, args []string, streams CommandStreams) error {
-	if command.Service != nil || command.Client != nil {
-		return fmt.Errorf("custom command %q: container execution is unavailable", name)
-	}
-
+// RunCustomCommand executes a validated custom command and returns its exit
+// status when the command ran.
+func RunCustomCommand(ctx context.Context, adapter ServiceExecutor, project *config.Project, name string, args []string, streams CommandStreams) (int, error) {
+	command := project.Commands[name]
 	argv := slices.Concat(command.Command, args)
+	if command.Service != nil {
+		target, err := runningCommandService(ctx, adapter, project, *command.Service)
+		if err != nil {
+			return 0, fmt.Errorf("custom command %q: %w", name, err)
+		}
+		code, err := adapter.ExecService(ctx, target, argv, streams.Stdin, streams.Stdout, streams.Stderr)
+		if err != nil {
+			return code, fmt.Errorf("run custom command %q in service %q: %w", name, *command.Service, err)
+		}
+		return code, nil
+	}
+	if command.Client != nil {
+		return 0, fmt.Errorf("custom command %q: container execution is unavailable", name)
+	}
+	return runHostCommand(ctx, project.Directory, name, argv, streams)
+}
+
+func runningCommandService(ctx context.Context, adapter ServiceInspector, project *config.Project, name string) (podman.ContainerInspection, error) {
+	pod, err := verifyProjectPod(ctx, adapter, project)
+	if err != nil {
+		return podman.ContainerInspection{}, fmt.Errorf("service %q is unavailable: %w", name, err)
+	}
+	container, err := pod.inspectService(ctx, adapter, name)
+	if err != nil {
+		return podman.ContainerInspection{}, fmt.Errorf("service %q is unavailable: %w", name, err)
+	}
+	running, err := container.IsRunning()
+	if err != nil {
+		return podman.ContainerInspection{}, fmt.Errorf("service %q is unavailable: %w", name, err)
+	}
+	if !running {
+		return podman.ContainerInspection{}, fmt.Errorf("service %q is unavailable: container is not running", name)
+	}
+	return container, nil
+}
+
+func runHostCommand(ctx context.Context, directory, name string, argv []string, streams CommandStreams) (int, error) {
 	process := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	process.Dir = directory
 	// Inherit the environment as-is, including PWD if it is set.
@@ -33,11 +76,16 @@ func RunCustomCommand(ctx context.Context, directory, name string, command confi
 	process.WaitDelay = 2 * time.Second
 	err := process.Run()
 	if err == nil {
-		return nil
+		return 0, nil
 	}
 	// ExitCode returns -1 if the process never started or was terminated by a signal.
 	if ctxErr := ctx.Err(); ctxErr != nil && process.ProcessState.ExitCode() < 0 {
 		err = ctxErr
 	}
-	return fmt.Errorf("run custom command %q: %w", name, err)
+	var exit *exec.ExitError
+	code := 0
+	if errors.As(err, &exit) && exit.ExitCode() > 0 {
+		code = exit.ExitCode()
+	}
+	return code, fmt.Errorf("run custom command %q: %w", name, err)
 }

@@ -114,31 +114,44 @@ func (backend mutationBackend) guestUID(user, endpointPath string) (string, erro
 	return "", accountErr
 }
 
-func (cli CLI) guestMutationArgs(ctx context.Context, backend mutationBackend, target ContainerInspection, args []string) ([]string, error) {
+type selectedMachine struct {
+	name, user, uid string
+	socket          string
+}
+
+func (cli CLI) selectedMachine(ctx context.Context, backend mutationBackend) (selectedMachine, error) {
 	uri, err := cli.selectedMutationURI(ctx)
 	if err != nil {
-		return nil, err
+		return selectedMachine{}, err
 	}
 	endpoint, err := url.Parse(uri)
 	if err != nil || endpoint.Scheme != "ssh" || !sshUser.MatchString(endpoint.User.Username()) ||
 		endpoint.RawQuery != "" || endpoint.Fragment != "" {
-		return nil, errors.New("selected Podman connection must use a local machine SSH endpoint")
+		return selectedMachine{}, errors.New("selected Podman connection must use a local machine SSH endpoint")
 	}
 	switch endpoint.Hostname() {
 	case "localhost", "127.0.0.1", "::1":
 	default:
-		return nil, errors.New("selected Podman connection must use a local machine SSH endpoint")
+		return selectedMachine{}, errors.New("selected Podman connection must use a local machine SSH endpoint")
 	}
 	port, err := strconv.ParseUint(endpoint.Port(), 10, 16)
 	if err != nil || port == 0 {
-		return nil, errors.New("could not verify the selected Podman machine SSH port")
+		return selectedMachine{}, errors.New("could not verify the selected Podman machine SSH port")
 	}
 	user := endpoint.User.Username()
 	uid, err := backend.guestUID(user, endpoint.Path)
 	if err != nil {
-		return nil, err
+		return selectedMachine{}, err
 	}
 	machine, err := cli.runningMachine(ctx, int(port), user)
+	if err != nil {
+		return selectedMachine{}, err
+	}
+	return selectedMachine{name: machine, user: user, uid: uid, socket: endpoint.Path}, nil
+}
+
+func (cli CLI) guestMutationArgs(ctx context.Context, backend mutationBackend, target ContainerInspection, args []string) ([]string, error) {
+	machine, err := cli.selectedMachine(ctx, backend)
 	if err != nil {
 		return nil, err
 	}
@@ -153,10 +166,10 @@ func (cli CLI) guestMutationArgs(ctx context.Context, backend mutationBackend, t
 	store := fmt.Sprintf(storeFields, backend.Host.Hostname, backend.Store.GraphRoot, backend.Store.RunRoot, *backend.Host.Security.Rootless)
 	identity := fmt.Sprintf(serviceFields, target.ID, target.Name, target.PodID,
 		labels["managed_by"], labels["apc.project_id"], labels["apc.role"], labels["apc.name"])
-	shellArgs := []string{"sh", "-c", verifyGuestMutation, "apc", user, uid,
+	shellArgs := []string{"sh", "-c", verifyGuestMutation, "apc", machine.user, machine.uid,
 		store, identity, target.ID, storeFormat, serviceFormat}
 	command := guestShellCommand(append(shellArgs, args...)...)
-	return []string{"machine", "ssh", "--username", user, "--", machine, command}, nil
+	return []string{"machine", "ssh", "--username", machine.user, "--", machine.name, command}, nil
 }
 
 func (cli CLI) runningMachine(ctx context.Context, port int, user string) (string, error) {

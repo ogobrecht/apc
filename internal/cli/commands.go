@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"fmt"
 	"os/exec"
 
 	"github.com/ogobrecht/apc/internal/config"
@@ -29,32 +30,31 @@ func ExitCode(err error) int {
 	return 1
 }
 
-func runCustomCommand(cmd *cobra.Command, loadProject func(*cobra.Command) (*config.Project, error), args []string) error {
+func runCustomCommand(cmd *cobra.Command, loadProject func(*cobra.Command) (*config.Project, error), backend service.ServiceExecutor, args []string) error {
 	cmd.SilenceUsage = true
 	project, err := loadProject(cmd)
 	if err != nil {
 		return err
 	}
 	name := args[0]
-	command, ok := project.Commands[name]
+	_, ok := project.Commands[name]
 	if !ok {
 		return cobra.NoArgs(cmd, args)
 	}
 
-	err = service.RunCustomCommand(cmd.Context(), project.Directory, name, command, args[1:], service.CommandStreams{
-		Stdin:  cmd.InOrStdin(),
-		Stdout: cmd.OutOrStdout(),
-		Stderr: cmd.ErrOrStderr(),
+	code, err := service.RunCustomCommand(cmd.Context(), backend, project, name, args[1:], service.CommandStreams{
+		Stdin: cmd.InOrStdin(), Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr(),
 	})
+	if code == 0 {
+		return err
+	}
 	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) {
-		return err
+	if err == nil || errors.As(err, &exitErr) {
+		// The child's stderr has already been streamed.
+		cmd.SilenceErrors = true
 	}
-	code := exitErr.ExitCode()
-	if code <= 0 {
-		return err
+	if err == nil {
+		err = fmt.Errorf("custom command %q exited with status %d", name, code)
 	}
-	// The child's stderr has already been streamed.
-	cmd.SilenceErrors = true
 	return &customCommandExit{cause: err, code: code}
 }

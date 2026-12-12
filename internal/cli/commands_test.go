@@ -69,7 +69,7 @@ func TestCustomCommandPreflightFailsBeforeExecution(t *testing.T) {
 		wantErr     string
 	}{
 		{name: "publication failure", blockExport: true, wantErr: "publish "},
-		{name: "service target", target: "service = 'web'", wantErr: "container execution is unavailable"},
+		{name: "service target", target: "service = 'web'", wantErr: `service "web" is unavailable`},
 		{name: "client target", target: "client = 'tool'", wantErr: "container execution is unavailable"},
 		{name: "missing executable", wantErr: `run custom command "run-local"`},
 	}

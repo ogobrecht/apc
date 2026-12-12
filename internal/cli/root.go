@@ -41,18 +41,18 @@ func NewRootCommand(version string) *cobra.Command {
 		}
 		return config.Load(cmd.Context(), projectOptions)
 	}
+	backend := podman.CLI{}
 	root.RunE = func(cmd *cobra.Command, args []string) error {
 		if len(args) == 0 {
 			return cmd.Help()
 		}
-		return runCustomCommand(cmd, loadProject, args)
+		return runCustomCommand(cmd, loadProject, backend, args)
 	}
 	validate.RunE = func(cmd *cobra.Command, _ []string) error {
 		cmd.SilenceUsage = true
 		_, err := loadProject(cmd)
 		return err
 	}
-	backend := podman.CLI{}
 	root.AddCommand(
 		validate,
 		newInspectCommand(loadProject, backend),

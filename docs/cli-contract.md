@@ -27,6 +27,8 @@ This document is the single source of truth for the public command surface. Comm
 
 For custom commands, APC recognizes root flags before the custom command name and passes every argument after the name literally to the command, including `--help` and `--`. Built-in commands retain Cobra flag behavior.
 
+A Service invocation requires the configured Service to be running in the verified project pod. If the Service is unavailable, APC reports an error without starting it. APC streams stdin, stdout, and stderr and returns the command's exit status. It allocates a TTY when stdin and stdout are both terminals, in which case output shares the terminal stream. APC reports exec session cleanup failures on stderr and preserves an existing nonzero command exit status.
+
 A Client invocation requires a running, verified project pod. APC attempts to remove the container created for that invocation when it ends, including failure or cancellation. If cleanup fails, APC reports the error on stderr and preserves an existing nonzero Client exit status. A successful Client execution followed by failed cleanup returns a nonzero status. See [Client invocation](implementation.md#client-invocation).
 
 ## Reserved command names

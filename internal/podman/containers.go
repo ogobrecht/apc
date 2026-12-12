@@ -19,6 +19,17 @@ type ContainerInspection struct {
 	JSON json.RawMessage `json:"-"`
 }
 
+// IsRunning reads the Service's observed state without requiring startup settings.
+func (container ContainerInspection) IsRunning() (bool, error) {
+	var observation struct {
+		State struct{ Status string }
+	}
+	if err := json.Unmarshal(container.JSON, &observation); err != nil || observation.State.Status == "" {
+		return false, errors.New("could not verify running state from Podman inspection")
+	}
+	return observation.State.Status == "running", nil
+}
+
 // ErrContainerMissing indicates that Podman confirmed a container is absent.
 var ErrContainerMissing = errors.New("container is missing")
 

@@ -16,10 +16,15 @@ custom commands after loading the project and publishing `apc.json`. Use
 If loading or publication fails, APC still prints built-in help and explains
 the problem on stderr. Help and version work without Podman.
 
-Run `apc <name>` to execute a custom command configured without a Service or
-Client target. APC runs it on the host from the configuration file's directory,
-passes arguments after the name literally, and returns the command's exit
-status. See the [host custom command demo](docs/experiments/host-custom-command.md).
+Run `apc <name>` to execute a custom command. Host commands run from the
+configuration file's directory. A command with `service = 'name'` runs inside
+that verified Service if it is already running. Service execution uses local
+rootless Linux Podman or a verified Podman machine, with API 4.8 or later.
+APC passes arguments after the command name literally
+and returns the command's exit status. Service commands pass through stdin and
+allocate a TTY when stdin and stdout are both terminals. See the
+[custom command contract](docs/cli-contract.md#custom-command-execution) and
+[host custom command demo](docs/experiments/host-custom-command.md).
 
 Run `apc validate` from a project directory to check its `apc.toml` and
 publish `apc.json` beside it. APC also searches immediate subdirectories.
