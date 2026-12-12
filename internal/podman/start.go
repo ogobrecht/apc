@@ -25,7 +25,7 @@ func (cli CLI) CreatePod(ctx context.Context, name string, labels map[string]str
 	for _, port := range ports {
 		args = append(args, "--publish", port)
 	}
-	output, err := cli.runServiceMutation(ctx, "create pod", args...)
+	output, err := cli.runMutation(ctx, "create pod", args...)
 	if err != nil {
 		return "", err
 	}
@@ -38,7 +38,7 @@ func (cli CLI) CreateService(ctx context.Context, podID, name string, labels map
 		return "", errors.New("create container: could not verify pod ID")
 	}
 	args := containerCreateArgs(nil, podID, name, labels, image, command, environment, volumes)
-	output, err := cli.runServiceMutation(ctx, "create container", args...)
+	output, err := cli.runMutation(ctx, "create container", args...)
 	if err != nil {
 		return "", err
 	}
@@ -46,14 +46,17 @@ func (cli CLI) CreateService(ctx context.Context, podID, name string, labels map
 }
 
 func containerCreateArgs(options []string, podID, name string, labels map[string]string, image string, command, environment, volumes []string) []string {
-	args := appendLabels(append([]string{"create", "--pull=never", "--name", name, "--pod", podID}, options...), labels)
+	args := []string{"create", "--pull=never", "--name", name, "--pod", podID}
+	args = append(args, options...)
+	args = appendLabels(args, labels)
 	for _, entry := range environment {
 		args = append(args, "--env", entry)
 	}
 	for _, volume := range volumes {
 		args = append(args, "--volume", volume)
 	}
-	return append(append(args, "--", image), command...)
+	args = append(args, "--", image)
+	return append(args, command...)
 }
 
 // StartContainer starts only the verified Service container. Podman can report
@@ -86,7 +89,7 @@ func appendLabels(args []string, labels map[string]string) []string {
 
 // Podman can echo the command, environment, and mount paths on stderr.
 // Keep the exit status and classify known failures without quoting that output.
-func (cli CLI) runServiceMutation(ctx context.Context, action string, args ...string) ([]byte, error) {
+func (cli CLI) runMutation(ctx context.Context, action string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, mutationTimeout)
 	defer cancel()
 	output, err := cli.newCommand(ctx, args...).Output()

@@ -35,18 +35,16 @@ func (backend backendInfo) storeIdentity() string {
 // mutateService requires an inspection already checked for project ownership
 // and pod membership.
 func (cli CLI) mutateService(ctx context.Context, target ContainerInspection, operation string) ([]byte, error) {
-	action := operation + " container"
 	args, err := cli.engineMutationArgs(ctx, target, operation)
 	if err != nil {
 		return nil, err
 	}
-	return cli.runServiceMutation(ctx, action, args...)
+	return cli.runMutation(ctx, operation+" container", args...)
 }
 
 func (cli CLI) engineMutationArgs(ctx context.Context, target ContainerInspection, operation string, options ...string) ([]string, error) {
-	action := operation + " container"
-	if !fullID.MatchString(target.ID) {
-		return nil, fmt.Errorf("%s: could not verify container ID", action)
+	if !IsFullID(target.ID) {
+		return nil, fmt.Errorf("%s container: could not verify container ID", operation)
 	}
 	backend, err := cli.inspectBackend(ctx)
 	if err != nil {
@@ -177,12 +175,12 @@ func (cli CLI) guestMutationArgs(ctx context.Context, backend backendInfo, targe
 	}
 	labels := target.Config.Labels
 	role := labels["apc.role"]
-	if !fullID.MatchString(target.PodID) || target.Name == "" || labels["managed_by"] != "apc" ||
+	if !IsFullID(target.PodID) || target.Name == "" || labels["managed_by"] != "apc" ||
 		(role != "service" && role != "client") || labels["apc.project_id"] == "" || labels["apc.name"] == "" {
 		return nil, errors.New("could not verify the selected container ownership for guest mutation")
 	}
 	format := serviceFormat
-	identity := fmt.Sprintf(serviceFields, target.ID, target.Name, target.PodID,
+	identity := fmt.Sprintf(mutationIdentityFormat, target.ID, target.Name, target.PodID,
 		labels["managed_by"], labels["apc.project_id"], role, labels["apc.name"])
 	if role == "client" {
 		token := labels[ClientInvocationLabel]
@@ -237,12 +235,12 @@ var sshUser = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]*\$?$`)
 
 const storeFields = "%q %q %q %t"
 const storeFormat = `{{printf "` + storeFields + `" .Host.Hostname .Store.GraphRoot .Store.RunRoot .Host.Security.Rootless}}`
-const serviceFields = "%q %q %q %q %q %q %q"
+const mutationIdentityFormat = "%q %q %q %q %q %q %q"
 const mutationFields = `.ID .Name .Pod ` +
 	`(index .Config.Labels "managed_by") (index .Config.Labels "apc.project_id") ` +
 	`(index .Config.Labels "apc.role") (index .Config.Labels "apc.name")`
-const serviceFormat = `{{printf "` + serviceFields + `" ` + mutationFields + `}}`
-const clientMutationFormat = `{{printf "` + serviceFields + ` %q" ` + mutationFields +
+const serviceFormat = `{{printf "` + mutationIdentityFormat + `" ` + mutationFields + `}}`
+const clientMutationFormat = `{{printf "` + mutationIdentityFormat + ` %q" ` + mutationFields +
 	` (index .Config.Labels "` + ClientInvocationLabel + `")}}`
 
 // Verify and mutate over the same SSH connection. The full-ID filter handles a

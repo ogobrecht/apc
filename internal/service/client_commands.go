@@ -35,81 +35,94 @@ type clientInvocation struct {
 	token     string
 	launch    clientLaunch
 	target    podman.ContainerInspection
-	done      <-chan error
+	attached  <-chan error
 }
 
-func runClientCommand(ctx context.Context, adapter ClientExecutor, project *config.Project, name string, argv []string, streams CommandStreams) (int, error) {
+func runClientCommand(ctx context.Context, adapter ClientExecutor, project *config.Project, clientName string, argv []string, streams CommandStreams) (int, error) {
 	attachCtx, cancelAttach := context.WithCancel(ctx)
 	defer cancelAttach()
 	var code int
 	var invocation clientInvocation
 	err := projectstate.WithLifecycle(ctx, project.Directory, func(lifecycle projectstate.Lifecycle) error {
-		pod, err := verifyProjectPod(ctx, adapter, project)
-		if err != nil {
-			return err
-		}
-		if err := checkClientPod(pod.inspection); err != nil {
-			return err
-		}
-		snapshot, err := projectstate.Read(project.Directory)
-		if err != nil {
-			return err
-		}
-		if snapshot.ID != lifecycle.ID || pod.projectID != lifecycle.ID {
-			return errors.New("project identity changed during Client preflight")
-		}
-		backend, err := adapter.ClientBackend(ctx)
-		if err != nil {
-			return err
-		}
-		if err := reconcileClientLaunches(ctx, adapter, project.Directory, backend, snapshot, streams.Stderr); err != nil {
-			return err
-		}
-		client := project.Clients[name]
-		if err := prepareImage(ctx, adapter, client.Image); err != nil {
-			return err
-		}
-		if err := checkBindSources(client.Volumes); err != nil {
-			return err
-		}
-
 		invocation = clientInvocation{
 			adapter: adapter, directory: project.Directory, projectID: lifecycle.ID,
-			launch: clientLaunch{Client: name, PodID: pod.inspection.ID, Backend: backend},
+			launch: clientLaunch{Client: clientName},
 		}
-		if err := invocation.create(ctx, pod, client, argv, podman.ClientTerminal(streams.Stdin, streams.Stdout)); err != nil {
+		if err := invocation.prepare(ctx, project, argv, streams); err != nil {
 			return err
 		}
-		invocation.launch.ID = invocation.target.ID
-		if err := invocation.save(ctx, &invocation.launch); err != nil {
-			return errors.Join(err, invocation.cleanBeforeStart(ctx))
-		}
-		invocation.done, err = adapter.AttachClient(attachCtx, invocation.target, streams.Stdin, streams.Stdout, streams.Stderr)
+		attached, err := adapter.AttachClient(attachCtx, invocation.target, streams.Stdin, streams.Stdout, streams.Stderr)
 		if err != nil {
 			return errors.Join(err, invocation.cleanBeforeStart(ctx))
 		}
+		invocation.attached = attached
 
 		running, attachErr := invocation.observeStartup(attachCtx)
-		var releaseErr error
+		var recordErr error
 		if running {
 			// A later whole-pod operation can now observe this running Client.
-			releaseErr = invocation.resolve(ctx)
-			if releaseErr == nil {
+			recordErr = invocation.clearLaunchRecord(ctx)
+			if recordErr == nil {
 				return nil
 			}
 		}
-		if invocation.done != nil {
+		if invocation.attached != nil {
 			cancelAttach()
-			<-invocation.done
-			invocation.done = nil
+			<-invocation.attached
+			invocation.attached = nil
 		}
 		code, err = invocation.finish(ctx, attachErr, true)
-		return errors.Join(releaseErr, err)
+		return errors.Join(recordErr, err)
 	})
-	if err != nil || invocation.done == nil {
+	if err != nil || invocation.attached == nil {
 		return code, err
 	}
-	return invocation.finish(ctx, <-invocation.done, false)
+	return invocation.finish(ctx, <-invocation.attached, false)
+}
+
+// prepare runs under the lifecycle lock and records the verified ID before
+// the caller submits an attached start.
+func (inv *clientInvocation) prepare(ctx context.Context, project *config.Project, argv []string, streams CommandStreams) error {
+	pod, err := verifyProjectPod(ctx, inv.adapter, project)
+	if err != nil {
+		return err
+	}
+	if err := checkClientPod(pod.inspection); err != nil {
+		return err
+	}
+	snapshot, err := projectstate.Read(inv.directory)
+	if err != nil {
+		return err
+	}
+	if snapshot.ID != inv.projectID || pod.projectID != inv.projectID {
+		return errors.New("project identity changed during Client preflight")
+	}
+	backend, err := inv.adapter.ClientBackend(ctx)
+	if err != nil {
+		return err
+	}
+	if err := reconcileClientLaunches(ctx, inv.adapter, inv.directory, backend, snapshot, streams.Stderr); err != nil {
+		return err
+	}
+	client := project.Clients[inv.launch.Client]
+	if err := prepareImage(ctx, inv.adapter, client.Image); err != nil {
+		return err
+	}
+	if err := checkBindSources(client.Volumes); err != nil {
+		return err
+	}
+
+	inv.launch.PodID = pod.inspection.ID
+	inv.launch.Backend = backend
+	tty := podman.ClientTerminal(streams.Stdin, streams.Stdout)
+	if err := inv.create(ctx, pod, client, argv, tty); err != nil {
+		return err
+	}
+	inv.launch.ID = inv.target.ID
+	if err := inv.persistLaunchRecord(ctx); err != nil {
+		return errors.Join(err, inv.cleanBeforeStart(ctx))
+	}
+	return nil
 }
 
 func checkClientPod(pod podman.PodInspection) error {
@@ -149,24 +162,24 @@ func (inv *clientInvocation) create(ctx context.Context, pod verifiedPod, client
 		var token [16]byte
 		rand.Read(token[:])
 		inv.token = hex.EncodeToString(token[:])
-		if err := inv.save(ctx, &inv.launch); err != nil {
+		if err := inv.persistLaunchRecord(ctx); err != nil {
 			return err
 		}
 		if err := inv.checkCurrentPod(ctx, pod); err != nil {
-			return errors.Join(err, inv.resolve(ctx))
+			return errors.Join(err, inv.clearLaunchRecord(ctx))
 		}
 		id, createErr := inv.adapter.CreateClient(ctx, inv.launch.PodID, inv.launch.Name,
 			clientLabels(inv.projectID, inv.launch.Client, inv.token), client.Image, argv, client.Environment, client.Volumes, tty)
-		if errors.Is(createErr, podman.ErrClientNameConflict) {
-			if err := inv.resolve(ctx); err != nil {
+		switch {
+		case errors.Is(createErr, podman.ErrClientNameConflict):
+			if err := inv.clearLaunchRecord(ctx); err != nil {
 				return err
 			}
-			continue
+		case errors.Is(createErr, podman.ErrClientCreateRejected):
+			return errors.Join(createErr, inv.clearLaunchRecord(ctx))
+		default:
+			return inv.verifyCreate(ctx, pod, id, createErr)
 		}
-		if errors.Is(createErr, podman.ErrClientCreateRejected) {
-			return errors.Join(createErr, inv.resolve(ctx))
-		}
-		return inv.verifyCreate(ctx, pod, id, createErr)
 	}
 }
 
@@ -200,7 +213,7 @@ func (inv *clientInvocation) verifyCreate(ctx context.Context, pod verifiedPod, 
 		}
 		id = recovered
 	}
-	target, state, err := inspectClient(check, inv.adapter, inv.projectID, inv.token, inv.launch, id)
+	target, state, err := inv.inspect(check, id)
 	if err != nil {
 		return errors.Join(createErr, inv.unresolved(err))
 	}
@@ -220,6 +233,7 @@ func (inv *clientInvocation) verifyCreate(ctx context.Context, pod verifiedPod, 
 	return nil
 }
 
+// observeStartup clears attached if it consumes the attachment result.
 func (inv *clientInvocation) observeStartup(ctx context.Context) (bool, error) {
 	deadline := time.NewTimer(30 * time.Second)
 	defer deadline.Stop()
@@ -227,14 +241,14 @@ func (inv *clientInvocation) observeStartup(ctx context.Context) (bool, error) {
 	defer tick.Stop()
 	for {
 		select {
-		case err := <-inv.done:
-			inv.done = nil
+		case err := <-inv.attached:
+			inv.attached = nil
 			return false, err
 		case <-deadline.C:
 			return false, errors.New("timed out verifying Client startup")
 		case <-tick.C:
 			check, cancel := context.WithTimeout(ctx, 2*time.Second)
-			_, state, err := inspectClient(check, inv.adapter, inv.projectID, inv.token, inv.launch, inv.target.ID)
+			_, state, err := inv.inspect(check, inv.target.ID)
 			cancel()
 			if err == nil && state.Running {
 				return true, nil
@@ -243,10 +257,10 @@ func (inv *clientInvocation) observeStartup(ctx context.Context) (bool, error) {
 	}
 }
 
-func (inv *clientInvocation) finish(ctx context.Context, attachErr error, pending bool) (int, error) {
+func (inv *clientInvocation) finish(ctx context.Context, attachErr error, launchPending bool) (int, error) {
 	check, cancel := context.WithTimeout(context.WithoutCancel(ctx), clientRecoveryTimeout)
 	defer cancel()
-	target, state, err := inspectClient(check, inv.adapter, inv.projectID, inv.token, inv.launch, inv.target.ID)
+	target, state, err := inv.inspect(check, inv.target.ID)
 	var cleanupErr error
 	switch {
 	case errors.Is(err, podman.ErrContainerMissing):
@@ -259,11 +273,11 @@ func (inv *clientInvocation) finish(ctx context.Context, attachErr error, pendin
 	}
 	if cleanupErr != nil {
 		cleanupErr = fmt.Errorf("clean up Client %s: %w", inv.target.ID, cleanupErr)
-		if pending {
+		if launchPending {
 			cleanupErr = inv.unresolved(cleanupErr)
 		}
-	} else if pending {
-		cleanupErr = inv.resolve(ctx)
+	} else if launchPending {
+		cleanupErr = inv.clearLaunchRecord(ctx)
 	}
 
 	if state.Exited {
@@ -290,7 +304,7 @@ func (inv *clientInvocation) finish(ctx context.Context, attachErr error, pendin
 func (inv *clientInvocation) cleanBeforeStart(ctx context.Context) error {
 	check, cancel := context.WithTimeout(context.WithoutCancel(ctx), clientRecoveryTimeout)
 	defer cancel()
-	target, state, err := inspectClient(check, inv.adapter, inv.projectID, inv.token, inv.launch, inv.target.ID)
+	target, state, err := inv.inspect(check, inv.target.ID)
 	switch {
 	case errors.Is(err, podman.ErrContainerMissing):
 	case err != nil:
@@ -302,17 +316,21 @@ func (inv *clientInvocation) cleanBeforeStart(ctx context.Context) error {
 			return inv.unresolved(fmt.Errorf("clean up Client %s: %w", target.ID, err))
 		}
 	}
-	return inv.resolve(ctx)
+	return inv.clearLaunchRecord(ctx)
 }
 
-func (inv *clientInvocation) save(ctx context.Context, launch *clientLaunch) error {
-	return saveClientLaunch(ctx, inv.directory, inv.projectID, inv.token, launch)
+func (inv *clientInvocation) inspect(ctx context.Context, id string) (podman.ContainerInspection, podman.ClientState, error) {
+	return inspectClient(ctx, inv.adapter, inv.projectID, inv.token, inv.launch, id)
 }
 
-func (inv *clientInvocation) resolve(ctx context.Context) error {
+func (inv *clientInvocation) persistLaunchRecord(ctx context.Context) error {
+	return saveClientLaunch(ctx, inv.directory, inv.projectID, inv.token, &inv.launch)
+}
+
+func (inv *clientInvocation) clearLaunchRecord(ctx context.Context) error {
 	save, cancel := context.WithTimeout(context.WithoutCancel(ctx), clientRecoveryTimeout)
 	defer cancel()
-	return inv.save(save, nil)
+	return saveClientLaunch(save, inv.directory, inv.projectID, inv.token, nil)
 }
 
 func (inv *clientInvocation) unresolved(err error) error {

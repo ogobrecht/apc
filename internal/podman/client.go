@@ -237,7 +237,7 @@ func (cli CLI) RemoveClient(ctx context.Context, target ContainerInspection) err
 	mutation, cancel := context.WithTimeout(ctx, 8*time.Second)
 	args, err := cli.engineMutationArgs(mutation, target, "rm", "--force", "--time", "1")
 	if err == nil {
-		_, err = cli.runServiceMutation(mutation, "remove Client container", args...)
+		_, err = cli.runMutation(mutation, "remove Client container", args...)
 	}
 	cancel()
 	_, lookupErr := cli.findContainer(ctx, exactIDFilter(target.ID))

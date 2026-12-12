@@ -31,12 +31,12 @@ type clientLaunch struct {
 }
 
 func pendingClientLaunches(snapshot projectstate.Snapshot) (map[string]clientLaunch, error) {
-	launches := make(map[string]clientLaunch)
 	raw, exists := snapshot.Recovery[clientLaunchesKey]
 	if !exists {
-		return launches, nil
+		return make(map[string]clientLaunch), nil
 	}
-	if err := json.Unmarshal(raw, &launches); err != nil || launches == nil || len(launches) == 0 {
+	var launches map[string]clientLaunch
+	if err := json.Unmarshal(raw, &launches); err != nil || len(launches) == 0 {
 		return nil, errors.New("invalid pending Client launch records")
 	}
 	for token, launch := range launches {
@@ -87,11 +87,15 @@ func saveClientLaunch(ctx context.Context, directory, projectID, token string, l
 
 func clientLabels(projectID, client, token string) map[string]string {
 	return map[string]string{
-		"managed_by": "apc", "apc.project_id": projectID, "apc.role": "client",
-		"apc.name": client, podman.ClientInvocationLabel: token,
+		"managed_by":                 "apc",
+		"apc.project_id":             projectID,
+		"apc.role":                   "client",
+		"apc.name":                   client,
+		podman.ClientInvocationLabel: token,
 	}
 }
 
+// inspectClient returns a verified target even if launch state cannot be read.
 func inspectClient(ctx context.Context, adapter ClientExecutor, projectID, token string, launch clientLaunch, id string) (podman.ContainerInspection, podman.ClientState, error) {
 	target, err := adapter.InspectExactContainer(ctx, id)
 	if err != nil {
