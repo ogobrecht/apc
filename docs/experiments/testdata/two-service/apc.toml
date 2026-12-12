@@ -1,0 +1,33 @@
+version = 1
+
+[pod]
+name = "apc-localhost-demo"
+
+[pod.labels]
+"apc.demo" = "apc-localhost-demo"
+
+[downloads.content]
+source = "./hello.txt"
+target = "./downloaded content/hello.txt"
+
+[services.web]
+image = "docker.io/library/busybox:1.37.0"
+volumes = ["./downloaded content:/srv:ro"]
+command = ["/bin/sh", "-ec", '''
+printf 'download: %s\n' "$(cat /srv/hello.txt)"
+exec httpd -f -p 127.0.0.1:8080 -h /srv
+''']
+
+[services.reader]
+image = "docker.io/library/busybox:1.37.0"
+command = ["/bin/sh", "-ec", '''
+for attempt in $(seq 1 30); do
+    if body=$(wget -q -Y off -T 2 -O - http://localhost:8080/hello.txt); then
+        printf 'localhost response: %s\n' "$body"
+        exec sleep 3600
+    fi
+    sleep 1
+done
+echo 'no response from localhost:8080' >&2
+exit 1
+''']

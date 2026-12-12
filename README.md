@@ -64,3 +64,7 @@ terminal output and preserves Podman's stdout and stderr streams. Logs use
 the same container verification and missing-Service rules as inspection. If
 logging fails, APC reports the affected Service and exits unsuccessfully.
 Output already written remains available.
+
+Run the [two-Service Podman demo](docs/experiments/two-service-localhost.md)
+to see a Service serve a downloaded file to another Service over
+`localhost` and verify the workflow with the opt-in integration check.
