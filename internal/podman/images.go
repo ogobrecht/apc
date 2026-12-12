@@ -2,6 +2,7 @@ package podman
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os/exec"
 	"time"
@@ -37,4 +38,29 @@ func (cli CLI) ImageExists(ctx context.Context, reference string) (bool, error) 
 func (cli CLI) PullImage(ctx context.Context, reference string, policy PullPolicy) error {
 	_, err := cli.run(ctx, 30*time.Minute, "pull", "--policy="+string(policy), "--", reference)
 	return err
+}
+
+// ImageCommand reads the default command from a container's original image ID.
+func (cli CLI) ImageCommand(ctx context.Context, id string) ([]string, error) {
+	if !fullID.MatchString(id) {
+		return nil, errors.New("could not verify original image ID")
+	}
+	output, err := cli.run(ctx, inspectionTimeout, "image", "inspect", "--", id)
+	if err != nil {
+		return nil, err
+	}
+	var image struct {
+		ID     string `json:"Id"`
+		Config struct {
+			Command json.RawMessage `json:"Cmd"`
+		} `json:"Config"`
+	}
+	if _, err := decodeInspection(output, "image", &image); err != nil {
+		return nil, errors.New("could not decode original image inspection")
+	}
+	var command []string
+	if image.ID != id || json.Unmarshal(image.Config.Command, &command) != nil {
+		return nil, errors.New("could not verify original image command")
+	}
+	return command, nil
 }

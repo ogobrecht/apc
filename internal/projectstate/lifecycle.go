@@ -1,0 +1,149 @@
+package projectstate
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/user"
+)
+
+const lifecycleDir = ".apc-lifecycle"
+
+var errLifecycleIdentityChanged = errors.New("project identity changed while acquiring lifecycle lock")
+
+// Lifecycle holds the per-account lifecycle lock for a project identity.
+type Lifecycle struct {
+	ID        string
+	published bool
+	configDir string
+}
+
+// HasIdentity reports whether the project had a published identity on entry.
+func (l Lifecycle) HasIdentity() bool { return l.published }
+
+// Initialize publishes the reserved identity after the caller has ruled out
+// adoption. A cooperating state writer can win first, in which case preflight
+// will be retried under the published identity's lifecycle lock.
+func (l Lifecycle) Initialize(ctx context.Context) error {
+	return WithLock(ctx, l.configDir, func(lock *Locked) error {
+		snapshot, err := lock.initializeID(l.ID, (*os.Root).Rename)
+		if err != nil {
+			return err
+		}
+		if snapshot.ID != l.ID {
+			return errLifecycleIdentityChanged
+		}
+		return nil
+	})
+}
+
+// WithLifecycle serializes cooperating lifecycle operations from before
+// preflight through the final mutation, including across copies of a project.
+func WithLifecycle(ctx context.Context, configDir string, fn func(Lifecycle) error) error {
+	account, err := user.Current()
+	if err != nil {
+		return fmt.Errorf("locate account home for lifecycle lock: %w", err)
+	}
+	return withLifecycle(ctx, account.HomeDir, configDir, fn)
+}
+
+func withLifecycle(ctx context.Context, home, configDir string, fn func(Lifecycle) error) error {
+	run := func(snapshot Snapshot) error {
+		lifecycle := Lifecycle{ID: snapshot.ID, published: snapshot.ID != "", configDir: configDir}
+		if !lifecycle.published {
+			lifecycle.ID = newID()
+		}
+		return namedLifecycleLock(ctx, home, lifecycle.ID+".lock", func() error {
+			current, err := Read(configDir)
+			if err != nil && !errors.Is(err, ErrMissing) {
+				return err
+			}
+			if current.ID != snapshot.ID {
+				return errLifecycleIdentityChanged
+			}
+			return fn(lifecycle)
+		})
+	}
+	for ctx.Err() == nil {
+		snapshot, err := Read(configDir)
+		switch {
+		case errors.Is(err, ErrMissing):
+			// Serialize first starts until there is an ID that can be used
+			// by both the original directory and any copies.
+			err = namedLifecycleLock(ctx, home, "initialize.lock", func() error {
+				snapshot, err := Read(configDir)
+				if err != nil && !errors.Is(err, ErrMissing) {
+					return err
+				}
+				return run(snapshot)
+			})
+		case err == nil:
+			err = run(snapshot)
+		}
+		if !errors.Is(err, errLifecycleIdentityChanged) {
+			return err
+		}
+	}
+	return ctx.Err()
+}
+
+func namedLifecycleLock(ctx context.Context, home, name string, fn func() error) error {
+	file, err := acquireLifecycleLock(ctx, home, name)
+	if err != nil {
+		return fmt.Errorf("acquire lifecycle lock %q: %w", name, err)
+	}
+	defer file.Close()
+	return fn()
+}
+
+func acquireLifecycleLock(ctx context.Context, home, name string) (*os.File, error) {
+	parent, err := os.OpenRoot(home)
+	if err != nil {
+		return nil, err
+	}
+	defer parent.Close()
+	if err := parent.Mkdir(lifecycleDir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return nil, err
+	}
+	entry, err := parent.Lstat(lifecycleDir)
+	if err != nil {
+		return nil, err
+	}
+	if !entry.IsDir() {
+		return nil, errors.New("expected a lifecycle lock directory entry")
+	}
+	dir, err := parent.OpenRoot(lifecycleDir)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	if err := checkDirectoryEntry(parent, dir, lifecycleDir, entry); err != nil {
+		return nil, err
+	}
+	info, err := regularEntry(dir, name)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	file, err := openNamedLockEntry(dir, name, info)
+	if err != nil {
+		return nil, err
+	}
+	check := func() error {
+		if err := checkDirectoryEntry(parent, dir, lifecycleDir, entry); err != nil {
+			return err
+		}
+		return checkLockFile(dir, name, file, nil)
+	}
+	wait, cancel := context.WithTimeout(ctx, lockTimeout)
+	defer cancel()
+	if err := waitForLock(wait, file, check, nil); err != nil {
+		file.Close()
+		return nil, err
+	}
+	if err := check(); err != nil {
+		file.Close()
+		return nil, err
+	}
+	return file, nil
+}

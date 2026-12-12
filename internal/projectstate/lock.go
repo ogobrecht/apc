@@ -67,27 +67,31 @@ func withLock(ctx context.Context, configDir string, onContention func(), fn fun
 }
 
 func openLockEntry(dir *os.Root, entry os.FileInfo) (*os.File, error) {
+	return openNamedLockEntry(dir, lockFile, entry)
+}
+
+func openNamedLockEntry(dir *os.Root, name string, entry os.FileInfo) (*os.File, error) {
 	const flags = os.O_RDWR | nonblock
 	if entry == nil {
 		// Exclusive creation cannot follow a symlink introduced after Lstat.
-		file, err := dir.OpenFile(lockFile, flags|os.O_CREATE|os.O_EXCL, 0o600)
+		file, err := dir.OpenFile(name, flags|os.O_CREATE|os.O_EXCL, 0o600)
 		if !errors.Is(err, os.ErrExist) {
 			return file, err
 		}
 		// A competing initializer may have created the same lock.
-		entry, err = regularEntry(dir, lockFile)
+		entry, err = regularEntry(dir, name)
 		if err != nil {
 			return nil, err
 		}
 	}
-	file, err := dir.OpenFile(lockFile, flags, 0)
+	file, err := dir.OpenFile(name, flags, 0)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("lock file changed: %w", err)
 	}
 	if err != nil {
 		return nil, err
 	}
-	if err := checkLockFile(dir, file, entry); err != nil {
+	if err := checkLockFile(dir, name, file, entry); err != nil {
 		file.Close()
 		return nil, err
 	}
@@ -98,11 +102,11 @@ func (l *Locked) checkLock() error {
 	if err := checkStateDir(l.project, l.dir, nil); err != nil {
 		return err
 	}
-	return checkLockFile(l.dir, l.lock, nil)
+	return checkLockFile(l.dir, lockFile, l.lock, nil)
 }
 
-func checkLockFile(dir *os.Root, file *os.File, observed os.FileInfo) error {
-	entry, err := dir.Lstat(lockFile)
+func checkLockFile(dir *os.Root, name string, file *os.File, observed os.FileInfo) error {
+	entry, err := dir.Lstat(name)
 	if errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("lock file changed: %w", err)
 	}
@@ -137,16 +141,20 @@ func checkLockEntry(file *os.File, entry, observed os.FileInfo) error {
 }
 
 func (l *Locked) waitForLock(ctx context.Context, onContention func()) error {
+	return waitForLock(ctx, l.lock, l.checkLock, onContention)
+}
+
+func waitForLock(ctx context.Context, file *os.File, check func() error, onContention func()) error {
 	ticker := time.NewTicker(lockInterval)
 	defer ticker.Stop()
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := l.checkLock(); err != nil {
+		if err := check(); err != nil {
 			return err
 		}
-		acquired, err := tryLock(l.lock)
+		acquired, err := tryLock(file)
 		if err != nil {
 			return err
 		}

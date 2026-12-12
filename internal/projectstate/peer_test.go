@@ -75,6 +75,12 @@ func TestStatePeer(t *testing.T) {
 		}
 		return
 	}
+	if mode == "lifecycle-hold" {
+		if err := withLifecycle(t.Context(), key, dir, func(Lifecycle) error { return pause() }); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
 	err := WithLock(t.Context(), dir, func(locked *Locked) error {
 		switch mode {
 		case "hold", "probe-hold":

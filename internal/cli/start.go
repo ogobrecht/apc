@@ -1,0 +1,29 @@
+package cli
+
+import (
+	"fmt"
+
+	"github.com/ogobrecht/apc/internal/config"
+	"github.com/ogobrecht/apc/internal/service"
+	"github.com/spf13/cobra"
+)
+
+func newStartCommand(loadProject func(*cobra.Command) (*config.Project, error), adapter service.StartPodman) *cobra.Command {
+	return &cobra.Command{
+		Use:          "start [service...]",
+		Short:        "Start selected services in the project pod",
+		SilenceUsage: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			project, err := loadProject(cmd)
+			if err != nil {
+				return err
+			}
+			return service.StartProject(cmd.Context(), adapter, project, args, service.StartOptions{
+				Fetcher: downloadFetcher(cmd),
+				Report: func(result service.StartResult) {
+					fmt.Fprintf(cmd.OutOrStdout(), "Service %q: %s\n", result.Name, result.Status)
+				},
+			})
+		},
+	}
+}

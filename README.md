@@ -38,6 +38,16 @@ bind-mount sources can be created after pulling. See the [download
 workflow](docs/implementation.md#downloads-and-pull) for ownership and
 recovery details.
 
+Run `apc start` to start all configured Services, or use
+`apc start web db` to select Services. APC creates the project pod and any
+missing selected containers, then starts the selected containers that are
+stopped. Pod ports come from all configured Services and Clients. Before
+startup, APC checks ownership and configuration drift, prepares missing
+selected images and project Downloads, and checks the host bind sources
+needed for startup. Verified running Services stay running. If startup
+fails after another Service has started, APC reports both results and
+exits unsuccessfully.
+
 Run `apc inspect` to print an indented JSON array of the project's Service
 containers, or pass names with `apc inspect web db` to inspect a selection.
 APC verifies each container's ownership and membership in the project pod.

@@ -39,18 +39,9 @@ type verifiedService struct {
 
 func selectServices(ctx context.Context, adapter ServiceInspector, project *config.Project, names []string) ([]verifiedService, []string, error) {
 	explicit := len(names) != 0
-	if explicit {
-		var unknown []string
-		for _, name := range names {
-			if _, configured := project.Services[name]; !configured {
-				unknown = append(unknown, name)
-			}
-		}
-		if len(unknown) != 0 {
-			return nil, nil, fmt.Errorf("unknown services: %q", unknown)
-		}
-	} else {
-		names = slices.Sorted(maps.Keys(project.Services))
+	names, err := serviceNames(project, names)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	pod, err := verifyProjectPod(ctx, adapter, project)
@@ -116,4 +107,20 @@ func (p verifiedPod) hasServiceMember(container podman.ContainerInspection) bool
 	return slices.ContainsFunc(pod.Containers, func(member podman.PodContainer) bool {
 		return member.ID == container.ID
 	})
+}
+
+func serviceNames(project *config.Project, names []string) ([]string, error) {
+	if len(names) == 0 {
+		return slices.Sorted(maps.Keys(project.Services)), nil
+	}
+	var unknown []string
+	for _, name := range names {
+		if _, configured := project.Services[name]; !configured {
+			unknown = append(unknown, name)
+		}
+	}
+	if len(unknown) != 0 {
+		return nil, fmt.Errorf("unknown services: %q", unknown)
+	}
+	return names, nil
 }

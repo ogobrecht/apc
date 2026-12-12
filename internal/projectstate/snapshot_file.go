@@ -45,11 +45,15 @@ func openStateDirEntry(project *os.Root, observed os.FileInfo) (*os.Root, error)
 }
 
 func checkStateDir(project, dir *os.Root, observed os.FileInfo) error {
-	// Lstat rejects a symlink even when it points to the original directory.
-	entry, err := project.Lstat(stateDir)
-	if errors.Is(err, os.ErrNotExist) {
+	if err := checkDirectoryEntry(project, dir, stateDir, observed); err != nil {
 		return fmt.Errorf("state directory changed: %w", err)
 	}
+	return nil
+}
+
+func checkDirectoryEntry(project, dir *os.Root, name string, observed os.FileInfo) error {
+	// Lstat rejects a symlink even when it points to the original directory.
+	entry, err := project.Lstat(name)
 	if err != nil {
 		return err
 	}
@@ -58,7 +62,7 @@ func checkStateDir(project, dir *os.Root, observed os.FileInfo) error {
 		return err
 	}
 	if !entry.IsDir() || !os.SameFile(info, entry) || (observed != nil && !os.SameFile(info, observed)) {
-		return errors.New("state directory changed")
+		return fmt.Errorf("directory %q changed", name)
 	}
 	return nil
 }

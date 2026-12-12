@@ -18,6 +18,9 @@ type PodInspection struct {
 	JSON             json.RawMessage   `json:"-"`
 }
 
+// ErrPodMissing indicates that Podman confirmed a pod is absent.
+var ErrPodMissing = errors.New("is missing")
+
 // PodContainer identifies a container listed in a pod inspection.
 type PodContainer struct {
 	ID string `json:"Id"`
@@ -48,7 +51,7 @@ func (cli CLI) diagnosePodInspectError(ctx context.Context, name string, inspect
 	_, existsErr := cli.run(ctx, inspectionTimeout, "pod", "exists", "--", name)
 	var existsExitErr *exec.ExitError
 	if errors.As(existsErr, &existsExitErr) && existsExitErr.ExitCode() == inspectionTargetMissingExitCode {
-		return fmt.Errorf("pod %q is missing", name)
+		return fmt.Errorf("pod %q %w", name, ErrPodMissing)
 	}
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("inspect pod %q: %w", name, err)

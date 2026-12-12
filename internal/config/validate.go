@@ -69,14 +69,14 @@ func (p *Project) validateContainers(section string, containers map[string]Conta
 		container := containers[name]
 		for i, port := range container.Ports {
 			portField := fmt.Sprintf("%s.ports[%d]", field, i)
-			first, last, err := hostPortRange(port)
+			mapping, err := ParsePublishedPort(port)
 			if err != nil {
 				return fmt.Errorf("%s: %w", portField, err)
 			}
-			if first == 0 {
+			if mapping.HostFirst == 0 {
 				continue // Podman assigns the host port.
 			}
-			for hostPort := first; hostPort <= last; hostPort++ {
+			for hostPort := mapping.HostFirst; hostPort <= mapping.HostLast; hostPort++ {
 				if previous, exists := hostPorts[hostPort]; exists {
 					return fmt.Errorf("%s: host port overlaps %s", portField, previous)
 				}
@@ -124,12 +124,23 @@ func (p *Project) validateCommands(reserved []string) error {
 	return nil
 }
 
-// hostPortRange returns the inclusive host port range, or (0, 0) if Podman assigns it.
-func hostPortRange(mapping string) (int, int, error) {
+// PublishedPort holds the validated addresses and ranges for one publish argument.
+type PublishedPort struct {
+	HostIP, Protocol              string
+	HostFirst, HostLast           int
+	ContainerFirst, ContainerLast int
+}
+
+// ParsePublishedPort parses a Podman publish argument. A zero host port means
+// the backend assigns one.
+func ParsePublishedPort(mapping string) (PublishedPort, error) {
 	address, protocol, hasProtocol := strings.Cut(mapping, "/")
 	protocol = strings.ToLower(protocol)
-	if hasProtocol && protocol != "tcp" && protocol != "udp" && protocol != "sctp" {
-		return 0, 0, fmt.Errorf("port protocol must be tcp, udp, or sctp")
+	if !hasProtocol {
+		protocol = "tcp"
+	}
+	if protocol != "tcp" && protocol != "udp" && protocol != "sctp" {
+		return PublishedPort{}, fmt.Errorf("port protocol must be tcp, udp, or sctp")
 	}
 	host, container := "", address
 	if colon := strings.LastIndexByte(address, ':'); colon >= 0 {
@@ -137,29 +148,31 @@ func hostPortRange(mapping string) (int, int, error) {
 	}
 	containerFirst, containerLast, ok := parsePortRange(container)
 	if !ok || containerFirst == 0 {
-		return 0, 0, fmt.Errorf("expected a container port or range from 1 to 65535")
+		return PublishedPort{}, fmt.Errorf("expected a container port or range from 1 to 65535")
 	}
+	port := PublishedPort{Protocol: protocol, ContainerFirst: containerFirst, ContainerLast: containerLast}
 	if strings.Contains(host, ":") {
 		ip, hostPort, err := net.SplitHostPort(host)
 		if err != nil {
-			return 0, 0, fmt.Errorf("invalid host IP or port syntax")
+			return PublishedPort{}, fmt.Errorf("invalid host IP or port syntax")
 		}
 		if net.ParseIP(ip) == nil {
-			return 0, 0, fmt.Errorf("expected a host IP address")
+			return PublishedPort{}, fmt.Errorf("expected a host IP address")
 		}
-		host = hostPort
+		port.HostIP, host = ip, hostPort
 	}
 	if host == "" {
-		return 0, 0, nil
+		return port, nil
 	}
 	first, last, ok := parsePortRange(host)
 	if !ok || first == 0 {
-		return 0, 0, fmt.Errorf("expected a host port or range from 1 to 65535")
+		return PublishedPort{}, fmt.Errorf("expected a host port or range from 1 to 65535")
 	}
 	if last-first != containerLast-containerFirst {
-		return 0, 0, fmt.Errorf("host and container port ranges must have the same size")
+		return PublishedPort{}, fmt.Errorf("host and container port ranges must have the same size")
 	}
-	return first, last, nil
+	port.HostFirst, port.HostLast = first, last
+	return port, nil
 }
 
 func parsePortRange(value string) (int, int, bool) {

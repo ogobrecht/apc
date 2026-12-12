@@ -21,21 +21,8 @@ func newPullCommand(loadProject func(*cobra.Command) (*config.Project, error), a
 			if err != nil {
 				return err
 			}
-			fetcher := downloads.Fetcher{
-				Warn: func(path string) {
-					cmd.PrintErrf("Warning: replacing download output %q\n", path)
-				},
-				Progress: func(received, total int64) {
-					switch {
-					case total < 0:
-						cmd.PrintErrf("Download progress: %d bytes\n", received)
-					case received < total:
-						cmd.PrintErrf("Download progress: %d/%d bytes\n", received, total)
-					}
-				},
-			}
 			return service.PullProject(cmd.Context(), adapter, project, service.PullOptions{
-				Fetcher: fetcher,
+				Fetcher: downloadFetcher(cmd),
 				ImageResult: func(result service.ImagePullResult) {
 					printImagePullResult(cmd, result)
 				},
@@ -78,4 +65,20 @@ func printDownloadResult(cmd *cobra.Command, name string, result downloads.Resul
 		status += ", extraction already present"
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "Download %q: %s (%q)\n", name, status, result.Path)
+}
+
+func downloadFetcher(cmd *cobra.Command) downloads.Fetcher {
+	return downloads.Fetcher{
+		Warn: func(path string) {
+			cmd.PrintErrf("Warning: replacing download output %q\n", path)
+		},
+		Progress: func(received, total int64) {
+			switch {
+			case total < 0:
+				cmd.PrintErrf("Download progress: %d bytes\n", received)
+			case received < total:
+				cmd.PrintErrf("Download progress: %d/%d bytes\n", received, total)
+			}
+		},
+	}
 }

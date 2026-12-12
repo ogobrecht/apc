@@ -40,8 +40,12 @@ func verifyProjectPod(ctx context.Context, adapter PodInspector, project *config
 	if err != nil {
 		return verifiedPod{}, fmt.Errorf("verify pod %q: %w", name, err)
 	}
-	if pod.Name != name || pod.Labels["managed_by"] != "apc" || pod.Labels["apc.project_id"] != state.ID {
+	return checkPodOwnership(pod, name, state.ID)
+}
+
+func checkPodOwnership(pod podman.PodInspection, name, projectID string) (verifiedPod, error) {
+	if pod.Name != name || pod.Labels["managed_by"] != "apc" || pod.Labels["apc.project_id"] != projectID {
 		return verifiedPod{}, fmt.Errorf("pod %q has an ownership conflict: expected the project pod name and matching managed_by and apc.project_id labels", name)
 	}
-	return verifiedPod{inspection: pod, projectID: state.ID}, nil
+	return verifiedPod{inspection: pod, projectID: projectID}, nil
 }

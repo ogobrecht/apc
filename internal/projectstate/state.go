@@ -129,13 +129,24 @@ func (l *Locked) Initialize() (Snapshot, error) {
 }
 
 func (l *Locked) initialize(replace func(*os.Root, string, string) error) (Snapshot, error) {
+	return l.initializeID("", replace)
+}
+
+func newID() string {
+	var id [idBytes]byte
+	rand.Read(id[:])
+	return hex.EncodeToString(id[:])
+}
+
+func (l *Locked) initializeID(id string, replace func(*os.Root, string, string) error) (Snapshot, error) {
 	snapshot, err := l.Read()
 	if !errors.Is(err, ErrMissing) {
 		return snapshot, err
 	}
-	var id [idBytes]byte
-	rand.Read(id[:])
-	snapshot.ID = hex.EncodeToString(id[:])
+	if id == "" {
+		id = newID()
+	}
+	snapshot.ID = id
 	if err := l.write(snapshot, nil, replace); err != nil {
 		return Snapshot{}, err
 	}

@@ -79,6 +79,52 @@ After APC observes or publishes a project identity under a lock, later locked re
 - Use the verified resource ID for Podman mutations wherever the operation supports it. If that ID disappears, report the failure and preserve completed work. Never fall back to mutating a replacement by name.
 - Immediately before whole-pod restart or removal, recheck membership and client state for the verified pod. Apply the infra, unrecognized-container, and running-client checks again. Verify what guarantees Podman provides when direct changes race with the final check.
 
+### Service startup
+
+APC stores lifecycle lock files in `~/.apc-lifecycle/` under the local OS
+account's home directory. The filename comes from the persisted project ID,
+so copies of a project under the same account use the same lock even when
+their config paths and state files differ. An initialization lock serializes
+first starts before an ID is available. The process reserves an ID and holds
+its lifecycle lock before preflight, then publishes the ID under the project
+state lock only after ruling out adoption. If another state writer publishes
+an identity first, APC retries preflight under that identity's lifecycle lock.
+The lock wait is bounded to ten seconds or the caller's earlier deadline.
+Lock files stay in place and the OS releases the lock when its handle closes.
+
+On rootless Linux Podman 4.3.1 and 6.2.1, the pod's infra configuration
+reports effective publish bindings, including expanded ranges and assigned
+host ports. An omitted IPv4 host address appears as an empty string on
+4.3.1 and as `0.0.0.0` on 6.2.1. Service inspection retains APC's original
+create arguments alongside the effective command, environment, and mount
+fields. APC checks the original image spelling and compares configured
+settings using these observations. It uses the original image ID when it
+needs the image's command default. For environment drift, it can establish
+the configured values of literal assignments. Bare names and wildcards
+depend on the backend's environment and can cause a later start to refuse
+the container when it cannot verify those settings. Mount checks use
+observed bind paths and volume identities. If a configured option lacks
+corresponding evidence, startup reports that it could not verify the option.
+
+Startup uses `podman container start --filter 'id=^<full-ID>$'` and requires
+stdout to contain exactly the verified ID. On both tested Linux releases, a
+disappeared ID yielded empty output and APC returned failure. A replacement
+named after the disappeared ID stayed in the created state. In each run an
+earlier selected Service had already started and remained running. The
+Linux checks also covered an all-selection preflight failure caused by
+drift in a running Service, concurrent first starts, and concurrent starts
+from two copies of a project with the same ID. The copied project waited
+before its first Podman call until the original finished its mutation.
+
+The 6.2.1 smoke test pulled a missing selected image from a local registry,
+left unselected Service and Client images absent, and used a local Download
+as a bind source. When a source disappeared after APC's host check, Podman
+rejected the bind and APC reported the backend failure without printing the
+path. The Linux sandbox runs used an isolated VFS store and network sandbox
+workarounds. The published-port check verified Podman creation and
+inspection. Traffic through published ports still needs a runtime check on
+a host with Podman's rootless networking prerequisites.
+
 ## Downloads and pull
 
 - Keep fetch decisions, extraction, output ownership, and recovery in the download module in `internal/downloads`. Both `pull` and `start` use this module. Their orchestration owns image pulls, command-wide reporting, and whether to proceed with service startup.
@@ -197,9 +243,12 @@ The whole project is intended for local development and prototyping, not product
 - Resource ownership: define detailed container recognition checks and the exact manual CA recovery procedure once the state format is implemented.
 - Ownership and drift inspection: use the [rootless Linux capture](experiments/podman-inspect.md) as evidence for ownership fields and observed equivalences. Verify both modes of `apc inspect` against live current Podman releases and native macOS and Windows Podman machines. Include Service membership fields and exit statuses that distinguish missing containers from backend errors. Resolve the [verification gaps](experiments/podman-inspect.md#remaining-gaps) for original image references, command defaults, environment provenance, mount paths and options, and port forms.
 - Verify Service log following against a running workload on Linux and verify snapshots, following, output streams, terminal color, and cancellation on native macOS and Windows Podman machines. On rootless Linux Podman 4.3.1, two verified containers with seeded k8s-file logs passed snapshot and terminal-color checks. The local sandbox blocked starting those workloads. Determine whether Podman offers an exact-ID log selector across supported backends so a container named after a vanished ID cannot take over a positional log lookup. See the [positional ID lookup results](experiments/podman-mutations.md#verified-ids-and-name-reuse).
-- Determine how to share the lifecycle lock between local copies that have the same project identity.
-- Verify image preparation with live rootless Podman on Linux and with Podman machines on macOS and Windows. Confirm that image lookup distinguishes a missing reference from a backend failure, explicit pulls refresh existing `latest` images, and startup fetches only missing selected Service images. Repeat the whole-project `apc pull` check with mixed image and download results and an existing pod on native macOS and Windows.
-- The [Podman mutation probe](experiments/podman-mutations.md) on local rootless 4.3.1 found that positional full IDs can resolve as names after disappearance. Verify exact-ID service filters and missing-target reporting on supported backends, and determine whether an exact-ID selector is available for whole pods.
+- Verify lifecycle lock contention and release, Service startup inspection,
+  exact-ID filtering, progress, and bind diagnostics on native macOS and
+  Windows with Podman machines. Determine lifecycle coordination across
+  accounts or hosts that share a remote Podman backend.
+- Verify image lookup, explicit image refresh, and selected-image preparation with Podman machines on macOS and Windows. Podman 4.3.1 lacks the standalone `pull --policy=missing` option used by startup. Repeat the whole-project `apc pull` check with mixed image and download results and an existing pod on native macOS and Windows.
+- The [Podman mutation probe](experiments/podman-mutations.md) on local rootless 4.3.1 found that positional full IDs can resolve as names after disappearance. Service start has exact-ID filter evidence on local Linux. Verify selectors for the other lifecycle commands and determine whether an exact-ID selector is available when assigning a new container to a pod or mutating the whole pod.
 - The [whole-pod race results](experiments/podman-mutations.md#whole-pod-race-window) show that Podman can act on members added or Clients started after final inspection, and that unforced removal can fail after partial changes. Determine how to enforce the lifecycle rules under direct Podman races and verify behavior on current releases and macOS and Windows Podman machines.
 - The [Client launch probe](experiments/podman-client.md) on local rootless Podman 4.3.1 found that conflicts, unrelated errors, and a failure after creation can share exit 125. A CID file can be available before a workload starts, and the outer attached process can exit while the Client remains running. Verify conflict diagnostics, invocation-to-ID correlation after lost responses, and lock-release signals across supported backends.
 - Verify terminal and pipe behavior through APC's subprocess wiring, cancellation during creation and startup, and bounded cleanup when the backend times out or becomes unreachable. Include [the Client probe's remaining cases](experiments/podman-client.md#remaining-verification) on current releases and macOS and Windows Podman machines.
