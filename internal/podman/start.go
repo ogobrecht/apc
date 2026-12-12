@@ -16,6 +16,9 @@ const mutationTimeout = 2 * time.Minute
 
 var fullID = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
+// IsFullID reports whether id is a complete Podman resource ID.
+func IsFullID(id string) bool { return fullID.MatchString(id) }
+
 // CreatePod creates the infra container and publishes ports on the shared namespace.
 func (cli CLI) CreatePod(ctx context.Context, name string, labels map[string]string, ports []string) (string, error) {
 	args := appendLabels([]string{"pod", "create", "--name", name, "--infra-name", name + "-infra"}, labels)
@@ -34,19 +37,23 @@ func (cli CLI) CreateService(ctx context.Context, podID, name string, labels map
 	if !fullID.MatchString(podID) {
 		return "", errors.New("create container: could not verify pod ID")
 	}
-	args := appendLabels([]string{"create", "--pull=never", "--name", name, "--pod", podID}, labels)
+	args := containerCreateArgs(nil, podID, name, labels, image, command, environment, volumes)
+	output, err := cli.runServiceMutation(ctx, "create container", args...)
+	if err != nil {
+		return "", err
+	}
+	return reportedID(output, "create container")
+}
+
+func containerCreateArgs(options []string, podID, name string, labels map[string]string, image string, command, environment, volumes []string) []string {
+	args := appendLabels(append([]string{"create", "--pull=never", "--name", name, "--pod", podID}, options...), labels)
 	for _, entry := range environment {
 		args = append(args, "--env", entry)
 	}
 	for _, volume := range volumes {
 		args = append(args, "--volume", volume)
 	}
-	args = append(args, "--", image)
-	output, err := cli.runServiceMutation(ctx, "create container", append(args, command...)...)
-	if err != nil {
-		return "", err
-	}
-	return reportedID(output, "create container")
+	return append(append(args, "--", image), command...)
 }
 
 // StartContainer starts only the verified Service container. Podman can report
@@ -101,8 +108,12 @@ func (cli CLI) runServiceMutation(ctx context.Context, action string, args ...st
 		reason = "could not verify guest account"
 	case strings.Contains(stderr, "apc: could not verify guest store"):
 		reason = "could not verify guest store"
-	case strings.Contains(stderr, "apc: could not verify guest service"):
-		reason = "could not verify the owned Service container in the guest (the container may have disappeared)"
+	case strings.Contains(stderr, "apc: could not verify guest container"):
+		role := "Service"
+		if strings.Contains(action, "Client") {
+			role = "Client"
+		}
+		reason = "could not verify the owned " + role + " container in the guest (the container may have disappeared)"
 	case strings.Contains(stderr, "bind source"),
 		strings.Contains(stderr, "statfs"),
 		strings.Contains(stderr, "mount source"),

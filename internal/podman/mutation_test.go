@@ -189,6 +189,76 @@ esac
 	}
 }
 
+func TestAttachClientVerifiesInvocationInGuest(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("guest command fixture requires a POSIX shell")
+	}
+	t.Setenv("CONTAINER_CONNECTION", "")
+	t.Setenv("CONTAINER_HOST", "")
+	target := serviceMutationTarget()
+	target.Config.Labels["apc.role"] = "client"
+	target.Config.Labels[ClientInvocationLabel] = strings.Repeat("c", 32)
+	for _, changed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("token changed %t", changed), func(t *testing.T) {
+			dir := t.TempDir()
+			writeGuestFixture(t, dir, "id", `
+case "$1" in
+	-un) echo core ;;
+	-u) echo 501 ;;
+	*) exit 99 ;;
+esac
+`)
+			writeGuestFixture(t, dir, "podman", `
+[ "$1" = --remote=false ] || exit 99
+case "$2:$3" in
+	info:--format) printf '%s\n' "$STORE" ;;
+	container:inspect)
+		[ "$4" = --format ] && [ "$5" = "$FORMAT" ] && [ "$6:$7" = "--:$ID" ] || exit 99
+		printf '%s\n' "$IDENTITY" ;;
+	container:start)
+		[ "$4:$5:$6:$7:$8" = "--filter:id=^${ID}\$:--attach:--interactive:--sig-proxy=true" ] || exit 99
+		cat
+		exit 42 ;;
+	*) exit 99 ;;
+esac
+`)
+			cli := mutationTestCLI(t, "", "", "", func(ctx context.Context, args ...string) *exec.Cmd {
+				want := []string{"machine", "ssh", "--username", "core", "--", "vm"}
+				if len(args) != len(want)+1 || !slices.Equal(args[:len(want)], want) {
+					t.Fatalf("Podman SSH args = %q, want prefix %q and a command", args, want)
+				}
+				cmd := exec.CommandContext(ctx, "sh", "-c", args[len(want)])
+				token := target.Config.Labels[ClientInvocationLabel]
+				if changed {
+					token = strings.Repeat("d", 32)
+				}
+				cmd.Env = append(os.Environ(),
+					"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"), "ID="+target.ID,
+					`STORE="guest" "/graph's root" "/run root" true`, "FORMAT="+clientMutationFormat,
+					"IDENTITY="+fmt.Sprintf(`"%s" "project-db" "%s" "apc" "project-id" "client" "db" "%s"`, target.ID, target.PodID, token),
+				)
+				return cmd
+			})
+			var stdout, stderr bytes.Buffer
+			done, err := cli.AttachClient(t.Context(), target, strings.NewReader("input"), &stdout, &stderr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			exit, ok := (<-done).(*exec.ExitError)
+			if !ok {
+				t.Fatal("expected a subprocess exit status")
+			}
+			if changed {
+				if exit.ExitCode() != 125 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "verify guest container") {
+					t.Fatalf("guest accepted changed token: %v, stdout = %q, stderr = %q", exit, &stdout, &stderr)
+				}
+			} else if exit.ExitCode() != 42 || stdout.String() != "input" || stderr.Len() != 0 {
+				t.Fatalf("guest attachment = %v, stdout = %q, stderr = %q", exit, &stdout, &stderr)
+			}
+		})
+	}
+}
+
 func serviceMutationTarget() ContainerInspection {
 	target := ContainerInspection{ID: strings.Repeat("a", 64), PodID: strings.Repeat("b", 64), Name: "project-db"}
 	target.Config.Labels = map[string]string{

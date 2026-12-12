@@ -20,8 +20,11 @@ Run `apc <name>` to execute a custom command. Host commands run from the
 configuration file's directory. A command with `service = 'name'` runs inside
 that verified Service if it is already running. Service execution uses local
 rootless Linux Podman or a verified Podman machine, with API 4.8 or later.
-APC passes arguments after the command name literally
-and returns the command's exit status. Service commands pass through stdin and
+A command with `client = 'name'` starts a temporary container in the running
+project pod using the configured Client image and its entrypoint. APC attempts
+to remove that container by its verified ID when the command ends.
+APC passes arguments after the command name literally and returns the
+workload's exit status. Service and Client commands pass through stdin and
 allocate a TTY when stdin and stdout are both terminals. See the
 [custom command contract](docs/cli-contract.md#custom-command-execution) and
 [host custom command demo](docs/experiments/host-custom-command.md).

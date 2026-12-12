@@ -75,13 +75,19 @@ func PrepareServiceImages(ctx context.Context, adapter ImagePodman, selected map
 		references[container.Image] = struct{}{}
 	}
 	for _, reference := range slices.Sorted(maps.Keys(references)) {
-		exists, err := adapter.ImageExists(ctx, reference)
-		if err != nil {
-			return fmt.Errorf("check image %q: %w", reference, err)
+		if err := prepareImage(ctx, adapter, reference); err != nil {
+			return err
 		}
-		if exists {
-			continue
-		}
+	}
+	return nil
+}
+
+func prepareImage(ctx context.Context, adapter ImagePodman, reference string) error {
+	exists, err := adapter.ImageExists(ctx, reference)
+	if err != nil {
+		return fmt.Errorf("check image %q: %w", reference, err)
+	}
+	if !exists {
 		if err := adapter.PullImage(ctx, reference, podman.PullMissing); err != nil {
 			return fmt.Errorf("pull missing image %q: %w", reference, err)
 		}

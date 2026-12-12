@@ -36,6 +36,15 @@ func (backend backendInfo) storeIdentity() string {
 // and pod membership.
 func (cli CLI) mutateService(ctx context.Context, target ContainerInspection, operation string) ([]byte, error) {
 	action := operation + " container"
+	args, err := cli.engineMutationArgs(ctx, target, operation)
+	if err != nil {
+		return nil, err
+	}
+	return cli.runServiceMutation(ctx, action, args...)
+}
+
+func (cli CLI) engineMutationArgs(ctx context.Context, target ContainerInspection, operation string, options ...string) ([]string, error) {
+	action := operation + " container"
 	if !fullID.MatchString(target.ID) {
 		return nil, fmt.Errorf("%s: could not verify container ID", action)
 	}
@@ -46,16 +55,14 @@ func (cli CLI) mutateService(ctx context.Context, target ContainerInspection, op
 	if backend.Host.ServiceIsRemote == nil {
 		return nil, errors.New("could not verify whether the selected Podman backend is remote")
 	}
-	args := []string{"--remote=false", "container", operation, "--filter", "id=^" + target.ID + "$"}
+	args := append([]string{"--remote=false", "container", operation, "--filter", exactIDFilter(target.ID)}, options...)
 	if !*backend.Host.ServiceIsRemote {
-		return cli.runServiceMutation(ctx, action, args...)
+		return args, nil
 	}
-	sshArgs, err := cli.guestMutationArgs(ctx, backend, target, args)
-	if err != nil {
-		return nil, err
-	}
-	return cli.runServiceMutation(ctx, action, sshArgs...)
+	return cli.guestMutationArgs(ctx, backend, target, args)
 }
+
+func exactIDFilter(id string) string { return "id=^" + id + "$" }
 
 func (cli CLI) readBackendJSON(ctx context.Context, result any, action string, args ...string) error {
 	ctx, cancel := context.WithTimeout(ctx, inspectionTimeout)
@@ -169,14 +176,24 @@ func (cli CLI) guestMutationArgs(ctx context.Context, backend backendInfo, targe
 		return nil, errors.New("could not verify the selected Podman store")
 	}
 	labels := target.Config.Labels
+	role := labels["apc.role"]
 	if !fullID.MatchString(target.PodID) || target.Name == "" || labels["managed_by"] != "apc" ||
-		labels["apc.role"] != "service" || labels["apc.project_id"] == "" || labels["apc.name"] == "" {
-		return nil, errors.New("could not verify the selected Service ownership for guest mutation")
+		(role != "service" && role != "client") || labels["apc.project_id"] == "" || labels["apc.name"] == "" {
+		return nil, errors.New("could not verify the selected container ownership for guest mutation")
 	}
+	format := serviceFormat
 	identity := fmt.Sprintf(serviceFields, target.ID, target.Name, target.PodID,
-		labels["managed_by"], labels["apc.project_id"], labels["apc.role"], labels["apc.name"])
+		labels["managed_by"], labels["apc.project_id"], role, labels["apc.name"])
+	if role == "client" {
+		token := labels[ClientInvocationLabel]
+		if !clientToken.MatchString(token) {
+			return nil, errors.New("could not verify the selected Client invocation for guest mutation")
+		}
+		format = clientMutationFormat
+		identity += fmt.Sprintf(" %q", token)
+	}
 	shellArgs := []string{"sh", "-c", verifyGuestMutation, "apc", machine.user, machine.uid,
-		backend.storeIdentity(), identity, target.ID, storeFormat, serviceFormat}
+		backend.storeIdentity(), identity, target.ID, storeFormat, format}
 	command := guestShellCommand(append(shellArgs, args...)...)
 	return []string{"machine", "ssh", "--username", machine.user, "--", machine.name, command}, nil
 }
@@ -221,9 +238,12 @@ var sshUser = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]*\$?$`)
 const storeFields = "%q %q %q %t"
 const storeFormat = `{{printf "` + storeFields + `" .Host.Hostname .Store.GraphRoot .Store.RunRoot .Host.Security.Rootless}}`
 const serviceFields = "%q %q %q %q %q %q %q"
-const serviceFormat = `{{printf "` + serviceFields + `" .ID .Name .Pod ` +
+const mutationFields = `.ID .Name .Pod ` +
 	`(index .Config.Labels "managed_by") (index .Config.Labels "apc.project_id") ` +
-	`(index .Config.Labels "apc.role") (index .Config.Labels "apc.name")}}`
+	`(index .Config.Labels "apc.role") (index .Config.Labels "apc.name")`
+const serviceFormat = `{{printf "` + serviceFields + `" ` + mutationFields + `}}`
+const clientMutationFormat = `{{printf "` + serviceFields + ` %q" ` + mutationFields +
+	` (index .Config.Labels "` + ClientInvocationLabel + `")}}`
 
 // Verify and mutate over the same SSH connection. The full-ID filter handles a
 // container that disappears after inspection.
@@ -232,15 +252,15 @@ fail() { printf 'apc: could not verify guest %s\n' "$1" >&2; exit 125; }
 expected_user=$1
 expected_uid=$2
 expected_store=$3
-expected_service=$4
+expected_container=$4
 container_id=$5
 store_format=$6
-service_format=$7
+container_format=$7
 shift 7
 
 [ "$(id -un)" = "$expected_user" ] && [ "$(id -u)" = "$expected_uid" ] || fail account
 store=$(podman --remote=false info --format "$store_format") && [ "$store" = "$expected_store" ] || fail store
-service=$(podman --remote=false container inspect --format "$service_format" -- "$container_id") && [ "$service" = "$expected_service" ] || fail service
+container=$(podman --remote=false container inspect --format "$container_format" -- "$container_id") && [ "$container" = "$expected_container" ] || fail container
 exec podman "$@"
 `
 
