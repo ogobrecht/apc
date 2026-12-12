@@ -30,14 +30,15 @@ func ExitCode(err error) int {
 	return 1
 }
 
-func runCustomCommand(cmd *cobra.Command, loadProject func(*cobra.Command) (*config.Project, error), backend service.ServiceExecutor, args []string) error {
+func runCustomCommand(cmd *cobra.Command, loadProject func(*cobra.Command) (*config.Project, error), backend service.CommandExecutor, args []string) error {
 	cmd.SilenceUsage = true
 	project, err := loadProject(cmd)
 	if err != nil {
 		return err
 	}
 	name := args[0]
-	if _, ok := project.Commands[name]; !ok {
+	command, ok := project.Commands[name]
+	if !ok {
 		return cobra.NoArgs(cmd, args)
 	}
 
@@ -50,7 +51,7 @@ func runCustomCommand(cmd *cobra.Command, loadProject func(*cobra.Command) (*con
 		return err
 	}
 	var exitErr *exec.ExitError
-	if err == nil || errors.As(err, &exitErr) {
+	if err == nil || (command.Client == nil && errors.As(err, &exitErr)) {
 		// The child's stderr has already been streamed.
 		cmd.SilenceErrors = true
 	}

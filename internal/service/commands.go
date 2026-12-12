@@ -20,6 +20,12 @@ type ServiceExecutor interface {
 	ExecService(context.Context, podman.ContainerInspection, []string, io.Reader, io.Writer, io.Writer) (int, error)
 }
 
+// CommandExecutor is the Podman backend for custom commands.
+type CommandExecutor interface {
+	ServiceExecutor
+	ClientExecutor
+}
+
 // CommandStreams are the standard streams inherited by a custom command.
 type CommandStreams struct {
 	Stdin          io.Reader
@@ -28,7 +34,7 @@ type CommandStreams struct {
 
 // RunCustomCommand executes a validated custom command and returns its exit
 // status when the command ran.
-func RunCustomCommand(ctx context.Context, adapter ServiceExecutor, project *config.Project, name string, args []string, streams CommandStreams) (int, error) {
+func RunCustomCommand(ctx context.Context, adapter CommandExecutor, project *config.Project, name string, args []string, streams CommandStreams) (int, error) {
 	command := project.Commands[name]
 	argv := slices.Concat(command.Command, args)
 	if command.Service != nil {
@@ -44,7 +50,12 @@ func RunCustomCommand(ctx context.Context, adapter ServiceExecutor, project *con
 		return code, nil
 	}
 	if command.Client != nil {
-		return 0, fmt.Errorf("custom command %q: container execution is unavailable", name)
+		client := *command.Client
+		code, err := runClientCommand(ctx, adapter, project, client, argv, streams)
+		if err != nil {
+			err = fmt.Errorf("run custom command %q in Client %q: %w", name, client, err)
+		}
+		return code, err
 	}
 	return runHostCommand(ctx, project.Directory, name, argv, streams)
 }

@@ -131,6 +131,5 @@ The probe uses a separate backend-local anchored ID filter and a bounded CLI cal
 
 ### Client open decisions
 
-- Decide in [#25](https://github.com/ogobrecht/apc/issues/25) which diagnostics permit a suffix retry, when an invocation token is sufficient for recovery, and how APC reports unknown or still-pending operations.
-- Verify Client launch and cleanup on native Windows. Follow up on terminal interrupts, detach, delayed startup, and ambiguous cleanup on the selected Podman machine connections.
-- Verify launch observation during rapid exit with automatic removal and races in event subscription or polling. Exercise APC's subprocess and lifecycle behavior after the implementation decisions, including reporting cleanup errors while preserving a known nonzero workload status.
+- APC's [Client launch implementation](../implementation.md#client-invocation) uses split create and start, exact-ID observation, and durable token recovery. Run the [Linux CLI integration check](test-client-command.sh) with a built APC binary and a static BusyBox binary. For a single-mapping sandbox, supply the Podman wrapper and `--sandbox` as the third and fourth arguments and use the container defaults described above.
+- Verify APC Client launch and cleanup on native macOS and Windows. Follow up on terminal interrupts, detach, delayed startup, and ambiguous cleanup on the selected Podman machine connections.

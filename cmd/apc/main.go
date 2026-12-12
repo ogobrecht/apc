@@ -3,14 +3,13 @@ package main
 import (
 	"context"
 	"os"
-	"os/signal"
-	"syscall"
 
 	"github.com/ogobrecht/apc/internal/cli"
+	"github.com/ogobrecht/apc/internal/podman"
 )
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := podman.CommandContext(context.Background())
 	err := cli.NewRootCommand("dev").ExecuteContext(ctx)
 	stop()
 	if err != nil {
