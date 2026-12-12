@@ -9,12 +9,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func newNamedLifecycleCommand(name, short string, loadProject func(*cobra.Command) (*config.Project, error),
-	run func(context.Context, *config.Project, []string, func(service.LifecycleResult)) error,
-) *cobra.Command {
-	return newServiceLifecycleCommand(name+" service [service...]", short, cobra.MinimumNArgs(1), loadProject, run)
-}
-
 func newServiceLifecycleCommand(use, short string, args cobra.PositionalArgs, loadProject func(*cobra.Command) (*config.Project, error),
 	run func(context.Context, *config.Project, []string, func(service.LifecycleResult)) error,
 ) *cobra.Command {
@@ -39,5 +33,19 @@ func newStopCommand(loadProject func(*cobra.Command) (*config.Project, error), a
 	return newServiceLifecycleCommand("stop [service...]", "Stop selected services in the project pod", nil, loadProject,
 		func(ctx context.Context, project *config.Project, names []string, report func(service.LifecycleResult)) error {
 			return service.StopProject(ctx, adapter, project, names, report)
+		})
+}
+
+func newRestartCommand(loadProject func(*cobra.Command) (*config.Project, error), adapter service.RestartPodman) *cobra.Command {
+	return newServiceLifecycleCommand("restart service [service...]", "Restart selected services in the project pod", cobra.MinimumNArgs(1), loadProject,
+		func(ctx context.Context, project *config.Project, names []string, report func(service.LifecycleResult)) error {
+			return service.RestartServices(ctx, adapter, project, names, report)
+		})
+}
+
+func newRemoveCommand(loadProject func(*cobra.Command) (*config.Project, error), adapter service.RemovePodman) *cobra.Command {
+	return newServiceLifecycleCommand("remove service [service...]", "Remove selected service containers from the project pod", cobra.MinimumNArgs(1), loadProject,
+		func(ctx context.Context, project *config.Project, names []string, report func(service.LifecycleResult)) error {
+			return service.RemoveServices(ctx, adapter, project, names, report)
 		})
 }

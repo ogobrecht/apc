@@ -40,7 +40,11 @@ type StopResult = LifecycleResult
 
 // StopProject stops all or selected Services after checking project and container ownership.
 func StopProject(ctx context.Context, adapter StopPodman, project *config.Project, selected []string, report func(StopResult)) error {
-	return mutateServices(ctx, adapter, project, selected, report, serviceMutation{"stop", "stopped", adapter.StopContainer})
+	return mutateServices(ctx, adapter, project, selected, report, serviceMutation{
+		verb:          "stop",
+		successStatus: "stopped",
+		apply:         adapter.StopContainer,
+	})
 }
 
 // RestartServices restarts explicitly selected Services after verifying every target.
@@ -57,17 +61,26 @@ func RestartServices(ctx context.Context, adapter RestartPodman, project *config
 		// to be running already. Podman start brings up those dependencies.
 		return adapter.StartContainer(ctx, target)
 	}
-	return mutateServices(ctx, adapter, project, selected, report, serviceMutation{"restart", "restarted", restart})
+	return mutateServices(ctx, adapter, project, selected, report, serviceMutation{
+		verb:          "restart",
+		successStatus: "restarted",
+		apply:         restart,
+	})
 }
 
 // RemoveServices removes explicitly selected Service containers after verifying every target.
 func RemoveServices(ctx context.Context, adapter RemovePodman, project *config.Project, selected []string, report func(LifecycleResult)) error {
-	return mutateServices(ctx, adapter, project, selected, report, serviceMutation{"remove", "removed", adapter.RemoveContainer})
+	return mutateServices(ctx, adapter, project, selected, report, serviceMutation{
+		verb:          "remove",
+		successStatus: "removed",
+		apply:         adapter.RemoveContainer,
+	})
 }
 
 type serviceMutation struct {
-	verb, completed string
-	apply           func(context.Context, podman.ContainerInspection) error
+	verb          string
+	successStatus string
+	apply         func(context.Context, podman.ContainerInspection) error
 }
 
 func mutateServices(ctx context.Context, adapter ServiceInspector, project *config.Project, selected []string, report func(LifecycleResult), mutation serviceMutation) error {
@@ -81,10 +94,11 @@ func mutateServices(ctx context.Context, adapter ServiceInspector, project *conf
 	results := make([]LifecycleResult, 0, len(names))
 	seen := make(map[string]bool)
 	for _, name := range names {
-		if !seen[name] {
-			results = append(results, LifecycleResult{Name: name, Status: "skipped"})
-			seen[name] = true
+		if seen[name] {
+			continue
 		}
+		seen[name] = true
+		results = append(results, LifecycleResult{Name: name, Status: "skipped"})
 	}
 	err = projectstate.WithLifecycle(ctx, project.Directory, func(lifecycle projectstate.Lifecycle) error {
 		return mutateServicesWithLock(ctx, adapter, project, lifecycle.ID, results, mutation)
@@ -99,21 +113,20 @@ func mutateServices(ctx context.Context, adapter ServiceInspector, project *conf
 
 func mutateServicesWithLock(ctx context.Context, adapter ServiceInspector, project *config.Project, projectID string, results []LifecycleResult, mutation serviceMutation) error {
 	pod, err := verifyProjectPod(ctx, adapter, project)
+	missingPod := errors.Is(err, podman.ErrPodMissing)
 	switch {
-	case errors.Is(err, podman.ErrPodMissing):
-		if mutation.verb == "remove" {
-			// Check the selected names for conflicts even when there is no pod.
-			// With no pod ID, no existing container can pass the membership check.
-			pod.inspection.Name = project.Pod.Name
-		} else {
-			for i := range results {
-				results[i].Status = "missing pod"
-			}
-			if mutation.verb == "restart" {
-				return fmt.Errorf("%w; use apc start to create the project pod and Services", err)
-			}
-			return nil
+	case missingPod && mutation.verb == "remove":
+		// Check for name conflicts. Without a verified pod ID, membership
+		// checks reject any existing container.
+		pod.inspection.Name = project.Pod.Name
+	case missingPod:
+		for i := range results {
+			results[i].Status = "missing pod"
 		}
+		if mutation.verb == "restart" {
+			return fmt.Errorf("%w; use apc start to create the project pod and Services", err)
+		}
+		return nil
 	case err != nil:
 		return err
 	case pod.projectID != projectID:
@@ -144,7 +157,7 @@ func mutateServicesWithLock(ctx context.Context, adapter ServiceInspector, proje
 			result.Status = "failed to " + mutation.verb
 			failures = append(failures, fmt.Errorf("service %q: %w", result.Name, err))
 		} else {
-			result.Status = mutation.completed
+			result.Status = mutation.successStatus
 		}
 	}
 	return errors.Join(failures...)
@@ -161,8 +174,7 @@ func preflightServiceMutation(ctx context.Context, adapter ServiceInspector, pod
 	for i := range results {
 		result := &results[i]
 		container, err := pod.inspectService(ctx, adapter, result.Name)
-		switch {
-		case errors.Is(err, podman.ErrContainerMissing):
+		if errors.Is(err, podman.ErrContainerMissing) {
 			result.Status = "missing container"
 			if pod.inspection.ID == "" {
 				result.Status = "missing pod"
@@ -170,28 +182,28 @@ func preflightServiceMutation(ctx context.Context, adapter ServiceInspector, pod
 			if operation == "restart" {
 				failures = append(failures, err)
 			}
+			continue
+		}
+		var noOpStatus string
+		if err == nil {
+			noOpStatus, err = checkServiceMutation(container, operation)
+		}
+		switch {
 		case err != nil:
 			result.Status = "failed preflight"
 			failures = append(failures, fmt.Errorf("service %q: %w", result.Name, err))
+		case noOpStatus != "":
+			result.Status = noOpStatus
 		default:
-			status, err := serviceMutationStatus(container, operation)
-			if err != nil {
-				result.Status = "failed preflight"
-				failures = append(failures, fmt.Errorf("service %q: %w", result.Name, err))
-				continue
-			}
-			if status == "" {
-				targets = append(targets, lifecycleTarget{container: container, result: result})
-			} else {
-				result.Status = status
-			}
+			targets = append(targets, lifecycleTarget{container: container, result: result})
 		}
 	}
 	return targets, errors.Join(failures...)
 }
 
-// serviceMutationStatus returns an empty status when the container needs mutation.
-func serviceMutationStatus(container podman.ContainerInspection, operation string) (string, error) {
+// checkServiceMutation validates the inspected container and returns a report
+// status for a successful no-op. An empty status means mutation is needed.
+func checkServiceMutation(container podman.ContainerInspection, operation string) (string, error) {
 	if !container.HasFullID() {
 		return "", errors.New("could not verify full container ID")
 	}

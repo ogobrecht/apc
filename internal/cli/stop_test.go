@@ -102,7 +102,7 @@ func TestStopProject(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			dir := setupStopProject(t, dbID, webID, test.variant)
+			dir := setupLifecycleProject(t, dbID, webID, test.variant)
 			var stdout, stderr bytes.Buffer
 			cmd := cli.NewRootCommand("dev")
 			cmd.SetArgs(append([]string{"stop", "--config", filepath.Join(dir, "project.toml")}, test.args...))
@@ -132,7 +132,7 @@ func TestStopProject(t *testing.T) {
 	}
 }
 
-func setupStopProject(t *testing.T, dbID, webID, variant string) string {
+func setupLifecycleProject(t *testing.T, dbID, webID, variant string) string {
 	t.Helper()
 	dir := t.TempDir()
 	write := func(name, content string, mode os.FileMode) {

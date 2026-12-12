@@ -114,7 +114,8 @@ func TestServiceMutationVerifiesAndMutatesInGuest(t *testing.T) {
 			if operation == "" {
 				operation = "start"
 			}
-			mutationArgs := "container " + operation + " --filter id=^" + serviceMutationTarget().ID + "$"
+			target := serviceMutationTarget()
+			mutationArgs := "container " + operation + " --filter id=^" + target.ID + "$"
 			if operation == "rm" {
 				mutationArgs += " --force"
 			}
@@ -135,7 +136,6 @@ func TestServiceMutationVerifiesAndMutatesInGuest(t *testing.T) {
 				user, uid, rootless = "root", "0", false
 			}
 
-			target := serviceMutationTarget()
 			calls := filepath.Join(t.TempDir(), "calls")
 			dir := t.TempDir()
 			writeGuestFixture(t, dir, "id", `

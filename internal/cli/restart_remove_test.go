@@ -106,7 +106,7 @@ func TestNamedRestartAndRemove(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			dir := setupStopProject(t, dbID, webID, test.variant)
+			dir := setupLifecycleProject(t, dbID, webID, test.variant)
 			var stdout, stderr bytes.Buffer
 			cmd := cli.NewRootCommand("dev")
 			cmd.SetArgs(append([]string{test.command, "--config", filepath.Join(dir, "project.toml")}, test.args...))
@@ -132,7 +132,7 @@ func TestNamedRestartAndRemove(t *testing.T) {
 }
 
 func TestNamedRemoveWaitsBeforePreflight(t *testing.T) {
-	dir := setupStopProject(t, strings.Repeat("a", 64), strings.Repeat("b", 64), "")
+	dir := setupLifecycleProject(t, strings.Repeat("a", 64), strings.Repeat("b", 64), "")
 	err := projectstate.WithLifecycle(t.Context(), dir, func(projectstate.Lifecycle) error {
 		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 		defer cancel()
