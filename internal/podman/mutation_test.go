@@ -102,11 +102,21 @@ func TestServiceMutationVerifiesAndMutatesInGuest(t *testing.T) {
 		{name: "stop refuses guest replacement", operation: "stop", change: "replacement", want: "verify the owned Service container"},
 		{name: "stop target vanishes after guest inspection", operation: "stop", change: "vanished", mutates: true, want: "did not report stopping the verified container ID"},
 		{name: "stop reports a different ID", operation: "stop", change: "output", mutates: true, want: "did not report stopping the verified container ID"},
+		{name: "restart through guest", operation: "restart", mutates: true},
+		{name: "restart target vanishes after guest inspection", operation: "restart", change: "vanished", mutates: true, want: "did not report restarting the verified container ID"},
+		{name: "remove through guest", operation: "rm", mutates: true},
+		{name: "remove refuses guest replacement", operation: "rm", change: "replacement", want: "verify the owned Service container"},
+		{name: "remove target vanishes after guest inspection", operation: "rm", change: "vanished", mutates: true, want: "did not report removing the verified container ID"},
+		{name: "remove reports a different ID", operation: "rm", change: "output", mutates: true, want: "did not report removing the verified container ID"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			operation := test.operation
 			if operation == "" {
 				operation = "start"
+			}
+			mutationArgs := "container " + operation + " --filter id=^" + serviceMutationTarget().ID + "$"
+			if operation == "rm" {
+				mutationArgs += " --force"
 			}
 			t.Setenv("CONTAINER_CONNECTION", "")
 			t.Setenv("CONTAINER_HOST", "")
@@ -149,7 +159,7 @@ case "$*" in
 	absent) exit 125 ;;
 	*) printf '%s\n' "$IDENTITY" ;;
 	esac ;;
-"container $OPERATION --filter id=^${ID}\$")
+"$MUTATION_ARGS")
 	printf '%s\n' "$*" >> "$CALLS"
 	case "$CHANGE" in
 	vanished) ;;
@@ -168,7 +178,7 @@ esac
 				}
 				cmd := exec.CommandContext(ctx, "sh", "-c", args[len(want)])
 				cmd.Env = append(os.Environ(),
-					"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"), "CHANGE="+test.change, "OPERATION="+operation,
+					"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"), "CHANGE="+test.change, "MUTATION_ARGS="+mutationArgs,
 					"GUEST_USER="+user, "GUEST_UID="+uid, "ID="+target.ID, "POD_ID="+target.PodID,
 					"OTHER_ID="+strings.Repeat("c", 64), "CALLS="+calls,
 					"STORE="+fmt.Sprintf(`"guest" "/graph's root" "/run root" %t`, rootless),
@@ -177,8 +187,13 @@ esac
 				return cmd
 			})
 			mutate := cli.StartContainer
-			if operation == "stop" {
+			switch operation {
+			case "stop":
 				mutate = cli.StopContainer
+			case "restart":
+				mutate = cli.RestartContainer
+			case "rm":
+				mutate = cli.RemoveContainer
 			}
 			err := mutate(t.Context(), target)
 			switch {
@@ -192,7 +207,7 @@ esac
 			}
 			data, err := os.ReadFile(calls)
 			if test.mutates {
-				if want := "container " + operation + " --filter id=^" + target.ID + "$\n"; err != nil || string(data) != want {
+				if want := mutationArgs + "\n"; err != nil || string(data) != want {
 					t.Fatalf("guest mutation = %q, %v, want %q", data, err, want)
 				}
 			} else if !os.IsNotExist(err) {

@@ -99,6 +99,22 @@ requires the expected ID in successful output. An empty selection after
 preflight is a failure for that Service. APC reports each mutation outcome
 and preserves completed stops if a later mutation fails.
 
+### Named Service restart and removal
+
+Both operations hold the lifecycle lock during selection preflight and
+mutation. Restart requires every selected container to exist. APC uses
+Podman restart for running Services and Podman start for stopped Services.
+Podman start can also bring up the pod's infra container when it is stopped.
+Removal treats absent targets as successful no-ops. It checks for a
+container occupying each expected name even if the project pod is absent.
+
+Both commands use the engine-local CLI with the anchored full-ID filter and
+require the expected ID in successful output. Forced container removal can
+remove running and stopped targets and leaves named volumes untouched.
+APC reports each Service outcome and continues with subsequent verified
+targets after an individual backend failure.
+[Podman restart](https://docs.podman.io/en/v6.2.1/markdown/podman-restart.1.html) · [Podman removal](https://docs.podman.io/en/v6.2.1/markdown/podman-rm.1.html)
+
 ### Service startup
 
 APC stores lifecycle lock files in `~/.apc-lifecycle/` under the local OS
@@ -334,6 +350,13 @@ the attached CLI can exit while the Client remains running.
   running Services on native Linux, macOS, and Windows. Exercise selected and
   default stops, repeated no-ops, guest routing on Podman machines, and
   disappearance after preflight. The CLI and guest tests use Podman fixtures.
+- Verify [named Service restart and removal](https://github.com/ogobrecht/apc/issues/27)
+  against live Services on rootless Linux and on native macOS and Windows
+  Podman machines. Exercise running and stopped Services, volume preservation,
+  partial failures, and target disappearance. The CLI and guest tests use fixtures.
+  Determine whether Podman can distinguish removal from disappearance inside
+  the engine after the filter selects the container. Podman 6.2.1 can report
+  the selected ID for both outcomes. [Removal targeting evidence](experiments/podman-mutations.md#verified-ids-and-name-reuse)
 - Verify image lookup, explicit image refresh, and selected-image preparation with Podman machines on macOS and Windows. Podman 4.3.1 lacks the standalone `pull --policy=missing` option used by startup. Repeat the whole-project `apc pull` check with mixed image and download results and an existing pod on native Windows. The [native macOS check](experiments/two-service-localhost.md#observed-runs) passed.
 - Verify APC's attached Service exec on native macOS and Windows Podman machines. Exercise the machine SSH relay with large redirected streams, native terminal input and cancellation, and cleanup after a lost response. Verify terminal resize and signal handling on the supported platforms. On rootless Linux arm64 with Podman 6.2.1, the APC executable passed literal arguments, piped stdin, separate output streams, and exit status using both a matching existing socket and a private API service. A private-service run verified allocation of a 24×80 TTY and merged output, and a process-group SIGINT check removed the session while leaving the Service running. The live fixture used an isolated VFS store and a static BusyBox image with only root in its group database for the sandbox's single UID/GID mapping. The Linux tests also use a fake API and a real PTY for raw mode and initial sizing. Determine separately whether an exact-ID selector is available when assigning a new container to a pod or mutating the whole pod. [Service targeting investigation](https://github.com/ogobrecht/apc/issues/24)
 - Decide under [issue #25](https://github.com/ogobrecht/apc/issues/25) how whole-pod operations account for pending Client records when invoked from another copy of a project with the same project ID and its own snapshot. The [Linux whole-pod probe](experiments/podman-mutations.md#current-linux-whole-pod-verification) documents the Podman behavior behind the exclusive lifecycle access requirement.

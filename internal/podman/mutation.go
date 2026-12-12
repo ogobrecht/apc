@@ -37,11 +37,21 @@ func (cli CLI) StopContainer(ctx context.Context, target ContainerInspection) er
 	return cli.mutateService(ctx, target, "stop", "stopping")
 }
 
+// RestartContainer restarts only the verified Service container, starting it if stopped.
+func (cli CLI) RestartContainer(ctx context.Context, target ContainerInspection) error {
+	return cli.mutateService(ctx, target, "restart", "restarting")
+}
+
+// RemoveContainer removes only the verified Service container, including when running.
+func (cli CLI) RemoveContainer(ctx context.Context, target ContainerInspection) error {
+	return cli.mutateService(ctx, target, "rm", "removing", "--force")
+}
+
 // mutateService requires an inspection already checked for project ownership
 // and pod membership.
-func (cli CLI) mutateService(ctx context.Context, target ContainerInspection, operation, activity string) error {
+func (cli CLI) mutateService(ctx context.Context, target ContainerInspection, operation, activity string, options ...string) error {
 	action := operation + " container"
-	args, err := cli.engineMutationArgs(ctx, target, operation)
+	args, err := cli.engineMutationArgs(ctx, target, operation, options...)
 	if err != nil {
 		return err
 	}

@@ -72,6 +72,14 @@ reports a result for each Service, including successful no-ops for missing
 or already-stopped containers. The project pod stays available for
 `apc start`.
 
+Run `apc restart web db` to restart selected Services. Every selected
+container must exist. Restart starts any selected container that is stopped.
+Run `apc remove web db` to remove selected Service containers. Missing
+containers are successful no-ops, and named volumes remain available.
+Both commands require Service names, check the entire selection before
+making changes, and report a result for each Service. If a mutation fails,
+completed changes remain in place and APC exits unsuccessfully.
+
 Run `apc inspect` to print an indented JSON array of the project's Service
 containers, or pass names with `apc inspect web db` to inspect a selection.
 APC verifies each container's ownership and membership in the project pod.

@@ -198,9 +198,14 @@ case "$*" in
     "info --format json")
         printf '{"host":{"serviceIsRemote":false}}\n'
         exit 0 ;;
-    "--remote=false container stop --filter "*)
-        [ "$#" = 5 ] || exit 125
-        printf 'stop %s\n' "$5" >> "$APC_FIXTURE/calls"
+    "--remote=false container stop --filter "*|"--remote=false container start --filter "*|"--remote=false container restart --filter "*|"--remote=false container rm --filter "*)
+        if [ "$3" = rm ]; then
+            [ "$#" = 6 ] && [ "$6" = --force ] || exit 125
+            printf '%s %s %s\n' "$3" "$5" "$6" >> "$APC_FIXTURE/calls"
+        else
+            [ "$#" = 5 ] || exit 125
+            printf '%s %s\n' "$3" "$5" >> "$APC_FIXTURE/calls"
+        fi
         case "$5" in
             "id=^${DB_ID}\$") printf '%s\n' "$DB_ID" ;;
             "id=^${WEB_ID}\$")

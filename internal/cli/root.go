@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/ogobrecht/apc/internal/config"
 	"github.com/ogobrecht/apc/internal/podman"
+	"github.com/ogobrecht/apc/internal/service"
 	"github.com/spf13/cobra"
 )
 
@@ -60,6 +62,14 @@ func NewRootCommand(version string) *cobra.Command {
 		newPullCommand(loadProject, backend),
 		newStartCommand(loadProject, backend),
 		newStopCommand(loadProject, backend),
+		newNamedLifecycleCommand("restart", "Restart selected services in the project pod", loadProject,
+			func(ctx context.Context, project *config.Project, names []string, report func(service.LifecycleResult)) error {
+				return service.RestartServices(ctx, backend, project, names, report)
+			}),
+		newNamedLifecycleCommand("remove", "Remove selected service containers from the project pod", loadProject,
+			func(ctx context.Context, project *config.Project, names []string, report func(service.LifecycleResult)) error {
+				return service.RemoveServices(ctx, backend, project, names, report)
+			}),
 	)
 
 	defaultHelp := root.HelpFunc()
