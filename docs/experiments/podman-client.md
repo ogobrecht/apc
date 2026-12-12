@@ -51,8 +51,65 @@ A running observation for the verified ID meets the lock-release condition while
 - A new invocation of `container rm --force --time 1 --filter "id=^${id}$"` returned the matching full ID for running, exited, and never-started Clients. An exact-ID `container ls --all --quiet --no-trunc` query then returned empty output with exit 0. The probe applies Podman's one-second stop grace period inside a separate 12-second CLI timeout with a two-second kill escalation. A CLI deadline bounds the wait for that process. If it expires, the operation's outcome requires rechecking.
 - After removal, the probe created a replacement whose literal name was the removed ID. Both filtered removal and filtered attached start returned exit 0 with empty stdout and left the replacement unchanged. An empty successful attached-start result can mean there was no target, and a quiet workload can also produce empty output. Verify the matched ID and its launch state independently. Exact-ID absence is sufficient for the already-absent cleanup case when the backend query succeeds. [Positional-ID behavior](podman-mutations.md#verified-ids-and-name-reuse)
 
-## Remaining verification
+See the current Linux results and [Client open decisions](#client-open-decisions) for follow-up to the 4.3.1 run.
 
-- Repeat on current local releases and the remote CLI used by macOS and Windows Podman machines. Verify how those backends distinguish creation conflicts from unrelated failures, whether CID files are available to APC, and how to correlate an uncertain create with an invocation if its response or connection is lost.
-- Verify a launch observation strategy across backends, including rapid exit with automatic removal, no-match attached start, and event subscription or polling races. A missing ID, a CID file by itself, or a zero exit status from an attached command leaves some outcomes unresolved. Establish how to end the launch safely when the backend cannot establish a running or terminal state.
-- Verify cancellation during creation and startup, terminal interrupts and detach, and cleanup when an operation blocks or the connection is lost. Confirm that APC preserves terminal and pipe behavior through its Go subprocess wiring and reports cleanup errors while preserving a known nonzero workload status.
+## Current Linux Client verification
+
+[Issue #34](https://github.com/ogobrecht/apc/issues/34), part of [#25](https://github.com/ogobrecht/apc/issues/25) and [PRD #1](https://github.com/ogobrecht/apc/issues/1), uses a new private rootless Linux store with both the local CLI and the matching standalone remote client. The private API service uses a Unix socket. The probe uses uniquely labeled, network-disabled BusyBox fixtures and prints full IDs, commands, output, exit statuses, HTTP responses, and before and after state. It removes the private store on success and prints its path up front for inspection if interrupted or a check fails. [Probe script](probe-podman-client-lifecycle.py)
+
+```sh
+python3 docs/experiments/probe-podman-client-lifecycle.py \
+    /path/to/static/busybox /path/to/podman /path/to/podman-remote \
+    > client-lifecycle.log 2>&1
+```
+
+The recorded environment was Debian 12 arm64, Linux `6.12.13-200.fc41.aarch64`, Podman 6.2.1 local engine, remote client, server and Libpod API, SQLite, VFS, file-backed events, netavark, crun 1.31, conmon 2.2.1, and Debian static BusyBox 1.35.0. Use Python 3 and util-linux `script`. The probe imports its own infra image from the same BusyBox binary so pod creation requires no pull.
+
+For the single UID/GID mapping sandbox, pass `--sandbox` and set `CONTAINERS_CONF_OVERRIDE` to a private config with `cgroups = "disabled"` and `default_sysctls = []` under `[containers]`, plus `cgroup_manager = "cgroupfs"` and `lock_type = "file"` under `[engine]`. Point `helper_binaries_dir` and `conmon_path` at the bundle if unpacked outside the default locations, and use a wrapper selecting the bundled crun via `--runtime`. Sandbox mode uses host UTS and substitutes empty directories for `/proc` and `/sys/fs/cgroup`, plus host `/dev/pts` for the PTY, using pod mounts inherited by its members. [Linux engine bundle](https://github.com/mgoltzsche/podman-static/releases/tag/v6.2.1) · [Standalone remote release](https://github.com/podman-container-tools/podman/releases/tag/v6.2.1)
+
+### Creation and correlation on 6.2.1
+
+| Scenario | Local and remote CLI result |
+| --- | --- |
+| `create` and attached `run` with an occupied name on an unrelated stopped container | Exit 125, empty stdout, and a name-in-use diagnostic identifying the incumbent. No container matched the attempt's token. |
+| Missing image with `--pull=never`, with a free or occupied name | Exit 125, empty stdout, and an image lookup diagnostic. No container matched the token. Name occupancy after the error would misclassify the second case. |
+| Fresh CID file and CID file containing a sentinel | Both commands exited 0 in both cases. The CID file contained the actual full ID, replacing the sentinel. `create` also printed the ID and left the container in `created`. The quiet `run` printed nothing and left an exited container. |
+| CID file with a nonexistent parent | Both commands exited 125 with empty stdout and `creating idfile` on stderr. The exact token query found a created container after `create` and no matching container after `run`. |
+
+For example, local `create` with a missing CID-file parent left container `5ab0f0fde160a5dcb300ac3aff4af628bb17f9e51fb183daf32c2cbbbf7b9530` in pod `94e1b0ac65a1d94a986b3b4023c708323ea7521c7af2de1de6a8b02180cb727e`. The unsuccessful command returned no ID. The probe found one result with token `c70aca05640f48aa9a83e3bf28be2dd6`, then verified its actual ID, name, pod ID, and all expected APC labels before filtered cleanup.
+
+A fresh per-attempt token provides a correlation field on this backend. The probe lists all containers, including inactive ones, and accepts a single match only after independent inspection verifies the ID, pod, candidate name, and expected ownership labels. Multiple results authorize no invocation cleanup. An empty successful lookup reports absence at the observation time. After a deadline it cannot rule out a later commit. A failed query leaves even current presence unresolved. This evidence assumes controlled writers and a verified backend. The label is ordinary caller-supplied metadata and can be copied by another writer.
+
+### Attachment and lifecycle lock observations
+
+| Case | Local and remote result |
+| --- | --- |
+| Still attached | The workload emitted `ready`. Independent inspection confirmed the expected Client was running with a set start time while the CLI was still attached. This is a candidate for releasing the lifecycle lock while preserving attachment. |
+| Immediate exit with pipes | All three workload descriptors were pipes or redirected. The CLI returned 37, stdout was `out:probe input`, and stderr was `err:probe input`. Inspection showed `exited`, exit 37, and changed start and finish timestamps for the verified ID. |
+| Immediate exit with a PTY | All three workload descriptors were terminals. The CLI returned 23. `out:probe input` and `err:tty` arrived together on the terminal stream. Inspection showed `exited` with exit 23. |
+| Missing executable | Attached start returned 125 with an OCI error. The verified container remained `created` with its original unset start time. |
+| No matching ID | Filtered attached start returned 0 and both streams were empty. A replacement named with the vanished ID remained `created`. Filtered removal with the same absent selector also returned 0 without touching the replacement. |
+
+Split create and start leaves an inspectable object for immediate exits. A verified terminal state or a confirmed launch failure can end the launch phase. A CID file, attach readiness, or a zero exit status alone is insufficient. The probe checks Podman subprocess behavior. The APC Client implementation will still need to demonstrate lock release, attachment, and cleanup handling through its own entry point.
+
+The probe used a fresh process group per attached CLI with `--sig-proxy=true`. Group SIGINT and SIGTERM reached the workload's handlers in both modes. The CLI and inspected workload both reported 41 and 42, respectively. Group SIGKILL terminated the CLI (Python return code `-9`, shell status 137), while the exact Client ID was still running. In one remote run that ID was `2981794acf531f4aca331b540fedcb5ceebb97c6d035f2e26f028f024253a97a`. A separate backend-local filtered removal stopped it. This exercises process-group delivery through non-TTY attachment. The single outer PID signal check on 4.3.1 above used a different target.
+
+### Delayed calls and independent cleanup
+
+The Unix-socket relay gates one actual request. It can drop a response after the real backend commits, or wait to forward an already-received request until after the calling remote CLI hits a 250 ms test deadline and is killed. The relay uses a separate upstream connection. This models queued work and lost acknowledgments and does not assume how a direct server connection handles request cancellation.
+
+| Relay case | Caller and backend observation |
+| --- | --- |
+| Lost create response after commit | The API returned 201 to the relay, but the CLI exited 125 with a transport diagnostic and no ID. Token `d432dfb67740429fa97517c130ae7829` recovered one created container, `6a1fe5b13a3d1067040c3b2038bf2bf4ca23ea0aa4f80e133aef74e0e3fc1830`, which was verified and removed. |
+| Disconnect before create reaches the API | The client was killed while the relay held the request. The token query was empty. After relay release, the backend returned 201 and a fresh lookup recovered created container `64caff70622c2b067fae19c12926ae05b2b11949ecb25dd80b85109276bea01d`. |
+| Disconnect before start reaches the API | Inspection at the deadline still showed `created`. After relay release, the API returned 204 and `416f740f3154aee2485ef2a800a787a44f177551b5adf21676d784d818486fbf` was running. A separate exact-ID cleanup removed it. This cancellation case used detached start. |
+| Cleanup backend unavailable | A missing API socket produced exit 125 and a connection diagnostic. Backend-local inspection confirmed the verified container was still present. |
+| Delayed cleanup dispatch | A new CLI invoked forced removal with a one-second stop grace period and an ID filter. At its deadline the ID still existed. After forwarding the held DELETE, the API returned 200 and a separate query showed absence. |
+| Lost cleanup response after commit | The API returned 200 to the relay. At the caller deadline the ID was already absent. The caller got no acknowledgment. |
+
+The probe uses a separate backend-local anchored ID filter and a bounded CLI call after launch failures, exits, and cancellations. The connected remote cleanup controls show outcomes when the target stays stable through selection. The remote CLI first lists by ID, then sends a positional DELETE. The [Service selector experiment](podman-mutations.md#remote-selection-and-execution) shows that the second request can hit a replacement named with the original ID. A backend-local anchored filter avoids that fallback in the tested cases.
+
+### Client open decisions
+
+- Decide in [#25](https://github.com/ogobrecht/apc/issues/25) which diagnostics permit a suffix retry, when an invocation token is sufficient for recovery, and how APC reports unknown or still-pending operations.
+- Keep native macOS and Windows runs with the maintainer. Check the actual guest backend, terminal interrupts and detach, and the cleanup transport for the selected connection. Verify APC's Client subprocess and lifecycle behavior after the implementation decisions.
