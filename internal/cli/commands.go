@@ -10,11 +10,12 @@ import (
 )
 
 type customCommandExit struct {
-	error
-	code int
+	cause error
+	code  int
 }
 
-func (e *customCommandExit) Unwrap() error { return e.error }
+func (e *customCommandExit) Error() string { return e.cause.Error() }
+func (e *customCommandExit) Unwrap() error { return e.cause }
 
 // ExitCode returns the process status for a completed APC invocation.
 func ExitCode(err error) int {
@@ -41,13 +42,19 @@ func runCustomCommand(cmd *cobra.Command, loadProject func(*cobra.Command) (*con
 	}
 
 	err = service.RunCustomCommand(cmd.Context(), project.Directory, name, command, args[1:], service.CommandStreams{
-		Stdin: cmd.InOrStdin(), Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr(),
+		Stdin:  cmd.InOrStdin(),
+		Stdout: cmd.OutOrStdout(),
+		Stderr: cmd.ErrOrStderr(),
 	})
 	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) && exitErr.ExitCode() > 0 {
-		// The child's stderr has already been streamed.
-		cmd.SilenceErrors = true
-		return &customCommandExit{error: err, code: exitErr.ExitCode()}
+	if !errors.As(err, &exitErr) {
+		return err
 	}
-	return err
+	code := exitErr.ExitCode()
+	if code <= 0 {
+		return err
+	}
+	// The child's stderr has already been streamed.
+	cmd.SilenceErrors = true
+	return &customCommandExit{cause: err, code: code}
 }
