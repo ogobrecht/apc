@@ -32,42 +32,41 @@ func (backend backendInfo) storeIdentity() string {
 	return fmt.Sprintf(storeFields, backend.Host.Hostname, backend.Store.GraphRoot, backend.Store.RunRoot, *backend.Host.Security.Rootless)
 }
 
-// StopContainer stops only the verified Service container. An empty successful
-// response can mean the container disappeared before Podman selected it.
+// StopContainer stops only the verified Service container.
 func (cli CLI) StopContainer(ctx context.Context, target ContainerInspection) error {
-	output, err := cli.mutateService(ctx, target, "stop")
-	if err != nil {
-		return err
-	}
-	if strings.TrimSpace(string(output)) != target.ID {
-		return errors.New("stop container: Podman did not report stopping the verified container ID (the container may have disappeared)")
-	}
-	return nil
+	return cli.mutateService(ctx, target, "stop", "stopping")
 }
 
 // mutateService requires an inspection already checked for project ownership
 // and pod membership.
-func (cli CLI) mutateService(ctx context.Context, target ContainerInspection, operation string) ([]byte, error) {
+func (cli CLI) mutateService(ctx context.Context, target ContainerInspection, operation, activity string) error {
 	action := operation + " container"
 	if !target.HasFullID() {
-		return nil, fmt.Errorf("%s: could not verify container ID", action)
+		return fmt.Errorf("%s: could not verify container ID", action)
 	}
 	backend, err := cli.inspectBackend(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if backend.Host.ServiceIsRemote == nil {
-		return nil, errors.New("could not verify whether the selected Podman backend is remote")
+		return errors.New("could not verify whether the selected Podman backend is remote")
 	}
 	args := []string{"--remote=false", "container", operation, "--filter", "id=^" + target.ID + "$"}
-	if !*backend.Host.ServiceIsRemote {
-		return cli.runServiceMutation(ctx, action, args...)
+	if *backend.Host.ServiceIsRemote {
+		args, err = cli.guestMutationArgs(ctx, backend, target, args)
+		if err != nil {
+			return err
+		}
 	}
-	sshArgs, err := cli.guestMutationArgs(ctx, backend, target, args)
+	output, err := cli.runServiceMutation(ctx, action, args...)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	return cli.runServiceMutation(ctx, action, sshArgs...)
+	// Podman can report success with empty output when the filter selects nothing.
+	if strings.TrimSpace(string(output)) != target.ID {
+		return fmt.Errorf("%s: Podman did not report %s the verified container ID (the container may have disappeared)", action, activity)
+	}
+	return nil
 }
 
 func (cli CLI) readBackendJSON(ctx context.Context, result any, action string, args ...string) error {

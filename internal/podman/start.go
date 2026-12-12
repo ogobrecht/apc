@@ -49,17 +49,9 @@ func (cli CLI) CreateService(ctx context.Context, podID, name string, labels map
 	return reportedID(output, "create container")
 }
 
-// StartContainer starts only the verified Service container. Podman can report
-// success with empty output if the filter no longer selects any container.
+// StartContainer starts only the verified Service container.
 func (cli CLI) StartContainer(ctx context.Context, target ContainerInspection) error {
-	output, err := cli.mutateService(ctx, target, "start")
-	if err != nil {
-		return err
-	}
-	if strings.TrimSpace(string(output)) != target.ID {
-		return errors.New("start container: Podman did not report starting the verified container ID (the container may have disappeared)")
-	}
-	return nil
+	return cli.mutateService(ctx, target, "start", "starting")
 }
 
 func reportedID(output []byte, action string) (string, error) {

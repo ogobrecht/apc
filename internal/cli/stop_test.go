@@ -49,6 +49,11 @@ func TestStopProject(t *testing.T) {
 			output: "Service \"worker\": missing container\n", calls: podCall + workerCalls,
 		},
 		{
+			name: "active service follows no-op results", args: []string{"worker", "web", "db"},
+			output: "Service \"worker\": missing container\nService \"web\": already stopped\n" + dbStopped,
+			calls:  podCall + workerCalls + webCall + dbCall + stopDB,
+		},
+		{
 			name: "unknown names before any Podman call", args: []string{"db", "bad", "other"},
 			diagnostic: `unknown services: ["bad" "other"]`,
 		},
@@ -67,6 +72,11 @@ func TestStopProject(t *testing.T) {
 		{
 			name: "last selected service has wrong ownership", variant: "foreign", args: []string{"db", "web"},
 			output: dbSkipped + webFailed, calls: podCall + dbCall + webCall, diagnostic: "ownership conflict",
+		},
+		{
+			name: "preflight continues after an ownership conflict", variant: "foreign", args: []string{"web", "worker", "db"},
+			output: webFailed + "Service \"worker\": missing container\n" + dbSkipped,
+			calls:  podCall + webCall + workerCalls + dbCall, diagnostic: "ownership conflict",
 		},
 		{
 			name: "last selected service is outside pod", variant: "outside", args: []string{"db", "web"},

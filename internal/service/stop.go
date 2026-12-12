@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/ogobrecht/apc/internal/config"
 	"github.com/ogobrecht/apc/internal/podman"
@@ -63,23 +62,11 @@ func stopWithLock(ctx context.Context, adapter StopPodman, project *config.Proje
 		return errors.New("project identity changed before stop")
 	}
 
-	targets := make([]podman.ContainerInspection, len(results))
-	var failures []error
-	for i := range results {
-		result := &results[i]
-		target, status, err := inspectStopTarget(ctx, adapter, pod, result.Name)
-		if err != nil {
-			result.Status = "failed preflight"
-			failures = append(failures, fmt.Errorf("service %q: %w", result.Name, err))
-			continue
-		}
-		result.Status = status
-		targets[i] = target
-	}
-	if err := errors.Join(failures...); err != nil {
+	targets, err := preflightStopServices(ctx, adapter, pod, results)
+	if err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(targets, podman.ContainerInspection.HasFullID) {
+	if len(targets) == 0 {
 		return nil
 	}
 	current, err := projectstate.Read(project.Directory)
@@ -90,15 +77,13 @@ func stopWithLock(ctx context.Context, adapter StopPodman, project *config.Proje
 		return errors.New("project identity changed during stop")
 	}
 
-	for i, target := range targets {
-		if target.ID == "" {
-			continue
-		}
+	var failures []error
+	for _, target := range targets {
 		if err := ctx.Err(); err != nil {
 			return errors.Join(append(failures, err)...)
 		}
-		result := &results[i]
-		if err := adapter.StopContainer(ctx, target); err != nil {
+		result := target.result
+		if err := adapter.StopContainer(ctx, target.container); err != nil {
 			result.Status = "failed to stop"
 			failures = append(failures, fmt.Errorf("service %q: %w", result.Name, err))
 		} else {
@@ -106,6 +91,30 @@ func stopWithLock(ctx context.Context, adapter StopPodman, project *config.Proje
 		}
 	}
 	return errors.Join(failures...)
+}
+
+type stopTarget struct {
+	container podman.ContainerInspection
+	result    *StopResult
+}
+
+func preflightStopServices(ctx context.Context, adapter ServiceInspector, pod verifiedPod, results []StopResult) ([]stopTarget, error) {
+	var targets []stopTarget
+	var failures []error
+	for i := range results {
+		result := &results[i]
+		container, status, err := inspectStopTarget(ctx, adapter, pod, result.Name)
+		if err != nil {
+			result.Status = "failed preflight"
+			failures = append(failures, fmt.Errorf("service %q: %w", result.Name, err))
+			continue
+		}
+		result.Status = status
+		if container.ID != "" {
+			targets = append(targets, stopTarget{container: container, result: result})
+		}
+	}
+	return targets, errors.Join(failures...)
 }
 
 func inspectStopTarget(ctx context.Context, adapter ServiceInspector, pod verifiedPod, name string) (podman.ContainerInspection, string, error) {
