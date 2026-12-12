@@ -110,10 +110,10 @@ func (api execAPI) createSession(ctx context.Context, containerID string, argv [
 func (api execAPI) inspect(ctx context.Context, sessionID, containerID string) (execSession, error) {
 	var session execSession
 	status, err := api.request(ctx, http.MethodGet, "/exec/"+sessionID+"/json", nil, &session, http.StatusOK)
-	if status == http.StatusNotFound {
-		return execSession{}, fmt.Errorf("verified Service or exec session is unavailable: %w", err)
-	}
 	if err != nil {
+		if status == http.StatusNotFound {
+			return execSession{}, fmt.Errorf("verified Service or exec session is unavailable: %w", err)
+		}
 		return execSession{}, fmt.Errorf("inspect exec session: %w", err)
 	}
 	if session.ID != sessionID || session.ContainerID != containerID || session.Running == nil {
@@ -171,14 +171,15 @@ func (api execAPI) request(ctx context.Context, method, path string, body, resul
 	if resp.StatusCode != wantStatus {
 		return resp.StatusCode, execHTTPError(resp.StatusCode)
 	}
-	if result != nil {
-		data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-		if err != nil {
-			return resp.StatusCode, err
-		}
-		if err := json.Unmarshal(data, result); err != nil {
-			return resp.StatusCode, errors.New("invalid Podman API response")
-		}
+	if result == nil {
+		return resp.StatusCode, nil
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return resp.StatusCode, err
+	}
+	if err := json.Unmarshal(data, result); err != nil {
+		return resp.StatusCode, errors.New("invalid Podman API response")
 	}
 	return resp.StatusCode, nil
 }
