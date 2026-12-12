@@ -34,14 +34,16 @@ func TestServiceCustomCommand(t *testing.T) {
 	containerID, sessionID := strings.Repeat("a", 64), strings.Repeat("b", 64)
 	argv := []string{"program", "fixed value", "$HOME; *", "--help", "--", ""}
 	for _, tt := range []struct {
-		name, state, role, wantDiagnostic       string
-		replaced, vanished, failCleanup, cancel bool
-		wantCode                                int
-		wantRoutes                              []string
+		name, state, role, wantDiagnostic   string
+		replaced, failCleanup, cancel       bool
+		vanishBeforeInspect, vanishOnAttach bool
+		wantCode                            int
+		wantRoutes                          []string
 	}{
 		{name: "running", state: "running", role: "service", wantCode: 37, wantRoutes: []string{"info", "create", "inspect", "start", "inspect", "remove"}},
 		{name: "replacement", state: "running", role: "service", replaced: true, wantCode: 1, wantDiagnostic: "could not verify that exec session belongs", wantRoutes: []string{"info", "create", "inspect", "remove"}},
-		{name: "service vanishes before attach", state: "running", role: "service", vanished: true, wantCode: 1, wantDiagnostic: "verified Service or exec session is unavailable", wantRoutes: []string{"info", "create", "inspect", "start", "remove", "inspect"}},
+		{name: "service vanishes before session verification", state: "running", role: "service", vanishBeforeInspect: true, wantCode: 1, wantDiagnostic: "verified Service or exec session is unavailable", wantRoutes: []string{"info", "create", "inspect", "remove", "inspect"}},
+		{name: "service vanishes before attach", state: "running", role: "service", vanishOnAttach: true, wantCode: 1, wantDiagnostic: "verified Service or exec session is unavailable", wantRoutes: []string{"info", "create", "inspect", "start", "remove", "inspect"}},
 		{name: "cleanup failure preserves status", state: "running", role: "service", failCleanup: true, wantCode: 37, wantDiagnostic: "clean up exec session", wantRoutes: []string{"info", "create", "inspect", "start", "inspect", "remove"}},
 		{name: "cancellation cleans up the attached session", state: "running", role: "service", cancel: true, wantCode: 1, wantDiagnostic: "context canceled", wantRoutes: []string{"info", "create", "inspect", "start", "remove"}},
 		{name: "stopped", state: "exited", role: "service", wantCode: 1, wantDiagnostic: "container is not running"},
@@ -87,7 +89,7 @@ func TestServiceCustomCommand(t *testing.T) {
 				case "GET " + session + "/json":
 					record("inspect")
 					mu.Lock()
-					completed, missing := started, vanished
+					completed, missing := started, vanished || tt.vanishBeforeInspect
 					mu.Unlock()
 					if missing {
 						w.WriteHeader(http.StatusNotFound)
@@ -100,7 +102,7 @@ func TestServiceCustomCommand(t *testing.T) {
 					fmt.Fprintf(w, `{"ID":%q,"ContainerID":%q,"Running":false,"CanRemove":%t,"ExitCode":37}`, sessionID, actual, completed)
 				case "POST " + session + "/start":
 					record("start")
-					if tt.vanished {
+					if tt.vanishOnAttach {
 						mu.Lock()
 						vanished = true
 						mu.Unlock()
@@ -119,7 +121,7 @@ func TestServiceCustomCommand(t *testing.T) {
 					}
 					if tt.failCleanup {
 						w.WriteHeader(http.StatusInternalServerError)
-					} else if tt.vanished {
+					} else if tt.vanishOnAttach || tt.vanishBeforeInspect {
 						w.WriteHeader(http.StatusNotFound)
 					}
 				default:

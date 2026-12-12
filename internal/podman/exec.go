@@ -109,7 +109,11 @@ func (api execAPI) createSession(ctx context.Context, containerID string, argv [
 
 func (api execAPI) inspect(ctx context.Context, sessionID, containerID string) (execSession, error) {
 	var session execSession
-	if _, err := api.request(ctx, http.MethodGet, "/exec/"+sessionID+"/json", nil, &session, http.StatusOK); err != nil {
+	status, err := api.request(ctx, http.MethodGet, "/exec/"+sessionID+"/json", nil, &session, http.StatusOK)
+	if status == http.StatusNotFound {
+		return execSession{}, fmt.Errorf("verified Service or exec session is unavailable: %w", err)
+	}
+	if err != nil {
 		return execSession{}, fmt.Errorf("inspect exec session: %w", err)
 	}
 	if session.ID != sessionID || session.ContainerID != containerID || session.Running == nil {

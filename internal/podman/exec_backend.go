@@ -120,6 +120,7 @@ func (cli CLI) openPrivateExecAPI(ctx context.Context, backend backendInfo) (exe
 	socket := filepath.Join(dir, "api.sock")
 	processCtx, stop := context.WithCancel(context.WithoutCancel(ctx))
 	cmd := cli.newCommand(processCtx, "--remote=false", "system", "service", "--time=0", "unix://"+socket)
+	isolatePrivateExecProcess(cmd)
 	if err := cmd.Start(); err != nil {
 		stop()
 		_ = os.RemoveAll(dir)
