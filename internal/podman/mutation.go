@@ -22,9 +22,10 @@ type mutationBackend struct {
 	Store struct{ GraphRoot, RunRoot string }
 }
 
-// mutateService is shared by filtered Service mutations. The caller supplies
-// the inspection already checked against the project's ownership and membership.
-func (cli CLI) mutateService(ctx context.Context, target ContainerInspection, operation, action string, flags ...string) ([]byte, error) {
+// mutateService requires an inspection already checked for project ownership
+// and pod membership.
+func (cli CLI) mutateService(ctx context.Context, target ContainerInspection, operation string) ([]byte, error) {
+	action := operation + " container"
 	if !fullID.MatchString(target.ID) {
 		return nil, fmt.Errorf("%s: could not verify container ID", action)
 	}
@@ -36,25 +37,24 @@ func (cli CLI) mutateService(ctx context.Context, target ContainerInspection, op
 		return nil, errors.New("could not verify whether the selected Podman backend is remote")
 	}
 	args := []string{"--remote=false", "container", operation, "--filter", "id=^" + target.ID + "$"}
-	args = append(args, flags...)
-	if *backend.Host.ServiceIsRemote {
-		var err error
-		args, err = cli.guestMutationArgs(ctx, backend, target, args)
-		if err != nil {
-			return nil, err
-		}
+	if !*backend.Host.ServiceIsRemote {
+		return cli.runServiceMutation(ctx, action, args...)
 	}
-	return cli.runServiceMutation(ctx, action, args...)
+	sshArgs, err := cli.guestMutationArgs(ctx, backend, target, args)
+	if err != nil {
+		return nil, err
+	}
+	return cli.runServiceMutation(ctx, action, sshArgs...)
 }
 
 func (cli CLI) readMutationJSON(ctx context.Context, result any, action string, args ...string) error {
 	ctx, cancel := context.WithTimeout(ctx, inspectionTimeout)
 	defer cancel()
 	output, err := cli.newCommand(ctx, args...).Output()
-	if ctx.Err() != nil {
-		err = ctx.Err()
+	if contextErr := ctx.Err(); contextErr != nil {
+		err = contextErr
 	}
-	// Connection and store details can appear in both command output streams.
+	// Omit command output because either stream can contain connection and store details.
 	if err != nil {
 		return fmt.Errorf("podman: %s: %w", action, err)
 	}
@@ -65,8 +65,8 @@ func (cli CLI) readMutationJSON(ctx context.Context, result any, action string, 
 }
 
 func (cli CLI) selectedMutationURI(ctx context.Context) (string, error) {
-	name := os.Getenv("CONTAINER_CONNECTION")
-	if host := os.Getenv("CONTAINER_HOST"); name == "" && host != "" {
+	connectionName := os.Getenv("CONTAINER_CONNECTION")
+	if host := os.Getenv("CONTAINER_HOST"); connectionName == "" && host != "" {
 		return host, nil
 	}
 	var connections []struct {
@@ -79,7 +79,11 @@ func (cli CLI) selectedMutationURI(ctx context.Context) (string, error) {
 	var uri string
 	matches := 0
 	for _, connection := range connections {
-		if (name != "" && name == connection.Name) || (name == "" && connection.Default) {
+		selected := connection.Default
+		if connectionName != "" {
+			selected = connection.Name == connectionName
+		}
+		if selected {
 			matches++
 			uri = connection.URI
 		}
@@ -92,21 +96,22 @@ func (cli CLI) selectedMutationURI(ctx context.Context) (string, error) {
 
 var rootlessSocket = regexp.MustCompile(`^/run/user/([1-9][0-9]*)/podman/podman\.sock$`)
 
-func (backend mutationBackend) guestUID(endpoint *url.URL) (string, error) {
+func (backend mutationBackend) guestUID(user, endpointPath string) (string, error) {
 	rootless := backend.Host.Security.Rootless
 	socket := strings.TrimPrefix(backend.Host.RemoteSocket.Path, "unix://")
-	if rootless != nil && socket == endpoint.Path {
-		user := endpoint.User.Username()
-		if *rootless && user != "root" {
-			if match := rootlessSocket.FindStringSubmatch(socket); match != nil {
-				return match[1], nil
-			}
-		}
-		if !*rootless && user == "root" && socket == "/run/podman/podman.sock" {
-			return "0", nil
-		}
+	accountErr := errors.New("could not verify the selected Podman machine account and socket")
+	if rootless == nil || socket != endpointPath {
+		return "", accountErr
 	}
-	return "", errors.New("could not verify the selected Podman machine account and socket")
+	switch {
+	case *rootless && user != "root":
+		if match := rootlessSocket.FindStringSubmatch(socket); match != nil {
+			return match[1], nil
+		}
+	case !*rootless && user == "root" && socket == "/run/podman/podman.sock":
+		return "0", nil
+	}
+	return "", accountErr
 }
 
 func (cli CLI) guestMutationArgs(ctx context.Context, backend mutationBackend, target ContainerInspection, args []string) ([]string, error) {
@@ -128,11 +133,11 @@ func (cli CLI) guestMutationArgs(ctx context.Context, backend mutationBackend, t
 	if err != nil || port == 0 {
 		return nil, errors.New("could not verify the selected Podman machine SSH port")
 	}
-	uid, err := backend.guestUID(endpoint)
+	user := endpoint.User.Username()
+	uid, err := backend.guestUID(user, endpoint.Path)
 	if err != nil {
 		return nil, err
 	}
-	user := endpoint.User.Username()
 	machine, err := cli.runningMachine(ctx, int(port), user)
 	if err != nil {
 		return nil, err
@@ -148,8 +153,9 @@ func (cli CLI) guestMutationArgs(ctx context.Context, backend mutationBackend, t
 	store := fmt.Sprintf(storeFields, backend.Host.Hostname, backend.Store.GraphRoot, backend.Store.RunRoot, *backend.Host.Security.Rootless)
 	identity := fmt.Sprintf(serviceFields, target.ID, target.Name, target.PodID,
 		labels["managed_by"], labels["apc.project_id"], labels["apc.role"], labels["apc.name"])
-	command := guestShellCommand(append([]string{"sh", "-c", verifyGuestMutation, "apc", user, uid,
-		store, identity, target.ID, storeFormat, serviceFormat}, args...)...)
+	shellArgs := []string{"sh", "-c", verifyGuestMutation, "apc", user, uid,
+		store, identity, target.ID, storeFormat, serviceFormat}
+	command := guestShellCommand(append(shellArgs, args...)...)
 	return []string{"machine", "ssh", "--username", user, "--", machine, command}, nil
 }
 
@@ -171,18 +177,21 @@ func (cli CLI) runningMachine(ctx context.Context, port int, user string) (strin
 			matches++
 		}
 	}
-	if matches == 1 && name != "" {
-		names := 0
-		for _, machine := range machines {
-			if machine.Name == name {
-				names++
-			}
-		}
-		if names == 1 {
-			return name, nil
+	matchErr := errors.New("could not match the selected Podman SSH endpoint and user to exactly one running machine")
+	if matches != 1 || name == "" {
+		return "", matchErr
+	}
+	// SSH selects by name, so even a stopped machine with the same name is ambiguous.
+	names := 0
+	for _, machine := range machines {
+		if machine.Name == name {
+			names++
 		}
 	}
-	return "", errors.New("could not match the selected Podman SSH endpoint and user to exactly one running machine")
+	if names != 1 {
+		return "", matchErr
+	}
+	return name, nil
 }
 
 var sshUser = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]*\$?$`)
@@ -190,23 +199,34 @@ var sshUser = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]*\$?$`)
 const storeFields = "%q %q %q %t"
 const storeFormat = `{{printf "` + storeFields + `" .Host.Hostname .Store.GraphRoot .Store.RunRoot .Host.Security.Rootless}}`
 const serviceFields = "%q %q %q %q %q %q %q"
-const serviceFormat = `{{printf "` + serviceFields + `" .ID .Name .Pod (index .Config.Labels "managed_by") (index .Config.Labels "apc.project_id") (index .Config.Labels "apc.role") (index .Config.Labels "apc.name")}}`
+const serviceFormat = `{{printf "` + serviceFields + `" .ID .Name .Pod ` +
+	`(index .Config.Labels "managed_by") (index .Config.Labels "apc.project_id") ` +
+	`(index .Config.Labels "apc.role") (index .Config.Labels "apc.name")}}`
 
-// Check and mutate within one SSH session so the guest cannot change between
-// the checks and the mutation. The filter still handles the container vanishing.
+// Verify and mutate over the same SSH connection. The full-ID filter handles a
+// container that disappears after inspection.
 const verifyGuestMutation = `
 fail() { printf 'apc: could not verify guest %s\n' "$1" >&2; exit 125; }
-[ "$(id -un)" = "$1" ] && [ "$(id -u)" = "$2" ] || fail account
-store=$(podman --remote=false info --format "$6") && [ "$store" = "$3" ] || fail store
-service=$(podman --remote=false container inspect --format "$7" -- "$5") && [ "$service" = "$4" ] || fail service
+expected_user=$1
+expected_uid=$2
+expected_store=$3
+expected_service=$4
+container_id=$5
+store_format=$6
+service_format=$7
 shift 7
+
+[ "$(id -un)" = "$expected_user" ] && [ "$(id -u)" = "$expected_uid" ] || fail account
+store=$(podman --remote=false info --format "$store_format") && [ "$store" = "$expected_store" ] || fail store
+service=$(podman --remote=false container inspect --format "$service_format" -- "$container_id") && [ "$service" = "$expected_service" ] || fail service
 exec podman "$@"
 `
 
 // Podman hands the command to SSH for interpretation by the guest shell.
 func guestShellCommand(args ...string) string {
+	quoted := make([]string, len(args))
 	for i, arg := range args {
-		args[i] = "'" + strings.ReplaceAll(arg, "'", `'"'"'`) + "'"
+		quoted[i] = "'" + strings.ReplaceAll(arg, "'", `'"'"'`) + "'"
 	}
-	return strings.Join(args, " ")
+	return strings.Join(quoted, " ")
 }

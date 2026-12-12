@@ -60,11 +60,12 @@ func TestStartContainerMachineRouting(t *testing.T) {
 		{name: "wrong SSH user", host: strings.Replace(machineURI, "core@", "other@", 1), want: "one running machine"},
 		{name: "machine stopped", machines: strings.Replace(runningMachineJSON, "true", "false", 1), want: "one running machine"},
 		{name: "ambiguous machines", machines: runningMachineJSON + "," + strings.Replace(runningMachineJSON, `"vm"`, `"second"`, 1), want: "one running machine"},
+		{name: "stopped machine shares selected name", machines: runningMachineJSON + "," + strings.Replace(runningMachineJSON, "true", "false", 1), want: "one running machine"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Setenv("CONTAINER_CONNECTION", test.connection)
 			t.Setenv("CONTAINER_HOST", test.host)
-			cli := mutationTestCLI(t, test.backend, test.connections, test.machines, func(...string) *exec.Cmd {
+			cli := mutationTestCLI(t, test.backend, test.connections, test.machines, func(context.Context, ...string) *exec.Cmd {
 				t.Fatal("mutation reached machine SSH")
 				return nil
 			})
@@ -150,13 +151,13 @@ case "$*" in
 esac
 `)
 			sshCalls := 0
-			cli := mutationTestCLI(t, backend, "", "", func(args ...string) *exec.Cmd {
+			cli := mutationTestCLI(t, backend, "", "", func(ctx context.Context, args ...string) *exec.Cmd {
 				sshCalls++
 				want := []string{"machine", "ssh", "--username", user, "--", "vm"}
 				if len(args) != len(want)+1 || !slices.Equal(args[:len(want)], want) {
 					t.Fatalf("Podman SSH args = %q, want prefix %q and a command", args, want)
 				}
-				cmd := exec.CommandContext(t.Context(), "sh", "-c", args[len(want)])
+				cmd := exec.CommandContext(ctx, "sh", "-c", args[len(want)])
 				cmd.Env = append(os.Environ(),
 					"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"), "CHANGE="+test.change,
 					"GUEST_USER="+user, "GUEST_UID="+uid, "ID="+target.ID, "POD_ID="+target.PodID,
@@ -167,7 +168,10 @@ esac
 				return cmd
 			})
 			err := cli.StartContainer(t.Context(), target)
-			if (test.want == "" && err != nil) || (test.want != "" && (err == nil || !strings.Contains(err.Error(), test.want))) {
+			switch {
+			case test.want == "" && err != nil:
+				t.Fatalf("StartContainer = %v, want success", err)
+			case test.want != "" && (err == nil || !strings.Contains(err.Error(), test.want)):
 				t.Fatalf("StartContainer = %v, want %q", err, test.want)
 			}
 			if sshCalls != 1 {
@@ -193,7 +197,7 @@ func serviceMutationTarget() ContainerInspection {
 	return target
 }
 
-func mutationTestCLI(t *testing.T, backend, connections, machines string, ssh func(...string) *exec.Cmd) CLI {
+func mutationTestCLI(t *testing.T, backend, connections, machines string, ssh func(context.Context, ...string) *exec.Cmd) CLI {
 	t.Helper()
 	if backend == "" {
 		backend = remoteBackend
@@ -205,16 +209,15 @@ func mutationTestCLI(t *testing.T, backend, connections, machines string, ssh fu
 		machines = runningMachineJSON
 	}
 	return CLI{command: func(ctx context.Context, args ...string) *exec.Cmd {
-		switch strings.Join(args, " ") {
-		case "info --format json":
+		switch {
+		case slices.Equal(args, []string{"info", "--format", "json"}):
 			return startProcess(ctx, backend)
-		case "system connection list --format json":
+		case slices.Equal(args, []string{"system", "connection", "list", "--format", "json"}):
 			return startProcess(ctx, "["+connections+"]")
-		case "machine list --format json":
+		case slices.Equal(args, []string{"machine", "list", "--format", "json"}):
 			return startProcess(ctx, "["+machines+"]")
-		}
-		if len(args) >= 2 && args[0] == "machine" && args[1] == "ssh" {
-			return ssh(args...)
+		case len(args) >= 2 && args[0] == "machine" && args[1] == "ssh":
+			return ssh(ctx, args...)
 		}
 		t.Fatalf("unexpected Podman command %q", args)
 		return nil

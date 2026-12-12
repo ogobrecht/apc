@@ -45,7 +45,7 @@ func startProcess(ctx context.Context, output string) *exec.Cmd {
 func TestCreateServiceRedactsBackendBindError(t *testing.T) {
 	id := strings.Repeat("a", 64)
 	cli := CLI{command: func(ctx context.Context, _ ...string) *exec.Cmd {
-		return exec.CommandContext(ctx, os.Args[0], "-test.run=^TestStartProcessFixture$", "--", "bind-error")
+		return startProcess(ctx, "bind-error")
 	}}
 	_, err := cli.CreateService(t.Context(), id, "project-db", nil, "image", []string{"command-secret"},
 		[]string{"PASSWORD=env-secret"}, []string{"/mount-secret:/data"})

@@ -52,7 +52,7 @@ func (cli CLI) CreateService(ctx context.Context, podID, name string, labels map
 // StartContainer starts only the verified Service container. Podman can report
 // success with empty output if the filter no longer selects any container.
 func (cli CLI) StartContainer(ctx context.Context, target ContainerInspection) error {
-	output, err := cli.mutateService(ctx, target, "start", "start container")
+	output, err := cli.mutateService(ctx, target, "start")
 	if err != nil {
 		return err
 	}
