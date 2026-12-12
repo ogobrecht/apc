@@ -24,7 +24,7 @@ func unverifiable(setting string) error {
 }
 
 type publishKey struct {
-	port, protocol, address string
+	containerPort, protocol, hostIP string
 }
 
 func verifyPodPorts(pod podman.PodInspection, configured []string) error {
@@ -33,8 +33,8 @@ func verifyPodPorts(pod podman.PodInspection, configured []string) error {
 		return err
 	}
 	observed := make(map[publishKey]map[int]int)
-	for key, bindings := range ports {
-		port, protocol, ok := strings.Cut(key, "/")
+	for portKey, bindings := range ports {
+		port, protocol, ok := strings.Cut(portKey, "/")
 		if _, err := strconv.ParseUint(port, 10, 16); err != nil || !ok ||
 			(protocol != "tcp" && protocol != "udp" && protocol != "sctp") || len(bindings) == 0 {
 			return unverifiable("pod ports")
@@ -48,13 +48,15 @@ func verifyPodPorts(pod podman.PodInspection, configured []string) error {
 			if !valid {
 				return unverifiable("pod ports")
 			}
-			key := publishKey{port, protocol, hostIP}
+			key := publishKey{containerPort: port, protocol: protocol, hostIP: hostIP}
 			if observed[key] == nil {
 				observed[key] = make(map[int]int)
 			}
 			observed[key][int(hostPort)]++
 		}
 	}
+	// Match fixed host ports first. Any remaining bindings must account for
+	// the configured ports whose host port is assigned by Podman.
 	automatic := make(map[publishKey]int)
 	for _, value := range configured {
 		mapping, err := config.ParsePublishedPort(value)
@@ -63,7 +65,7 @@ func verifyPodPorts(pod podman.PodInspection, configured []string) error {
 		}
 		ip, _ := publishAddress(mapping.HostIP)
 		for port := mapping.ContainerFirst; port <= mapping.ContainerLast; port++ {
-			key := publishKey{strconv.Itoa(port), mapping.Protocol, ip}
+			key := publishKey{containerPort: strconv.Itoa(port), protocol: mapping.Protocol, hostIP: ip}
 			if mapping.HostFirst == 0 {
 				automatic[key]++
 				continue
@@ -75,11 +77,6 @@ func verifyPodPorts(pod podman.PodInspection, configured []string) error {
 			observed[key][hostPort]--
 		}
 	}
-	for key, count := range automatic {
-		if len(observed[key]) == 0 && count > 0 {
-			return drift("pod ports")
-		}
-	}
 	for key, bindings := range observed {
 		count := 0
 		for _, remaining := range bindings {
@@ -88,6 +85,10 @@ func verifyPodPorts(pod podman.PodInspection, configured []string) error {
 		if count != automatic[key] {
 			return drift("pod ports")
 		}
+		delete(automatic, key)
+	}
+	if len(automatic) > 0 {
+		return drift("pod ports")
 	}
 	return nil
 }
@@ -264,10 +265,12 @@ func verifyMounts(observed []podman.ContainerMount, recorded, desired []string) 
 		} else if mount.Type != "volume" || mount.Name == "" || (volume.source != "" && mount.Name != volume.source) {
 			return drift("service volume mounts")
 		}
+		readOnly := false
 		for option := range strings.SplitSeq(volume.options, ",") {
 			switch option {
 			case "":
 			case "ro":
+				readOnly = true
 				if *mount.RW {
 					return drift("service mount access")
 				}
@@ -285,7 +288,7 @@ func verifyMounts(observed []podman.ContainerMount, recorded, desired []string) 
 				}
 			}
 		}
-		if !slices.Contains(strings.Split(volume.options, ","), "ro") && !*mount.RW {
+		if !readOnly && !*mount.RW {
 			return drift("service mount access")
 		}
 	}

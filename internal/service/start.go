@@ -37,7 +37,8 @@ type StartOptions struct {
 	Report  func(StartResult)
 }
 
-// StartProject starts all or selected Services after a project-wide preflight.
+// StartProject starts all or selected Services after checking the project pod
+// and every selected Service.
 func StartProject(ctx context.Context, adapter StartPodman, project *config.Project, selected []string, options StartOptions) error {
 	names, err := serviceNames(project, selected)
 	if err != nil {
@@ -73,7 +74,7 @@ func startWithLock(ctx context.Context, adapter StartPodman, project *config.Pro
 	if err != nil {
 		return err
 	}
-	containers, err := preflightStartServices(ctx, adapter, project, pod, results)
+	targets, err := preflightStartServices(ctx, adapter, project, pod, results)
 	if err != nil {
 		return err
 	}
@@ -82,7 +83,7 @@ func startWithLock(ctx context.Context, adapter StartPodman, project *config.Pro
 			return err
 		}
 	}
-	if err := prepareStart(ctx, adapter, project, containers, results, fetcher); err != nil {
+	if err := prepareStart(ctx, adapter, project, targets, results, fetcher); err != nil {
 		return err
 	}
 
@@ -111,28 +112,33 @@ func startWithLock(ctx context.Context, adapter StartPodman, project *config.Pro
 	}
 
 	var failures []error
-	for i, container := range containers {
+	for i, target := range targets {
 		result := &results[i]
-		switch {
-		case container.running:
-			result.Status = "already running"
-		case ctx.Err() != nil:
-			recordStartFailure(result, "skipped", ctx.Err())
-		case container.id == "":
-			result.Status, err = createAndStartService(ctx, adapter, project, pod, result.Name)
-			if err != nil {
-				recordStartFailure(result, result.Status, err)
-			}
-		default:
-			if err := adapter.StartContainer(ctx, container.id); err != nil {
-				recordStartFailure(result, "failed to start", err)
-			} else {
-				result.Status = "started"
-			}
+		status, err := startService(ctx, adapter, project, pod, result.Name, target)
+		if err != nil {
+			recordStartFailure(result, status, err)
+		} else {
+			result.Status = status
 		}
 		failures = append(failures, result.Err)
 	}
 	return errors.Join(failures...)
+}
+
+func startService(ctx context.Context, adapter StartPodman, project *config.Project, pod verifiedPod, name string, target startTarget) (string, error) {
+	if target.running {
+		return "already running", nil
+	}
+	if err := ctx.Err(); err != nil {
+		return "skipped", err
+	}
+	if target.id == "" {
+		return createAndStartService(ctx, adapter, project, pod, name)
+	}
+	if err := adapter.StartContainer(ctx, target.id); err != nil {
+		return "failed to start", err
+	}
+	return "started", nil
 }
 
 func allPublishedPorts(project *config.Project) []string {
@@ -186,38 +192,46 @@ type startTarget struct {
 }
 
 func preflightStartServices(ctx context.Context, adapter StartPodman, project *config.Project, pod verifiedPod, results []StartResult) ([]startTarget, error) {
-	containers := make([]startTarget, len(results))
+	targets := make([]startTarget, len(results))
 	var failures []error
 	for i := range results {
 		result := &results[i]
-		container, err := pod.inspectService(ctx, adapter, result.Name)
-		if errors.Is(err, podman.ErrContainerMissing) {
-			continue
-		}
-		var settings podman.StartSettings
-		if err == nil {
-			settings, err = container.StartSettings()
-		}
-		if err == nil {
-			err = verifyServiceSettings(ctx, adapter, settings, project.Services[result.Name])
-		}
-		if err == nil {
-			switch settings.State.Status {
-			case "configured", "created", "initialized", "exited", "stopped", "running":
-			default:
-				err = unverifiable("a startable service container state")
-			}
-		}
+		target, err := inspectStartTarget(ctx, adapter, pod, result.Name, project.Services[result.Name])
 		if err != nil {
 			recordStartFailure(result, "failed preflight", err)
 			failures = append(failures, result.Err)
 		}
-		containers[i] = startTarget{id: container.ID, running: settings.State.Status == "running"}
+		targets[i] = target
 	}
-	return containers, errors.Join(failures...)
+	return targets, errors.Join(failures...)
 }
 
-func prepareStart(ctx context.Context, adapter StartPodman, project *config.Project, containers []startTarget, results []StartResult, fetcher downloads.Fetcher) error {
+func inspectStartTarget(ctx context.Context, adapter StartPodman, pod verifiedPod, name string, desired config.Container) (startTarget, error) {
+	container, err := pod.inspectService(ctx, adapter, name)
+	if errors.Is(err, podman.ErrContainerMissing) {
+		return startTarget{}, nil
+	}
+	if err != nil {
+		return startTarget{}, err
+	}
+	settings, err := container.StartSettings()
+	if err != nil {
+		return startTarget{}, err
+	}
+	if err := verifyServiceSettings(ctx, adapter, settings, desired); err != nil {
+		return startTarget{}, err
+	}
+	switch settings.State.Status {
+	case "running":
+		return startTarget{id: container.ID, running: true}, nil
+	case "configured", "created", "initialized", "exited", "stopped":
+		return startTarget{id: container.ID}, nil
+	default:
+		return startTarget{}, unverifiable("a startable service container state")
+	}
+}
+
+func prepareStart(ctx context.Context, adapter StartPodman, project *config.Project, targets []startTarget, results []StartResult, fetcher downloads.Fetcher) error {
 	selected := make(map[string]config.Container, len(results))
 	for _, result := range results {
 		selected[result.Name] = project.Services[result.Name]
@@ -231,30 +245,33 @@ func prepareStart(ctx context.Context, adapter StartPodman, project *config.Proj
 		}
 	}
 	var failures []error
-	for i, container := range containers {
-		if container.running {
+	for i, target := range targets {
+		if target.running {
 			continue
 		}
 		result := &results[i]
-		var bindErrors []error
-		for index, value := range project.Services[result.Name].Volumes {
-			volume := splitVolume(value)
-			if !volume.bind() {
-				continue
-			}
-			if _, err := os.Stat(volume.source); err != nil {
-				// Report the config index, keeping paths out of diagnostics.
-				cause := err
-				var pathErr *os.PathError
-				if errors.As(err, &pathErr) {
-					cause = pathErr.Err
-				}
-				bindErrors = append(bindErrors, fmt.Errorf("host bind source for volumes[%d]: %w", index, cause))
-			}
-		}
-		if err := errors.Join(bindErrors...); err != nil {
+		if err := checkBindSources(project.Services[result.Name].Volumes); err != nil {
 			recordStartFailure(result, "failed bind check", err)
 			failures = append(failures, result.Err)
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func checkBindSources(volumes []string) error {
+	var failures []error
+	for index, value := range volumes {
+		volume := splitVolume(value)
+		if !volume.bind() {
+			continue
+		}
+		if _, err := os.Stat(volume.source); err != nil {
+			// Report the config index, keeping paths out of diagnostics.
+			var pathErr *os.PathError
+			if errors.As(err, &pathErr) {
+				err = pathErr.Err
+			}
+			failures = append(failures, fmt.Errorf("host bind source for volumes[%d]: %w", index, err))
 		}
 	}
 	return errors.Join(failures...)

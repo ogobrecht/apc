@@ -49,8 +49,8 @@ func WithLifecycle(ctx context.Context, configDir string, fn func(Lifecycle) err
 }
 
 func withLifecycle(ctx context.Context, home, configDir string, fn func(Lifecycle) error) error {
-	run := func(snapshot Snapshot) error {
-		lifecycle := Lifecycle{ID: snapshot.ID, published: snapshot.ID != "", configDir: configDir}
+	withIdentityLock := func(observedID string) error {
+		lifecycle := Lifecycle{ID: observedID, published: observedID != "", configDir: configDir}
 		if !lifecycle.published {
 			lifecycle.ID = newID()
 		}
@@ -59,7 +59,7 @@ func withLifecycle(ctx context.Context, home, configDir string, fn func(Lifecycl
 			if err != nil && !errors.Is(err, ErrMissing) {
 				return err
 			}
-			if current.ID != snapshot.ID {
+			if current.ID != observedID {
 				return errLifecycleIdentityChanged
 			}
 			return fn(lifecycle)
@@ -76,10 +76,10 @@ func withLifecycle(ctx context.Context, home, configDir string, fn func(Lifecycl
 				if err != nil && !errors.Is(err, ErrMissing) {
 					return err
 				}
-				return run(snapshot)
+				return withIdentityLock(snapshot.ID)
 			})
 		case err == nil:
-			err = run(snapshot)
+			err = withIdentityLock(snapshot.ID)
 		}
 		if !errors.Is(err, errLifecycleIdentityChanged) {
 			return err
@@ -137,11 +137,11 @@ func acquireLifecycleLock(ctx context.Context, home, name string) (*os.File, err
 	}
 	wait, cancel := context.WithTimeout(ctx, lockTimeout)
 	defer cancel()
-	if err := waitForLock(wait, file, check, nil); err != nil {
-		file.Close()
-		return nil, err
+	err = waitForLock(wait, file, check, nil)
+	if err == nil {
+		err = check()
 	}
-	if err := check(); err != nil {
+	if err != nil {
 		file.Close()
 		return nil, err
 	}
