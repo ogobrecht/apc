@@ -5,6 +5,7 @@ import argparse
 from contextlib import contextmanager
 import http.client
 from http.server import BaseHTTPRequestHandler
+from itertools import product
 import json
 import os
 from pathlib import Path
@@ -25,6 +26,10 @@ from uuid import uuid4
 
 def report(command, status, stdout, stderr):
     print(f"+ {shlex.join(command)}\nexit {status} stdout={stdout!r} stderr={stderr!r}", flush=True)
+
+
+def remove_by_id_flags(cid):
+    return ["--force", "--time", "1", "--filter", f"id=^{cid}$"]
 
 
 def run(command, expected=0, stdin=""):
@@ -207,15 +212,15 @@ class Probe:
     def recover(self, token, name, pod, count=1):
         ids = self.ids("container", f"label=apc.probe.invocation={token}")
         assert len(ids) == count, ids
-        if count == 1:
-            state = self.state(ids[0], name=name, pod=pod, labels=self.client_labels(token))
-            assert state is not None
-            return ids[0], state
-        return None
+        if count != 1:
+            return None
+        (cid,) = ids
+        state = self.state(cid, name=name, pod=pod, labels=self.client_labels(token))
+        assert state is not None
+        return cid, state
 
     def cleanup(self, cid):
-        result = run(self.local + ["container", "rm", "--force", "--time", "1",
-                                   "--filter", f"id=^{cid}$"])
+        result = run(self.local + ["container", "rm", *remove_by_id_flags(cid)])
         assert result.stdout.strip() == cid
         assert self.state(cid) is None
 
@@ -243,74 +248,80 @@ class Probe:
                 self.rm_pod(original)
             assert original not in self.ids("pod") and self.state(infra) is None
             for replacement_name in (None, name, original):
-                replacement = self.pod(replacement_name) if replacement_name else None
-                hits = replacement_name == original
-                if replacement:
-                    _, infra, members = self.pod_state(replacement)
-                if action == "assign":
-                    result = run(cli + ["create", *flags, self.image, "/busybox", "true"],
-                                 expected=0 if hits else 125)
-                    if hits:
-                        cid = self.ident(result.stdout.strip())
-                        recovered, state = self.recover(token, "identity-client", replacement)
-                        assert recovered == cid and state["Status"] == "created"
-                        self.cleanup(cid)
-                else:
-                    args = ["pod", action, *(["--force", "--time", "1"] if action == "rm" else []),
-                            original]
-                    result = run(cli + args, expected=0 if hits or action == "rm" else 125)
-                    assert result.stdout.strip() == (replacement if hits else "")
-                    if action == "rm":
-                        assert (replacement in self.ids("pod")) == bool(replacement and not hits)
-                    if replacement and (action != "rm" or not hits):
-                        assert self.state(infra)["Running"] == hits
-                if replacement and (action != "rm" or not hits):
-                    assert self.pod_state(replacement)[2] == members
-                    self.rm_pod(replacement)
+                self.check_pod_replacement(cli, action, original, replacement_name, token, flags)
+
+    def check_pod_replacement(self, cli, action, original, replacement_name, token, assignment_flags):
+        replacement = self.pod(replacement_name) if replacement_name else None
+        resolves_by_name = replacement_name == original
+        replacement_remains = bool(replacement) and not (action == "rm" and resolves_by_name)
+        if replacement:
+            _, infra, members = self.pod_state(replacement)
+
+        if action == "assign":
+            result = run(cli + ["create", *assignment_flags, self.image, "/busybox", "true"],
+                         expected=0 if resolves_by_name else 125)
+            if resolves_by_name:
+                cid = self.ident(result.stdout.strip())
+                recovered, state = self.recover(token, "identity-client", replacement)
+                assert recovered == cid and state["Status"] == "created"
+                self.cleanup(cid)
+        else:
+            args = ["pod", action]
+            if action == "rm":
+                args += ["--force", "--time", "1"]
+            expected_status = 0 if resolves_by_name or action == "rm" else 125
+            result = run(cli + [*args, original], expected=expected_status)
+            assert result.stdout.strip() == (replacement if resolves_by_name else "")
+            if action == "rm":
+                assert (replacement in self.ids("pod")) == replacement_remains
+            if replacement_remains:
+                assert self.state(infra)["Running"] == resolves_by_name
+
+        if replacement_remains:
+            assert self.pod_state(replacement)[2] == members
+            self.rm_pod(replacement)
 
     def pod_races(self, cli, mode):
-        for late in ("member", "client"):
-            for action in ("restart", "rm"):
-                print(f"=== {mode} late {late} before {action} ===", flush=True)
-                pod = self.pod(f"late-{late}-{action}")
-                sibling = self.create(self.local, self.flags("sibling", pod,
-                                      {**self.owner, "apc.role": "service", "apc.name": "sibling"}))
-                expected = {sibling}
-                if late == "client":
-                    cid = self.create(self.local, self.client_flags("late", pod, uuid4().hex))
-                    assert not self.state(cid)["Running"]
-                    expected.add(cid)
-                _, infra, members = self.pod_state(pod)
-                assert members == expected | {infra}
-                if late == "member":
-                    cid = self.create(self.local, self.flags("late", pod, {"apc.probe": self.root.name}))
-                else:
-                    run(self.local + ["container", "start", cid])
-                before = self.state(cid, pod=pod)
-                result = run(cli + ["pod", action, pod], expected=None)
-                after = self.state(cid)
-                sibling_after = self.state(sibling)
-                infra_after = self.state(infra)
-                if action == "restart":
-                    assert result.returncode == 0
-                    assert after["Running"] and after["StartedAt"] != before["StartedAt"]
-                    assert sibling_after["Running"] and infra_after["Running"]
-                elif late == "member":
-                    assert result.returncode == 0 and after is sibling_after is infra_after is None
-                else:
-                    assert result.returncode == 125 and after["Running"]
-                    assert after["StartedAt"] == before["StartedAt"]
-                    assert sibling_after is None and infra_after["Running"]
-                    run(cli + ["pod", "rm", "--force", "--time", "1", pod])
-                    assert self.state(cid) is None and self.state(infra) is None
-                if pod in self.ids("pod"):
-                    self.pod_state(pod)
-                    self.rm_pod(pod)
+        for late, action in product(("member", "client"), ("restart", "rm")):
+            print(f"=== {mode} late {late} before {action} ===", flush=True)
+            pod = self.pod(f"late-{late}-{action}")
+            sibling_labels = {**self.owner, "apc.role": "service", "apc.name": "sibling"}
+            sibling = self.create(self.local, self.flags("sibling", pod, sibling_labels))
+            expected_members = {sibling}
+            if late == "client":
+                cid = self.create(self.local, self.client_flags("late", pod, uuid4().hex))
+                assert not self.state(cid)["Running"]
+                expected_members.add(cid)
+            _, infra, members = self.pod_state(pod)
+            assert members == expected_members | {infra}
+            if late == "member":
+                cid = self.create(self.local, self.flags("late", pod, {"apc.probe": self.root.name}))
+            else:
+                run(self.local + ["container", "start", cid])
+            before = self.state(cid, pod=pod)
+            result = run(cli + ["pod", action, pod], expected=None)
+            after = self.state(cid)
+            sibling_after = self.state(sibling)
+            infra_after = self.state(infra)
+            if action == "restart":
+                assert result.returncode == 0
+                assert after["Running"] and after["StartedAt"] != before["StartedAt"]
+                assert sibling_after["Running"] and infra_after["Running"]
+            elif late == "member":
+                assert result.returncode == 0 and after is sibling_after is infra_after is None
+            else:
+                assert result.returncode == 125 and after["Running"]
+                assert after["StartedAt"] == before["StartedAt"]
+                assert sibling_after is None and infra_after["Running"]
+                run(cli + ["pod", "rm", "--force", "--time", "1", pod])
+                assert self.state(cid) is None and self.state(infra) is None
+            if pod in self.ids("pod"):
+                self.pod_state(pod)
+                self.rm_pod(pod)
 
     def creation(self, cli, mode, pod):
         print(f"=== {mode} create and run failures ===", flush=True)
         incumbent = self.create(self.local, self.flags("occupied", None, self.owner))
-        cidfile = self.root / "client.cid"
         for operation in ("create", "run"):
             for name, image in (("occupied", self.image), ("free", "localhost/no-apc-image"),
                                 ("occupied", "localhost/no-apc-image")):
@@ -322,31 +333,35 @@ class Probe:
                 self.recover(token, name, pod, count=0)
         self.cleanup(incumbent)
 
-        for operation in ("create", "run"):
-            for case in ("fresh", "existing", "missing-parent"):
-                token = uuid4().hex
-                flags = self.client_flags("cidfile", pod, token)
-                path = self.root / "missing" / "client.cid" if case == "missing-parent" else cidfile
-                if case == "existing":
-                    path.write_text("sentinel\n")
-                result = run(cli + [operation, *flags, "--cidfile", str(path),
-                                    self.image, "/busybox", "true"],
-                             expected=125 if case == "missing-parent" else 0)
-                contents = path.read_text().strip() if path.exists() else None
-                print(f"CID file {case}: {contents!r}", flush=True)
-                matches = self.ids("container", f"label=apc.probe.invocation={token}")
-                if case == "missing-parent" and operation == "run":
-                    assert not matches and contents is None and not result.stdout
+        self.check_cidfiles(cli, pod)
+
+    def check_cidfiles(self, cli, pod):
+        cidfile = self.root / "client.cid"
+        for operation, case in product(("create", "run"), ("fresh", "existing", "missing-parent")):
+            token = uuid4().hex
+            flags = self.client_flags("cidfile", pod, token)
+            missing_parent = case == "missing-parent"
+            path = self.root / "missing" / "client.cid" if missing_parent else cidfile
+            if case == "existing":
+                path.write_text("sentinel\n")
+            result = run(cli + [operation, *flags, "--cidfile", str(path),
+                                self.image, "/busybox", "true"],
+                         expected=125 if missing_parent else 0)
+            contents = path.read_text().strip() if path.exists() else None
+            print(f"CID file {case}: {contents!r}", flush=True)
+            matches = self.ids("container", f"label=apc.probe.invocation={token}")
+            if missing_parent and operation == "run":
+                assert not matches and contents is None and not result.stdout
+            else:
+                cid, state = self.recover(token, "cidfile", pod)
+                assert state["Status"] == ("created" if operation == "create" else "exited")
+                if missing_parent:
+                    assert contents is None and not result.stdout
                 else:
-                    cid, state = self.recover(token, "cidfile", pod)
-                    assert state["Status"] == ("created" if operation == "create" else "exited")
-                    if case == "missing-parent":
-                        assert contents is None and not result.stdout
-                    else:
-                        assert contents == cid
-                        assert result.stdout.strip() == (cid if operation == "create" else "")
-                    self.cleanup(cid)
-                path.unlink(missing_ok=True)
+                    assert contents == cid
+                    assert result.stdout.strip() == (cid if operation == "create" else "")
+                self.cleanup(cid)
+            path.unlink(missing_ok=True)
 
     def launch(self, cli, mode, pod):
         print(f"=== {mode} attached Client launch ===", flush=True)
@@ -387,10 +402,13 @@ class Probe:
         result = run(cli + ["start", "-ai", "--filter", f"id=^{cid}$"])
         assert not result.stdout and not result.stderr
         assert self.state(replacement)["Status"] == "created"
-        result = run(cli + ["rm", "--force", "--time", "1", "--filter", f"id=^{cid}$"])
+        result = run(cli + ["rm", *remove_by_id_flags(cid)])
         assert not result.stdout and self.state(replacement)["Status"] == "created"
         self.cleanup(replacement)
 
+        self.check_attachment_signals(cli, pod)
+
+    def check_attachment_signals(self, cli, pod):
         for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGKILL):
             name = f"attach-{sig.name.lower()}"
             token = uuid4().hex
@@ -482,11 +500,11 @@ class Probe:
             token = uuid4().hex
             name = "uncertain-cleanup"
             cid = self.create(self.local, self.client_flags(name, pod, token))
-            run([remote, "--url", f"unix://{self.root / 'absent.sock'}", "container", "rm",
-                 "--force", "--time", "1", "--filter", f"id=^{cid}$"], expected=125)
+            command = ["container", "rm", *remove_by_id_flags(cid)]
+            run([remote, "--url", f"unix://{self.root / 'absent.sock'}", *command], expected=125)
             self.recover(token, name, pod)
             self.interrupted_request(
-                remote, "rm", ["container", "rm", "--force", "--time", "1", "--filter", f"id=^{cid}$"],
+                remote, "rm", command,
                 f"/containers/{cid}", forward_first=forward_first,
                 at_gate=lambda: self.recover(token, name, pod, count=0 if forward_first else 1))
             assert self.state(cid) is None
