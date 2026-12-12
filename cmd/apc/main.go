@@ -14,6 +14,6 @@ func main() {
 	err := cli.NewRootCommand("dev").ExecuteContext(ctx)
 	stop()
 	if err != nil {
-		os.Exit(1)
+		os.Exit(cli.ExitCode(err))
 	}
 }

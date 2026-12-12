@@ -242,6 +242,10 @@ The whole project is intended for local development and prototyping, not product
 
 ## Open decisions
 
+- Verify host custom commands on native macOS and Windows. Repeat the
+  config-relative working directory, literal arguments, redirected streams, and
+  exit-status checks from the [Linux demo](experiments/host-custom-command.md)
+  and CLI tests. Check terminal behavior and cancellation on both platforms.
 - Verify the cross-platform mechanisms for configuration file alias detection and atomic JSON publication. See the [config filesystem probe results](experiments/config-filesystem.md#observations) and [remaining gaps](experiments/config-filesystem.md#remaining-gaps), including Windows replacement and behavior on shared volumes.
 - Run the [project state filesystem follow-up](experiments/config-filesystem.md#open-decisions-for-project-state) on native Windows NTFS and the actual Podman machine shares in both directions. Until a share passes, keep all APC state writers on one side of the host and guest boundary. The tested Linux QEMU VirtioFS setup and macOS `applehv` home share both allowed each side to acquire the lock while the other held it.
 - Resource ownership: define detailed container recognition checks and the exact manual CA recovery procedure once the state format is implemented.

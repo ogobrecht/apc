@@ -17,11 +17,11 @@ func NewRootCommand(version string) *cobra.Command {
 		Use:     "apc",
 		Short:   "Manage a Podman pod for local development",
 		Version: version,
-		Args:    cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			return cmd.Help()
-		},
+		Args:    cobra.ArbitraryArgs,
 	}
+	// Only flags before a custom command name belong to APC. Built-ins
+	// are selected by Cobra and parse their own flags.
+	root.Flags().SetInterspersed(false)
 	validate := &cobra.Command{
 		Use:   "validate",
 		Short: "Validate project configuration and publish apc.json",
@@ -40,6 +40,12 @@ func NewRootCommand(version string) *cobra.Command {
 			return nil, errors.New("--config requires a file path")
 		}
 		return config.Load(cmd.Context(), projectOptions)
+	}
+	root.RunE = func(cmd *cobra.Command, args []string) error {
+		if len(args) == 0 {
+			return cmd.Help()
+		}
+		return runCustomCommand(cmd, loadProject, args)
 	}
 	validate.RunE = func(cmd *cobra.Command, _ []string) error {
 		cmd.SilenceUsage = true
