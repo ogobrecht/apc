@@ -53,6 +53,10 @@ needed for startup. Verified running Services stay running. If startup
 fails after another Service has started, APC reports both results and
 exits unsuccessfully.
 
+On Podman machines, APC starts each verified Service through the guest's
+local Podman CLI after checking the machine, guest account, and container
+store against the selected SSH connection.
+
 Run `apc inspect` to print an indented JSON array of the project's Service
 containers, or pass names with `apc inspect web db` to inspect a selection.
 APC verifies each container's ownership and membership in the project pod.

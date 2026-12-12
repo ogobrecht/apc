@@ -124,9 +124,20 @@ before its first Podman call until the original finished its mutation.
 On the 6.2.1 remote CLI, Podman lists by exact ID and sends a separate
 start request that can resolve a replacement by name. When the original was
 replaced after the list, that CLI printed the original ID after starting the
-replacement. APC's stdout check would accept this response. The
+replacement. A stdout check alone would accept this response. The
 [remote selector probe](experiments/podman-mutations.md#remote-selection-and-execution)
 records the interleaving.
+
+APC checks the selected backend's Podman info before starting a container.
+For a machine connection, it matches the local SSH port and user to one
+running machine and checks the account against the API socket. In one SSH
+session, APC verifies the guest user and UID, compares the guest hostname,
+graph root, run root, and rootless mode with the selected backend, and
+compares the inspected container's full ID, name, pod ID, and APC ownership
+labels with the Service preflight. It then invokes the guest-local filtered
+start and requires the expected ID in the output. Linux tests exercise the
+route with simulated host and guest commands, including ambiguous machine
+and connection metadata, mismatched guest identity, and a vanished target.
 
 The 6.2.1 smoke test pulled a missing selected image from a local registry,
 left unselected Service and Client images absent, and used a local Download
@@ -266,6 +277,9 @@ The whole project is intended for local development and prototyping, not product
   exact-ID filtering, progress, and bind diagnostics on native macOS and
   Windows with Podman machines. Determine lifecycle coordination across
   accounts or hosts that share a remote Podman backend.
+- Verify APC's [guest-local Service start routing](https://github.com/ogobrecht/apc/issues/32)
+  on native macOS and Windows. Exercise the selected rootless and rootful
+  machine connections, guest verification failures, and target disappearance.
 - Verify image lookup, explicit image refresh, and selected-image preparation with Podman machines on macOS and Windows. Podman 4.3.1 lacks the standalone `pull --policy=missing` option used by startup. Repeat the whole-project `apc pull` check with mixed image and download results and an existing pod on native Windows. The [native macOS check](experiments/two-service-localhost.md#observed-runs) passed.
 - For the Service targeting design from [issue #24](https://github.com/ogobrecht/apc/issues/24), verify APC's attached streams, terminal behavior, signals, and cleanup when an API response is lost. Verify guest-local mutation routing and exec on native Windows before release. Determine separately whether an exact-ID selector is available when assigning a new container to a pod or mutating the whole pod.
 - The [whole-pod race results](experiments/podman-mutations.md#whole-pod-race-window) show that Podman can act on members added or Clients started after final inspection, and that unforced removal can fail after partial changes. Determine how to enforce the lifecycle rules under direct Podman races and verify behavior on current releases and macOS and Windows Podman machines.

@@ -22,17 +22,24 @@ func TestStartContainerRequiresExactIDFromPodman(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			cli := CLI{command: func(ctx context.Context, args ...string) *exec.Cmd {
-				want := []string{"container", "start", "--filter", "id=^" + id + "$"}
+				if slices.Equal(args, []string{"info", "--format", "json"}) {
+					return startProcess(ctx, `{"host":{"serviceIsRemote":false}}`)
+				}
+				want := []string{"--remote=false", "container", "start", "--filter", "id=^" + id + "$"}
 				if !slices.Equal(args, want) {
 					t.Fatalf("Podman args = %q, want %q", args, want)
 				}
-				return exec.CommandContext(ctx, os.Args[0], "-test.run=^TestStartProcessFixture$", "--", test.output)
+				return startProcess(ctx, test.output)
 			}}
-			if err := cli.StartContainer(t.Context(), id); (err != nil) != test.wantError {
+			if err := cli.StartContainer(t.Context(), ContainerInspection{ID: id}); (err != nil) != test.wantError {
 				t.Fatalf("StartContainer = %v, want error %v", err, test.wantError)
 			}
 		})
 	}
+}
+
+func startProcess(ctx context.Context, output string) *exec.Cmd {
+	return exec.CommandContext(ctx, os.Args[0], "-test.run=^TestStartProcessFixture$", "--", output)
 }
 
 func TestCreateServiceRedactsBackendBindError(t *testing.T) {

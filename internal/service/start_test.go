@@ -235,7 +235,8 @@ func (*startBackend) CreateService(context.Context, string, string, map[string]s
 	return "", errors.New("unexpected service creation")
 }
 
-func (b *startBackend) StartContainer(_ context.Context, id string) error {
+func (b *startBackend) StartContainer(_ context.Context, target podman.ContainerInspection) error {
+	id := target.ID
 	b.calls = append(b.calls, "start "+id)
 	if id == b.failID {
 		return errors.New("start failed on backend")

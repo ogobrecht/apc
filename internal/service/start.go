@@ -21,7 +21,7 @@ type StartPodman interface {
 	ImageCommand(ctx context.Context, id string) ([]string, error)
 	CreatePod(ctx context.Context, name string, labels map[string]string, ports []string) (string, error)
 	CreateService(ctx context.Context, podID, name string, labels map[string]string, image string, command, environment, volumes []string) (string, error)
-	StartContainer(ctx context.Context, id string) error
+	StartContainer(ctx context.Context, target podman.ContainerInspection) error
 }
 
 // StartResult reports the outcome for one selected Service.
@@ -132,10 +132,10 @@ func startService(ctx context.Context, adapter StartPodman, project *config.Proj
 	if err := ctx.Err(); err != nil {
 		return "skipped", err
 	}
-	if target.id == "" {
+	if target.container.ID == "" {
 		return createAndStartService(ctx, adapter, project, pod, name)
 	}
-	if err := adapter.StartContainer(ctx, target.id); err != nil {
+	if err := adapter.StartContainer(ctx, target.container); err != nil {
 		return "failed to start", err
 	}
 	return "started", nil
@@ -187,8 +187,8 @@ func preflightStartPod(ctx context.Context, adapter PodInspector, project *confi
 }
 
 type startTarget struct {
-	id      string
-	running bool
+	container podman.ContainerInspection
+	running   bool
 }
 
 func preflightStartServices(ctx context.Context, adapter StartPodman, project *config.Project, pod verifiedPod, results []StartResult) ([]startTarget, error) {
@@ -223,9 +223,9 @@ func inspectStartTarget(ctx context.Context, adapter StartPodman, pod verifiedPo
 	}
 	switch settings.State.Status {
 	case "running":
-		return startTarget{id: container.ID, running: true}, nil
+		return startTarget{container: container, running: true}, nil
 	case "configured", "created", "initialized", "exited", "stopped":
-		return startTarget{id: container.ID}, nil
+		return startTarget{container: container}, nil
 	default:
 		return startTarget{}, unverifiable("a startable service container state")
 	}
@@ -310,7 +310,7 @@ func createAndStartService(ctx context.Context, adapter StartPodman, project *co
 	if container.ID != id {
 		return "created, failed to verify", errors.New("created container was replaced before startup")
 	}
-	if err := adapter.StartContainer(ctx, id); err != nil {
+	if err := adapter.StartContainer(ctx, container); err != nil {
 		return "created, failed to start", err
 	}
 	return "created and started", nil

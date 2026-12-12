@@ -49,17 +49,14 @@ func (cli CLI) CreateService(ctx context.Context, podID, name string, labels map
 	return reportedID(output, "create container")
 }
 
-// StartContainer starts only the exact container ID. Podman can report success
-// with empty output if the filter no longer selects any container.
-func (cli CLI) StartContainer(ctx context.Context, id string) error {
-	if !fullID.MatchString(id) {
-		return errors.New("start container: could not verify container ID")
-	}
-	output, err := cli.runServiceMutation(ctx, "start container", "container", "start", "--filter", "id=^"+id+"$")
+// StartContainer starts only the verified Service container. Podman can report
+// success with empty output if the filter no longer selects any container.
+func (cli CLI) StartContainer(ctx context.Context, target ContainerInspection) error {
+	output, err := cli.mutateService(ctx, target, "start", "start container")
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(string(output)) != id {
+	if strings.TrimSpace(string(output)) != target.ID {
 		return errors.New("start container: Podman did not report starting the verified container ID (the container may have disappeared)")
 	}
 	return nil
@@ -100,6 +97,12 @@ func (cli CLI) runServiceMutation(ctx context.Context, action string, args ...st
 	stderr := strings.ToLower(string(exit.Stderr))
 	reason := "backend failed"
 	switch {
+	case strings.Contains(stderr, "apc: could not verify guest account"):
+		reason = "could not verify guest account"
+	case strings.Contains(stderr, "apc: could not verify guest store"):
+		reason = "could not verify guest store"
+	case strings.Contains(stderr, "apc: could not verify guest service"):
+		reason = "could not verify the owned Service container in the guest (the container may have disappeared)"
 	case strings.Contains(stderr, "bind source"),
 		strings.Contains(stderr, "statfs"),
 		strings.Contains(stderr, "mount source"),
