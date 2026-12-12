@@ -51,6 +51,26 @@ A running observation for the verified ID meets the lock-release condition while
 - A new invocation of `container rm --force --time 1 --filter "id=^${id}$"` returned the matching full ID for running, exited, and never-started Clients. An exact-ID `container ls --all --quiet --no-trunc` query then returned empty output with exit 0. The probe applies Podman's one-second stop grace period inside a separate 12-second CLI timeout with a two-second kill escalation. A CLI deadline bounds the wait for that process. If it expires, the operation's outcome requires rechecking.
 - After removal, the probe created a replacement whose literal name was the removed ID. Both filtered removal and filtered attached start returned exit 0 with empty stdout and left the replacement unchanged. An empty successful attached-start result can mean there was no target, and a quiet workload can also produce empty output. Verify the matched ID and its launch state independently. Exact-ID absence is sufficient for the already-absent cleanup case when the backend query succeeds. [Positional-ID behavior](podman-mutations.md#verified-ids-and-name-reuse)
 
+## Native macOS Client probe
+
+[Issue #25](https://github.com/ogobrecht/apc/issues/25) exercised disposable BusyBox 1.37.0 fixtures with the native arm64 Podman 6.2.1 client on macOS and the existing rootless applehv machine running Podman 5.4.2. Pods used no network and published no ports.
+
+| Scenario | Observed outcome |
+| --- | --- |
+| Occupied name, with an available image | Both create and run exited 125 with the incumbent ID in the name-conflict diagnostic. Stdout was empty and neither command wrote a CID file. |
+| Missing image with a free or occupied name | Create exited 125 with the same image error in both cases. Name occupancy cannot establish the cause. |
+| Host-side CID file with successful create | A fresh file and a file containing a sentinel each ended up holding the same ID as stdout. The earlier Linux CID-file failure did not reproduce with an existing file on this client. |
+| Create response body discarded | The API returned 201. An exact label query for a random invocation token returned one ID. Inspection confirmed the expected name, pod ID, and fixture ownership. |
+| Create connection closed immediately after sending the request | The caller received no response. The same label and inspection checks recovered one created container. This observed a committed create after disconnect. An empty lookup after a lost response still cannot prove the create will never commit. |
+| Attached immediate exit | Piped input produced separate stdout and stderr. The CLI returned 37 and the verified ID was inspectable as exited with exit code 37 and set timestamps. |
+| Attached startup failure | A missing executable returned 125. The verified container remained created with unset start and finish timestamps. |
+| Guest-local exact-ID attach through machine SSH | `start -ai --filter "id=^${id}$"` passed piped stdin and separate output streams and returned 39. |
+| Native remote attach with a host PTY | The workload verified all three descriptors were terminals, received its input, emitted both markers in terminal output, and returned 23. |
+| Signals after inspection confirmed running | SIGINT and SIGTERM sent to the native outer CLI were forwarded. The test workload trapped each signal, and the CLI and workload exited 42. SIGKILL killed the CLI and left the workload running. |
+| Bounded cleanup after those signals | A separate guest-local `rm --force --time 1` with the exact ID filter returned the verified ID within its 12-second caller deadline. The remote existence query then reported absence. A separate cleanup against a nonexistent socket exited 125 with a connection diagnostic and left the disposable target present on the real backend. |
+
+These observations support releasing the launch lock when the verified ID is observed running or when inspection and attachment establish a verified terminal outcome. They leave the APC cross-process lock implementation, cancellation during a delayed startup, and recovery after an ambiguous cleanup timeout to follow-up work. [Pod targeting and membership results](podman-mutations.md#native-macos-pod-targeting-and-membership)
+
 ## Remaining verification
 
 - Repeat on current local releases and the remote CLI used by macOS and Windows Podman machines. Verify how those backends distinguish creation conflicts from unrelated failures, whether CID files are available to APC, and how to correlate an uncertain create with an invocation if its response or connection is lost.

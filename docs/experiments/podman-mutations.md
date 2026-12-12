@@ -137,6 +137,17 @@ The probe models the interleaving deterministically. It checks the original pod 
 
 In v4.3.1, restart and removal acquire Podman's pod lock and read membership within the mutation. Adding a container to the pod also takes that lock, so the member set at mutation time includes additions committed before the lock was acquired. Podman takes individual container locks for state changes, and a direct container start uses the container lock. The CLI has no precondition tying either pod mutation to the member IDs or Client states observed by a previous inspection. Restarts and removals can partially succeed. APC's lifecycle lock coordinates cooperating APC commands, including Client launch. Direct Podman commands can run between APC's final inspection and its mutation. [Pod restart](https://github.com/podman-container-tools/podman/blob/v4.3.1/libpod/pod_api.go#L453) · [Pod removal lock](https://github.com/podman-container-tools/podman/blob/v4.3.1/libpod/runtime_pod.go#L30) · [Removal traversal](https://github.com/podman-container-tools/podman/blob/v4.3.1/libpod/runtime_pod_common.go#L178) · [Member registration](https://github.com/podman-container-tools/podman/blob/v4.3.1/libpod/runtime_ctr.go#L560) · [Container start](https://github.com/podman-container-tools/podman/blob/v4.3.1/libpod/container_api.go#L85) · [Pod dependency traversal](https://github.com/podman-container-tools/podman/blob/v4.3.1/libpod/container_graph.go#L195)
 
+## Native macOS pod targeting and membership
+
+[Issue #25](https://github.com/ogobrecht/apc/issues/25) repeated the pod checks with the native macOS 6.2.1 CLI and the rootless applehv 5.4.2 server. Disposable BusyBox pods used no networking or published ports.
+
+- Container creation by the full live pod ID joined the expected pod. Once that pod was removed, creation by the old ID failed with exit 125. Once a replacement used the old ID as its name, the same selector joined the replacement.
+- Positional pod restart started a member of the ID-as-name replacement. Unforced pod removal removed an inactive ID-as-name replacement. Guest-local pod restart through machine SSH also started the ID-as-name replacement. The macOS CLI exposed no filter option for either pod command.
+- After the probe recorded membership, it added an unrecognized container in the created state. Restart started the late member, and unforced removal removed it in a separate run. Both commands exited 0.
+- After the probe confirmed a Client was inactive, a separate invocation started it. Whole-pod restart returned 0 and changed the Client's start time. In the removal case, unforced removal returned 125, preserved the running Client and its start time, and removed the inactive sibling.
+
+These results reproduce two independent gaps. A positional pod ID can select a replacement. Even with the original pod, a direct Podman operation can change the members or Client state between APC preflight and the mutation. An APC lifecycle lock can order cooperating calls, while both direct interleavings remain open for the lifecycle design. [Client launch results](podman-client.md#native-macos-client-probe)
+
 ## Remaining verification
 
 - Repeat the whole-pod cases on current releases and the default macOS and Windows Podman machines. The named Service cases are tracked [above](#named-service-open-decisions).
