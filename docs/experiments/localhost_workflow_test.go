@@ -30,31 +30,15 @@ func TestTwoServiceLocalhostWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	project := filepath.Join(root, "project with spaces")
+	projectDir := filepath.Join(root, "project with spaces")
 	caller := filepath.Join(root, "elsewhere")
-	for _, dir := range []string{project, caller} {
+	for _, dir := range []string{projectDir, caller} {
 		if err := os.Mkdir(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 	podName := "apc-localhost-" + strings.ToLower(rand.Text())
-	fixture := filepath.Join("testdata", "two-service")
-	conf, err := os.ReadFile(filepath.Join(fixture, "apc.toml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	payload, err := os.ReadFile(filepath.Join(fixture, "hello.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, contents := range map[string][]byte{
-		"apc.toml":  bytes.ReplaceAll(conf, []byte("apc-localhost-demo"), []byte(podName)),
-		"hello.txt": payload,
-	} {
-		if err := os.WriteFile(filepath.Join(project, name), contents, 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
+	payload := copyWorkflowFixture(t, projectDir, podName)
 
 	executable := filepath.Join(root, "apc")
 	if runtime.GOOS == "windows" {
@@ -66,7 +50,7 @@ func TestTwoServiceLocalhostWorkflow(t *testing.T) {
 	t.Log(workflowCommand(t, t.Context(), 20*time.Second, caller, "podman", "info", "--format",
 		"Backend host={{.Host.OS}}/{{.Host.Arch}} rootless={{.Host.Security.Rootless}} network={{.Host.NetworkBackend}} runtime={{.Host.OCIRuntime.Name}} storage={{.Store.GraphDriverName}}"))
 
-	configPath, err := filepath.Rel(caller, filepath.Join(project, "apc.toml"))
+	configPath, err := filepath.Rel(caller, filepath.Join(projectDir, "apc.toml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +61,7 @@ func TestTwoServiceLocalhostWorkflow(t *testing.T) {
 	pull := apc(t.Context(), 5*time.Minute, "pull")
 	t.Log(pull)
 	requireWorkflowLine(t, pull, `Image "docker.io/library/busybox:1.37.0" (services: reader, web): pulled`)
-	downloaded, err := os.ReadFile(filepath.Join(project, "downloaded content", "hello.txt"))
+	downloaded, err := os.ReadFile(filepath.Join(projectDir, "downloaded content", "hello.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,23 +71,7 @@ func TestTwoServiceLocalhostWorkflow(t *testing.T) {
 
 	// Register cleanup before start so that it also covers partial creation.
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		pod, err := (podman.CLI{}).InspectPod(ctx, podName)
-		if errors.Is(err, podman.ErrPodMissing) {
-			return
-		}
-		if err != nil {
-			t.Errorf("look up disposable pod %s for cleanup: %v", podName, err)
-			return
-		}
-		id, err := hex.DecodeString(pod.ID)
-		if err != nil || len(id) != 32 || pod.Name != podName || pod.Labels["apc.demo"] != podName || pod.Labels["managed_by"] != "apc" {
-			t.Errorf("could not verify disposable pod %s for cleanup", podName)
-			return
-		}
-		workflowCommand(t, ctx, 20*time.Second, caller, "podman", "pod", "rm", "--force", "--time", "1", "--", pod.ID)
-		t.Logf("Removed disposable pod %s", podName)
+		removeWorkflowPod(t, caller, podName)
 	})
 
 	start := apc(t.Context(), 3*time.Minute, "start")
@@ -133,42 +101,90 @@ func TestTwoServiceLocalhostWorkflow(t *testing.T) {
 	requireWorkflowLine(t, logs, webLine)
 	requireWorkflowLine(t, logs, readerLine)
 
-	inspect := func() (string, map[string]runningService) {
-		var pod podman.PodInspection
-		if err := json.Unmarshal([]byte(apc(t.Context(), 20*time.Second, "inspect", "--pod")), &pod); err != nil {
-			t.Fatalf("decode APC pod inspection: %v", err)
-		}
-		if pod.Name != podName || pod.ID == "" || pod.InfraContainerID == "" || len(pod.Containers) != 3 {
-			t.Fatalf("unexpected pod inspection: %+v", pod)
-		}
-
-		var services []runningService
-		if err := json.Unmarshal([]byte(apc(t.Context(), 20*time.Second, "inspect")), &services); err != nil {
-			t.Fatalf("decode APC Service inspection: %v", err)
-		}
-		byName := make(map[string]runningService, 2)
-		for _, service := range services {
-			if service.ID == "" || service.Pod != pod.ID || !service.State.Running || service.State.StartedAt.IsZero() {
-				t.Fatalf("unexpected running Service inspection: %+v", service)
-			}
-			service.State.StartedAt = service.State.StartedAt.UTC()
-			byName[service.Name] = service
-		}
-		if len(services) != 2 || byName[podName+"-web"].ID == "" || byName[podName+"-reader"].ID == "" {
-			t.Fatalf("unexpected Services: %+v", services)
-		}
-		t.Logf("Inspected pod %s and running Services %s and %s", pod.ID, byName[podName+"-web"].ID, byName[podName+"-reader"].ID)
-		return pod.ID, byName
-	}
-
-	podID, services := inspect()
+	podID, services := inspectWorkflow(t, podName, apc)
 	repeat := apc(t.Context(), 3*time.Minute, "start")
 	t.Log(repeat)
 	requireWorkflowLine(t, repeat, `Service "web": already running`)
 	requireWorkflowLine(t, repeat, `Service "reader": already running`)
-	if afterPodID, afterServices := inspect(); afterPodID != podID || !maps.Equal(services, afterServices) {
+	afterPodID, afterServices := inspectWorkflow(t, podName, apc)
+	if afterPodID != podID || !maps.Equal(services, afterServices) {
 		t.Fatalf("repeat start changed the pod or running Services: before %s %+v, after %s %+v", podID, services, afterPodID, afterServices)
 	}
+}
+
+func copyWorkflowFixture(t *testing.T, projectDir, podName string) []byte {
+	t.Helper()
+	fixtureDir := filepath.Join("testdata", "two-service")
+	config, err := os.ReadFile(filepath.Join(fixtureDir, "apc.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := os.ReadFile(filepath.Join(fixtureDir, "hello.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, contents := range map[string][]byte{
+		"apc.toml":  bytes.ReplaceAll(config, []byte("apc-localhost-demo"), []byte(podName)),
+		"hello.txt": payload,
+	} {
+		if err := os.WriteFile(filepath.Join(projectDir, name), contents, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return payload
+}
+
+func removeWorkflowPod(t *testing.T, dir, podName string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	pod, err := (podman.CLI{}).InspectPod(ctx, podName)
+	if errors.Is(err, podman.ErrPodMissing) {
+		return
+	}
+	if err != nil {
+		t.Errorf("look up disposable pod %s for cleanup: %v", podName, err)
+		return
+	}
+	id, err := hex.DecodeString(pod.ID)
+	if err != nil || len(id) != 32 || pod.Name != podName ||
+		pod.Labels["apc.demo"] != podName || pod.Labels["managed_by"] != "apc" {
+		t.Errorf("could not verify disposable pod %s for cleanup", podName)
+		return
+	}
+	workflowCommand(t, ctx, 20*time.Second, dir, "podman", "pod", "rm", "--force", "--time", "1", "--", pod.ID)
+	t.Logf("Removed disposable pod %s", podName)
+}
+
+func inspectWorkflow(t *testing.T, podName string, apc func(context.Context, time.Duration, ...string) string) (string, map[string]runningService) {
+	t.Helper()
+	var pod podman.PodInspection
+	if err := json.Unmarshal([]byte(apc(t.Context(), 20*time.Second, "inspect", "--pod")), &pod); err != nil {
+		t.Fatalf("decode APC pod inspection: %v", err)
+	}
+	if pod.Name != podName || pod.ID == "" || pod.InfraContainerID == "" || len(pod.Containers) != 3 {
+		t.Fatalf("unexpected pod inspection: %+v", pod)
+	}
+
+	var services []runningService
+	if err := json.Unmarshal([]byte(apc(t.Context(), 20*time.Second, "inspect")), &services); err != nil {
+		t.Fatalf("decode APC Service inspection: %v", err)
+	}
+	byName := make(map[string]runningService, 2)
+	for _, service := range services {
+		if service.ID == "" || service.Pod != pod.ID || !service.State.Running || service.State.StartedAt.IsZero() {
+			t.Fatalf("unexpected running Service inspection: %+v", service)
+		}
+		// Normalize the location for the direct comparison in maps.Equal.
+		service.State.StartedAt = service.State.StartedAt.UTC()
+		byName[service.Name] = service
+	}
+	web, reader := byName[podName+"-web"], byName[podName+"-reader"]
+	if len(services) != 2 || web.ID == "" || reader.ID == "" {
+		t.Fatalf("unexpected Services: %+v", services)
+	}
+	t.Logf("Inspected pod %s and running Services %s and %s", pod.ID, web.ID, reader.ID)
+	return pod.ID, byName
 }
 
 type runningService struct {
