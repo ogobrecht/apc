@@ -338,6 +338,10 @@ The project state suite passed five runs without skips on each of Linux overlay,
 
 On macOS 26.7.3 (25G342) on arm64 with Go 1.27.4 and temporary projects on the local APFS data volume, the config filesystem probe and the config, project state, and download package suites each passed five runs without skips. The config filesystem probe observed 3,179 complete reads during 1,000 successful replacements. The download suite included publication and extraction recovery. All writers in these runs executed on macOS.
 
+### Native macOS and applehv share lock result
+
+On macOS arm64 with the existing rootless `applehv` machine (Podman client 6.2.1, server 5.4.2), the guest saw the disposable projects under `/Users` on virtiofs. With the holder at the documented `ready` checkpoint, `probe-blocked` failed immediately because the guest acquired the state lock while macOS held it. Reversing the roles produced the same failure. Neither attempt published a snapshot. The remaining cross-boundary scenarios were stopped at this failed prerequisite. Keep all APC state writers on one side of this share.
+
 ### Open decisions for project state
 
 - Run the full state suite on native Windows NTFS and record the results. Use the Windows sharing tests to verify replacement with an open reader and preservation of the old snapshot on a sharing failure.

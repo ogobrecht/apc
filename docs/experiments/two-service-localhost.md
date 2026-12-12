@@ -64,5 +64,15 @@ under the shared home directory. The reader retried while the web Service
 started and then received the expected marker over loopback. A repeat
 `apc start` preserved the pod and both running Services.
 
+A follow-up on the same connection exercised both APC inspection modes against
+the running fixture. A snapshot kept the container's stdout and stderr separate
+and omitted ANSI color when redirected. A terminal follow session received new
+lines, used color, and exited after SIGINT. Changing the running reader's
+configured command produced the preflight drift diagnostic. A pull against the
+existing pod refreshed the image, fetched one new Download, and reported a
+missing local source for another with a nonzero exit. The original pod ID was
+unchanged. For a random missing container name, raw Podman inspect returned 125
+and container exists returned 1.
+
 Native Windows workflow verification and the minimum Podman version
 remain in the [runtime open decision](../implementation.md#open-decisions).
