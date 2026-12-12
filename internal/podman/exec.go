@@ -44,34 +44,18 @@ func (cli CLI) ExecService(ctx context.Context, target ContainerInspection, argv
 
 func (api execAPI) run(ctx context.Context, containerID string, argv []string, stdin io.Reader, stdout, stderr io.Writer) (code int, err error) {
 	terminal := execTerminalFor(stdin, stdout)
-	create := struct {
-		Cmd                                     []string
-		AttachStdin, AttachStdout, AttachStderr bool
-		Tty                                     bool
-	}{Cmd: argv, AttachStdin: true, AttachStdout: true, AttachStderr: true, Tty: terminal != nil}
-	var created struct{ ID string }
-	status, err := api.request(ctx, http.MethodPost, "/containers/"+containerID+"/exec", create, &created, http.StatusCreated)
+	sessionID, err := api.createSession(ctx, containerID, argv, terminal != nil)
 	if err != nil {
-		switch status {
-		case http.StatusNotFound, http.StatusConflict:
-			return 0, fmt.Errorf("verified Service is unavailable: %w", err)
-		case 0, http.StatusCreated:
-			return 0, fmt.Errorf("create exec session (if the response was lost, a session may remain): %w", err)
-		default:
-			return 0, fmt.Errorf("create exec session: %w", err)
-		}
+		return 0, err
 	}
-	if !fullID.MatchString(created.ID) {
-		return 0, errors.New("Podman did not report a valid exec session ID; a session may remain")
-	}
-	path := "/exec/" + created.ID
+	path := "/exec/" + sessionID
 	defer func() {
 		if cleanupErr := api.remove(context.WithoutCancel(ctx), path); cleanupErr != nil {
 			err = errors.Join(err, fmt.Errorf("clean up exec session: %w", cleanupErr))
 		}
 	}()
 
-	session, err := api.inspect(ctx, path, created.ID, containerID)
+	session, err := api.inspect(ctx, sessionID, containerID)
 	if err != nil {
 		return 0, err
 	}
@@ -81,7 +65,7 @@ func (api execAPI) run(ctx context.Context, containerID string, argv []string, s
 	if err := api.attach(ctx, path, terminal, stdin, stdout, stderr); err != nil {
 		return 0, fmt.Errorf("attach to exec session: %w", err)
 	}
-	session, err = api.inspect(ctx, path, created.ID, containerID)
+	session, err = api.inspect(ctx, sessionID, containerID)
 	if err != nil {
 		return 0, err
 	}
@@ -93,9 +77,39 @@ func (api execAPI) run(ctx context.Context, containerID string, argv []string, s
 	return *session.ExitCode, nil
 }
 
-func (api execAPI) inspect(ctx context.Context, path, sessionID, containerID string) (execSession, error) {
+func (api execAPI) createSession(ctx context.Context, containerID string, argv []string, tty bool) (string, error) {
+	create := struct {
+		Cmd                                     []string
+		AttachStdin, AttachStdout, AttachStderr bool
+		Tty                                     bool
+	}{
+		Cmd:          argv,
+		AttachStdin:  true,
+		AttachStdout: true,
+		AttachStderr: true,
+		Tty:          tty,
+	}
+	var created struct{ ID string }
+	status, err := api.request(ctx, http.MethodPost, "/containers/"+containerID+"/exec", create, &created, http.StatusCreated)
+	if err != nil {
+		switch status {
+		case http.StatusNotFound, http.StatusConflict:
+			return "", fmt.Errorf("verified Service is unavailable: %w", err)
+		case 0, http.StatusCreated:
+			return "", fmt.Errorf("create exec session (if the response was lost, a session may remain): %w", err)
+		default:
+			return "", fmt.Errorf("create exec session: %w", err)
+		}
+	}
+	if !fullID.MatchString(created.ID) {
+		return "", errors.New("Podman did not report a valid exec session ID; a session may remain")
+	}
+	return created.ID, nil
+}
+
+func (api execAPI) inspect(ctx context.Context, sessionID, containerID string) (execSession, error) {
 	var session execSession
-	if _, err := api.request(ctx, http.MethodGet, path+"/json", nil, &session, http.StatusOK); err != nil {
+	if _, err := api.request(ctx, http.MethodGet, "/exec/"+sessionID+"/json", nil, &session, http.StatusOK); err != nil {
 		return execSession{}, fmt.Errorf("inspect exec session: %w", err)
 	}
 	if session.ID != sessionID || session.ContainerID != containerID || session.Running == nil {

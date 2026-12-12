@@ -32,13 +32,14 @@ func RunCustomCommand(ctx context.Context, adapter ServiceExecutor, project *con
 	command := project.Commands[name]
 	argv := slices.Concat(command.Command, args)
 	if command.Service != nil {
-		target, err := runningCommandService(ctx, adapter, project, *command.Service)
+		serviceName := *command.Service
+		target, err := runningCommandService(ctx, adapter, project, serviceName)
 		if err != nil {
 			return 0, fmt.Errorf("custom command %q: %w", name, err)
 		}
 		code, err := adapter.ExecService(ctx, target, argv, streams.Stdin, streams.Stdout, streams.Stderr)
 		if err != nil {
-			return code, fmt.Errorf("run custom command %q in service %q: %w", name, *command.Service, err)
+			return code, fmt.Errorf("run custom command %q in service %q: %w", name, serviceName, err)
 		}
 		return code, nil
 	}
@@ -49,20 +50,21 @@ func RunCustomCommand(ctx context.Context, adapter ServiceExecutor, project *con
 }
 
 func runningCommandService(ctx context.Context, adapter ServiceInspector, project *config.Project, name string) (podman.ContainerInspection, error) {
+	unavailable := fmt.Sprintf("service %q is unavailable", name)
 	pod, err := verifyProjectPod(ctx, adapter, project)
 	if err != nil {
-		return podman.ContainerInspection{}, fmt.Errorf("service %q is unavailable: %w", name, err)
+		return podman.ContainerInspection{}, fmt.Errorf("%s: %w", unavailable, err)
 	}
 	container, err := pod.inspectService(ctx, adapter, name)
 	if err != nil {
-		return podman.ContainerInspection{}, fmt.Errorf("service %q is unavailable: %w", name, err)
+		return podman.ContainerInspection{}, fmt.Errorf("%s: %w", unavailable, err)
 	}
 	running, err := container.IsRunning()
 	if err != nil {
-		return podman.ContainerInspection{}, fmt.Errorf("service %q is unavailable: %w", name, err)
+		return podman.ContainerInspection{}, fmt.Errorf("%s: %w", unavailable, err)
 	}
 	if !running {
-		return podman.ContainerInspection{}, fmt.Errorf("service %q is unavailable: container is not running", name)
+		return podman.ContainerInspection{}, fmt.Errorf("%s: container is not running", unavailable)
 	}
 	return container, nil
 }

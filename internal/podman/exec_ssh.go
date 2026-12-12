@@ -10,8 +10,8 @@ import (
 	"time"
 )
 
-func (cli CLI) machineExecDial(machine selectedMachine, backend mutationBackend) execDial {
-	store := fmt.Sprintf(storeFields, backend.Host.Hostname, backend.Store.GraphRoot, backend.Store.RunRoot, *backend.Host.Security.Rootless)
+func (cli CLI) machineExecDial(machine selectedMachine, backend backendInfo) execDial {
+	store := backend.storeIdentity()
 	guestCmd := guestShellCommand("sh", "-c", execGuestSocket, "apc", machine.user, machine.uid, store, storeFormat, machine.socket)
 	return func(ctx context.Context) (execConn, error) {
 		if err := ctx.Err(); err != nil {
@@ -21,25 +21,25 @@ func (cli CLI) machineExecDial(machine selectedMachine, backend mutationBackend)
 		// context only governs opening it, including for HTTP keep-alive.
 		childCtx, stop := context.WithCancel(context.WithoutCancel(ctx))
 		cmd := cli.newCommand(childCtx, "machine", "ssh", "--username", machine.user, "--", machine.name, guestCmd)
-		reader, stdin, err := os.Pipe()
+		childStdin, stdin, err := os.Pipe()
 		if err != nil {
 			stop()
 			return nil, err
 		}
 		// Own the read end so cmd.Wait cannot close it before the client
 		// consumes the final response bytes from the SSH process.
-		stdout, writer, err := os.Pipe()
+		stdout, childStdout, err := os.Pipe()
 		if err != nil {
 			stop()
-			_ = reader.Close()
+			_ = childStdin.Close()
 			_ = stdin.Close()
 			return nil, err
 		}
-		cmd.Stdin = reader
-		cmd.Stdout = writer
+		cmd.Stdin = childStdin
+		cmd.Stdout = childStdout
 		err = cmd.Start()
-		_ = reader.Close()
-		_ = writer.Close()
+		_ = childStdin.Close()
+		_ = childStdout.Close()
 		if err != nil {
 			stop()
 			_ = stdin.Close()

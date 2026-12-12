@@ -22,8 +22,8 @@ type execConn interface {
 type execDial func(context.Context) (execConn, error)
 
 func (cli CLI) openExecAPI(ctx context.Context) (execAPI, func(), error) {
-	var backend mutationBackend
-	if err := cli.readMutationJSON(ctx, &backend, "inspect selected backend", "info", "--format", "json"); err != nil {
+	backend, err := cli.inspectBackend(ctx)
+	if err != nil {
 		return execAPI{}, nil, err
 	}
 	if backend.Host.ServiceIsRemote == nil || backend.Host.Security.Rootless == nil ||
@@ -54,7 +54,7 @@ func (cli CLI) openExecAPI(ctx context.Context) (execAPI, func(), error) {
 	return cli.openPrivateExecAPI(ctx, backend)
 }
 
-func verifyExecAPI(ctx context.Context, dial execDial, want mutationBackend) (execAPI, func(), error) {
+func verifyExecAPI(ctx context.Context, dial execDial, want backendInfo) (execAPI, func(), error) {
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return dial(ctx)
@@ -66,25 +66,30 @@ func verifyExecAPI(ctx context.Context, dial execDial, want mutationBackend) (ex
 			return http.ErrUseLastResponse
 		},
 	}}
+	if err := api.verifyBackend(ctx, want); err != nil {
+		transport.CloseIdleConnections()
+		return execAPI{}, nil, err
+	}
+	return api, transport.CloseIdleConnections, nil
+}
+
+func (api execAPI) verifyBackend(ctx context.Context, want backendInfo) error {
 	var got struct {
-		mutationBackend
+		backendInfo
 		Version struct{ APIVersion string }
 	}
 	_, err := api.request(ctx, http.MethodGet, "/info", nil, &got, http.StatusOK)
 	if err != nil {
-		transport.CloseIdleConnections()
-		return execAPI{}, nil, fmt.Errorf("verify Podman API socket: %w", err)
+		return fmt.Errorf("verify Podman API socket: %w", err)
 	}
 	if got.Host.Hostname != want.Host.Hostname || got.Store != want.Store ||
 		got.Host.Security.Rootless == nil || *got.Host.Security.Rootless != *want.Host.Security.Rootless {
-		transport.CloseIdleConnections()
-		return execAPI{}, nil, errors.New("Podman API socket did not match the selected store")
+		return errors.New("Podman API socket did not match the selected store")
 	}
 	if !supportsExecRemoval(got.Version.APIVersion) {
-		transport.CloseIdleConnections()
-		return execAPI{}, nil, errors.New("Service exec requires Podman API 4.8 or later for exec session cleanup")
+		return errors.New("Service exec requires Podman API 4.8 or later for exec session cleanup")
 	}
-	return api, transport.CloseIdleConnections, nil
+	return nil
 }
 
 func supportsExecRemoval(version string) bool {
@@ -107,7 +112,7 @@ func unixExecDial(socket string) execDial {
 	}
 }
 
-func (cli CLI) openPrivateExecAPI(ctx context.Context, backend mutationBackend) (execAPI, func(), error) {
+func (cli CLI) openPrivateExecAPI(ctx context.Context, backend backendInfo) (execAPI, func(), error) {
 	dir, err := os.MkdirTemp("", "apc-exec-")
 	if err != nil {
 		return execAPI{}, nil, fmt.Errorf("create private Podman API directory: %w", err)

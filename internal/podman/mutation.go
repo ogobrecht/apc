@@ -12,7 +12,7 @@ import (
 	"strings"
 )
 
-type mutationBackend struct {
+type backendInfo struct {
 	Host struct {
 		Hostname        string
 		ServiceIsRemote *bool
@@ -22,6 +22,16 @@ type mutationBackend struct {
 	Store struct{ GraphRoot, RunRoot string }
 }
 
+func (cli CLI) inspectBackend(ctx context.Context) (backendInfo, error) {
+	var backend backendInfo
+	err := cli.readBackendJSON(ctx, &backend, "inspect selected backend", "info", "--format", "json")
+	return backend, err
+}
+
+func (backend backendInfo) storeIdentity() string {
+	return fmt.Sprintf(storeFields, backend.Host.Hostname, backend.Store.GraphRoot, backend.Store.RunRoot, *backend.Host.Security.Rootless)
+}
+
 // mutateService requires an inspection already checked for project ownership
 // and pod membership.
 func (cli CLI) mutateService(ctx context.Context, target ContainerInspection, operation string) ([]byte, error) {
@@ -29,8 +39,8 @@ func (cli CLI) mutateService(ctx context.Context, target ContainerInspection, op
 	if !fullID.MatchString(target.ID) {
 		return nil, fmt.Errorf("%s: could not verify container ID", action)
 	}
-	var backend mutationBackend
-	if err := cli.readMutationJSON(ctx, &backend, "inspect selected backend", "info", "--format", "json"); err != nil {
+	backend, err := cli.inspectBackend(ctx)
+	if err != nil {
 		return nil, err
 	}
 	if backend.Host.ServiceIsRemote == nil {
@@ -47,7 +57,7 @@ func (cli CLI) mutateService(ctx context.Context, target ContainerInspection, op
 	return cli.runServiceMutation(ctx, action, sshArgs...)
 }
 
-func (cli CLI) readMutationJSON(ctx context.Context, result any, action string, args ...string) error {
+func (cli CLI) readBackendJSON(ctx context.Context, result any, action string, args ...string) error {
 	ctx, cancel := context.WithTimeout(ctx, inspectionTimeout)
 	defer cancel()
 	output, err := cli.newCommand(ctx, args...).Output()
@@ -64,7 +74,7 @@ func (cli CLI) readMutationJSON(ctx context.Context, result any, action string, 
 	return nil
 }
 
-func (cli CLI) selectedMutationURI(ctx context.Context) (string, error) {
+func (cli CLI) selectedConnectionURI(ctx context.Context) (string, error) {
 	connectionName := os.Getenv("CONTAINER_CONNECTION")
 	if host := os.Getenv("CONTAINER_HOST"); connectionName == "" && host != "" {
 		return host, nil
@@ -73,7 +83,7 @@ func (cli CLI) selectedMutationURI(ctx context.Context) (string, error) {
 		Name, URI string
 		Default   bool
 	}
-	if err := cli.readMutationJSON(ctx, &connections, "list connections", "system", "connection", "list", "--format", "json"); err != nil {
+	if err := cli.readBackendJSON(ctx, &connections, "list connections", "system", "connection", "list", "--format", "json"); err != nil {
 		return "", err
 	}
 	var uri string
@@ -96,7 +106,7 @@ func (cli CLI) selectedMutationURI(ctx context.Context) (string, error) {
 
 var rootlessSocket = regexp.MustCompile(`^/run/user/([1-9][0-9]*)/podman/podman\.sock$`)
 
-func (backend mutationBackend) guestUID(user, endpointPath string) (string, error) {
+func (backend backendInfo) guestUID(user, endpointPath string) (string, error) {
 	rootless := backend.Host.Security.Rootless
 	socket := strings.TrimPrefix(backend.Host.RemoteSocket.Path, "unix://")
 	accountErr := errors.New("could not verify the selected Podman machine account and socket")
@@ -119,8 +129,8 @@ type selectedMachine struct {
 	socket          string
 }
 
-func (cli CLI) selectedMachine(ctx context.Context, backend mutationBackend) (selectedMachine, error) {
-	uri, err := cli.selectedMutationURI(ctx)
+func (cli CLI) selectedMachine(ctx context.Context, backend backendInfo) (selectedMachine, error) {
+	uri, err := cli.selectedConnectionURI(ctx)
 	if err != nil {
 		return selectedMachine{}, err
 	}
@@ -150,7 +160,7 @@ func (cli CLI) selectedMachine(ctx context.Context, backend mutationBackend) (se
 	return selectedMachine{name: machine, user: user, uid: uid, socket: endpoint.Path}, nil
 }
 
-func (cli CLI) guestMutationArgs(ctx context.Context, backend mutationBackend, target ContainerInspection, args []string) ([]string, error) {
+func (cli CLI) guestMutationArgs(ctx context.Context, backend backendInfo, target ContainerInspection, args []string) ([]string, error) {
 	machine, err := cli.selectedMachine(ctx, backend)
 	if err != nil {
 		return nil, err
@@ -163,11 +173,10 @@ func (cli CLI) guestMutationArgs(ctx context.Context, backend mutationBackend, t
 		labels["apc.role"] != "service" || labels["apc.project_id"] == "" || labels["apc.name"] == "" {
 		return nil, errors.New("could not verify the selected Service ownership for guest mutation")
 	}
-	store := fmt.Sprintf(storeFields, backend.Host.Hostname, backend.Store.GraphRoot, backend.Store.RunRoot, *backend.Host.Security.Rootless)
 	identity := fmt.Sprintf(serviceFields, target.ID, target.Name, target.PodID,
 		labels["managed_by"], labels["apc.project_id"], labels["apc.role"], labels["apc.name"])
 	shellArgs := []string{"sh", "-c", verifyGuestMutation, "apc", machine.user, machine.uid,
-		store, identity, target.ID, storeFormat, serviceFormat}
+		backend.storeIdentity(), identity, target.ID, storeFormat, serviceFormat}
 	command := guestShellCommand(append(shellArgs, args...)...)
 	return []string{"machine", "ssh", "--username", machine.user, "--", machine.name, command}, nil
 }
@@ -178,7 +187,7 @@ func (cli CLI) runningMachine(ctx context.Context, port int, user string) (strin
 		Port                 int
 		Running              bool
 	}
-	if err := cli.readMutationJSON(ctx, &machines, "list machines", "machine", "list", "--format", "json"); err != nil {
+	if err := cli.readBackendJSON(ctx, &machines, "list machines", "machine", "list", "--format", "json"); err != nil {
 		return "", err
 	}
 	var name string
