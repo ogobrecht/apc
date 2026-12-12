@@ -21,6 +21,71 @@ APC_PROBE_SANDBOX=1 bash docs/experiments/probe-podman-mutations.sh \
 
 Sandbox mode uses the host UTS namespace and mounts empty read-only directories over `/proc`, `/dev/pts`, and `/sys/fs/cgroup` in the probe pods. The workload and Podman still run through the real OCI runtime.
 
+## Named Service selectors on Linux
+
+[Issue #31](https://github.com/ogobrecht/apc/issues/31) follows up on [issue #24](https://github.com/ogobrecht/apc/issues/24). The [Service selector probe](probe-podman-service-selectors.py) uses uniquely labeled, standalone containers to isolate the container selectors used for named Service operations.
+
+Run on Linux with Python 3, a static BusyBox for the host architecture, a local Podman executable, and the standalone Podman remote client.
+
+```sh
+python3 docs/experiments/probe-podman-service-selectors.py \
+    /path/to/static/busybox /path/to/podman /path/to/podman-remote \
+    > service-selectors.log 2>&1
+```
+
+The probe checks that the engine is rootless and using the allocated VFS and run roots, then starts an API service on a Unix socket in the same private directory. It records full selectors, stdout, stderr, exit statuses, and the actual IDs, states, and start timestamps before and after each operation. It removes the private store on success and prints its path at startup for inspection on failure.
+
+The recorded run used Debian 12 arm64, kernel `6.12.13-200.fc41.aarch64`, Podman 6.2.1 for the local engine, remote client, server and API, SQLite, VFS, crun 1.31, conmon 2.2.1, and netavark. Every container used `--network=none` and published no ports. The sandbox used a single UID/GID map. For this environment, pass `--sandbox` and point `CONTAINERS_CONF_OVERRIDE` at a private `containers.conf` with `cgroups = "disabled"` and `default_sysctls = []` under `[containers]`, plus `cgroup_manager = "cgroupfs"` and `lock_type = "file"` under `[engine]`. Sandbox mode uses host UTS, masks `/proc` and `/sys/fs/cgroup` with empty directories, and bind mounts the Linux sandbox's `/dev/pts` to allow a real container PTY. [Linux engine bundle](https://github.com/mgoltzsche/podman-static/releases/tag/v6.2.1) · [Standalone remote client](https://github.com/podman-container-tools/podman/releases/tag/v6.2.1)
+
+### Results before command selection
+
+The local engine and API client agreed when the original had already disappeared before the command began. In the table, `O` is the verified full ID, and each replacement was checked by its own full ID. For positional start, stop, restart and forced removal, successful CLI stdout was `O` plus a newline, including when the operation hit a replacement. Stderr was empty on those successes.
+
+| Positional selector `O` | Original exists | Original missing, with no replacement or one reusing its ordinary name | Replacement named `O` |
+| --- | --- | --- | --- |
+| `container start` | 0. Created to running, start time set. | 125, empty stdout, missing-container error. | 0. Created to running, start time set. |
+| `container stop --time 1` | 0. Running to exited, same start time. | 125, empty stdout, missing-container error. | 0. Running to exited, same start time. |
+| `container restart --time 1` | 0. Running with a new start time. | 125, empty stdout, missing-container error. | 0. Running with a new start time. |
+| `container rm --force --time 1` | 0. Original removed. | 0, both streams empty. | 0. Replacement removed. |
+| `exec -i` | 42, fixture output from the original, state and start time unchanged. | 125, empty stdout, missing-container error. | 42, fixture output from the replacement, state and start time unchanged. |
+
+The same-name replacements kept their state and start time. As the sole selector on start, stop, restart, and forced removal, `--filter 'id=^O$'` reported `O` on a successful mutation. All three absent-original cases returned 0 with empty stdout and stderr. Replacements kept their state and start time. Adding the invalid filter `apc-unknown=fail` returned 125, empty stdout, and `Error: apc-unknown is an invalid filter` on stderr in both modes. These results distinguish an empty selection, a reported operation, and a backend rejection. There is a further distinction for local forced removal: the 6.2.1 engine can suppress disappearance errors after selection and still report the selected ID. That interleaving inside a local invocation was checked in source. [Local selection](https://github.com/podman-container-tools/podman/blob/v6.2.1/pkg/domain/infra/abi/containers.go#L59) · [Local removal report](https://github.com/podman-container-tools/podman/blob/v6.2.1/pkg/domain/infra/abi/containers.go#L541-L554)
+
+Both exec CLIs reject `--filter` with 125, empty stdout, and `Error: unknown flag: --filter`. With `-i`, the BusyBox fixture received `spaces * ; $(echo expanded) --flag` as one argument and `pipe input` on stdin. Stdout printed the container marker and both values literally. Stderr contained `separate stderr`, and the CLI returned the command's status 42. A separate `-t` check with the client streams redirected verified that all three container descriptors were terminals. Both fixture output lines arrived on stdout, stderr was empty, and the CLI returned 43.
+
+### Remote selection and execution
+
+For each filtered mutation, a private Unix-socket relay let the real API service complete `GET /libpod/containers/json` with the anchored ID filter and return the original in its response. The relay held that response while the probe removed the original and created a container named `O`. Once the client received the response, its next request addressed `/libpod/containers/O` by path and included no filter. The service resolved that value as a name and hit the replacement. Every CLI exited 0 with empty stderr.
+
+| Action | Mutation after the list | CLI stdout | Replacement observed by its own ID |
+| --- | --- | --- | --- |
+| Start | `POST …/O/start`, HTTP 204 | Original ID | Created to running, start time set. |
+| Stop | `POST …/O/stop`, HTTP 204 | Original ID | Running to exited, same start time. |
+| Restart | `POST …/O/restart`, HTTP 204 | Original ID | Running with a new start time. |
+| Forced removal | `DELETE …/O?force=true…`, HTTP 200 | Replacement ID | Running to absent. |
+
+| Action | Original ID | Observed replacement ID |
+| --- | --- | --- |
+| Start | `12bb4c6e07fa0db65f85ce600e68b993786758367778e567ade2c6092e70987e` | `c27bc6ffdbd176fc4e24114f0cd24e367328e4f28598088704cfb4b71a6e36d8` |
+| Stop | `d0d6ca6f644af6cb7ae7552c92752d5f7f97b86be3137695ec13c7967ac50565` | `7ae4576f11e9f442b8fbbb00e7b3fb0c5830839bb881198215ed7eab67099dcd` |
+| Restart | `8512dd3a1826096f2f2708de75514645695f38b33cf66fd162133dc105be11ed` | `f87d26d437274e103e41eacab9fd660868c0803d611bf242ccd8c1e189446c11` |
+| Forced removal | `17b5d82a4b8f1e40cdf03ef7b7a7f81b4ccfe86be13ab51dc61cd1aaf93688d6` | `bc419749c3050dde2990b0cca348ded0ad4a8cfcb667ee3742feaab60490f00c` |
+
+The released stop, restart and remove API routes accept a name or ID and expose no exact-ID precondition. Container prune rejects the ID filter with HTTP 500 and only works on inactive containers. The local CLI on the backend host passed the anchored-filter matrix for stop, restart and removal on the same store. Invoking that CLI through `podman machine ssh` is a possible transport for a machine backend. Binding the selected connection to the same guest account and store requires native checks. An equivalent transport for arbitrary remote connections is unresolved. [Remote client selection](https://github.com/podman-container-tools/podman/blob/v6.2.1/pkg/domain/infra/tunnel/helpers.go#L23-L44) · [Remote mutation client](https://github.com/podman-container-tools/podman/blob/v6.2.1/pkg/domain/infra/tunnel/containers.go#L142-L319) · [API routes](https://github.com/podman-container-tools/podman/blob/v6.2.1/pkg/api/server/register_containers.go) · [Prune filters](https://github.com/podman-container-tools/podman/blob/v6.2.1/pkg/domain/filters/containers.go#L328-L349) · [Machine SSH](https://docs.podman.io/en/v6.2.1/markdown/podman-machine-ssh.1.html)
+
+The Service start adapter in [`internal/podman/start.go`](../../internal/podman/start.go) checks the selected ID against stdout. The traced remote start returned exactly that ID even though the replacement started, so the existing check would report success. The project lifecycle lock coordinates cooperating APC commands and does not prevent the direct Podman interleaving. The remote start contract remains open. [Remote start client](https://github.com/podman-container-tools/podman/blob/v6.2.1/pkg/domain/infra/tunnel/containers.go#L798)
+
+### Remote exec sessions
+
+The remote CLI starts the issued session immediately after exec creation. The API offers a separate check between those steps. The probe created a session with `POST /libpod/containers/O/exec` (201), read its `ContainerID` from `GET /libpod/exec/<session>/json` (200), then started the verified session by session ID (200). The detached command wrote a marker in the original. A second verified session returned 404 when started after the original disappeared. The backend retrieves the session's container by its stored ID, without a name lookup at start. [Remote exec client](https://github.com/podman-container-tools/podman/blob/v6.2.1/pkg/domain/infra/tunnel/containers.go#L630-L675) · [Exec handlers](https://github.com/podman-container-tools/podman/blob/v6.2.1/pkg/api/handlers/compat/exec.go) · [Session lookup](https://github.com/podman-container-tools/podman/blob/v6.2.1/libpod/runtime_ctr.go#L1335-L1347)
+
+After the swap, submitting the original ID created a session on the replacement. Its inspected `ContainerID` was `0eb71c2b5f5fd4aa79babc48a4bcf3088b61b5d174f1ca161231807044b6d0be`, distinct from the original `e86800011ec4a116613b3c2ede7b99a1abc285de7ac7ef9c44db14ee2d5c4807`. The probe discarded the session by session ID (200, then inspect returned 404). The marker was absent and the replacement's running state and start time were unchanged. This check can gate process execution. Exec creation itself still writes session metadata on the replacement before the check. The candidate relies on API support for inspecting and removing sessions, and it has only been tested for detached execution. Attached streams, terminal behavior, cleanup after lost responses, and whether creating a session on the replacement is acceptable remain open for APC. [Session registration](https://github.com/podman-container-tools/podman/blob/v6.2.1/libpod/container_exec.go#L204-L241)
+
+### Named Service open decisions
+
+- Keep the implementation dependencies under #24 in place. Native macOS and Windows runtime verification stays with the maintainer under #24. Verify selectors on the actual client/server pairs and settle supported remote behavior before implementing named stop, restart, removal, or Service exec.
+- Verify default rootless networking on an unrestricted Linux host as part of the wider runtime baseline. The selector probe uses `--network=none`.
+
 ## Verified IDs and name reuse
 
 | Command | Existing verified target | Vanished target, both with and without a replacement using the original name |
@@ -49,6 +114,6 @@ In v4.3.1, restart and removal acquire Podman's pod lock and read membership wit
 
 ## Remaining verification
 
-- Repeat on current releases, including their default local database backend and the default macOS and Windows Podman machines. Verify selectors, return values, and race behavior through the remote CLI used by those machines.
+- Repeat the whole-pod cases on current releases and the default macOS and Windows Podman machines. The named Service cases are tracked [above](#named-service-open-decisions).
 - Determine whether supported backends expose an exact-ID selector for whole-pod actions and whether APC can reliably detect disappearance after Podman selects the target, including with force.
 - Determine how whole-pod operations can meet APC's membership and running-Client rules under direct Podman races. This probe exercises changes between CLI invocations. It leaves timing within the mutation, including a Client starting during dependency traversal, to follow-up work.

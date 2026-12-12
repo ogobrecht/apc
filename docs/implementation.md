@@ -111,7 +111,7 @@ observed bind paths and volume identities. If a configured option lacks
 corresponding evidence, startup reports that it could not verify the option.
 
 Startup uses `podman container start --filter 'id=^<full-ID>$'` and requires
-stdout to contain exactly the verified ID. On both tested Linux releases, a
+stdout to contain exactly the verified ID. On both tested local Linux engines, a
 disappeared ID yielded empty output and APC returned failure. A replacement
 named after the disappeared ID stayed in the created state. In each run an
 earlier selected Service had already started and remained running. The
@@ -119,6 +119,13 @@ Linux checks also covered an all-selection preflight failure caused by
 drift in a running Service, concurrent first starts, and concurrent starts
 from two copies of a project with the same ID. The copied project waited
 before its first Podman call until the original finished its mutation.
+
+On the 6.2.1 remote CLI, Podman lists by exact ID and sends a separate
+start request that can resolve a replacement by name. When the original was
+replaced after the list, that CLI printed the original ID after starting the
+replacement. APC's stdout check would accept this response. The
+[remote selector probe](experiments/podman-mutations.md#remote-selection-and-execution)
+records the interleaving.
 
 The 6.2.1 smoke test pulled a missing selected image from a local registry,
 left unselected Service and Client images absent, and used a local Download
@@ -256,7 +263,7 @@ The whole project is intended for local development and prototyping, not product
   Windows with Podman machines. Determine lifecycle coordination across
   accounts or hosts that share a remote Podman backend.
 - Verify image lookup, explicit image refresh, and selected-image preparation with Podman machines on macOS and Windows. Podman 4.3.1 lacks the standalone `pull --policy=missing` option used by startup. Repeat the whole-project `apc pull` check with mixed image and download results and an existing pod on native Windows. The [native macOS check](experiments/two-service-localhost.md#observed-runs) passed.
-- The [Podman mutation probe](experiments/podman-mutations.md) on local rootless 4.3.1 found that positional full IDs can resolve as names after disappearance. Service start has exact-ID filter evidence on local Linux. Verify selectors for the other lifecycle commands and determine whether an exact-ID selector is available when assigning a new container to a pod or mutating the whole pod.
+- The [named Service selector probe](experiments/podman-mutations.md#named-service-selectors-on-linux) verified local anchored-ID selection for start, stop, restart, and forced removal on rootless Linux 6.2.1. Settle remote start and the supported targeting and disappearance semantics for stop, restart, forced removal, and exec under [issue #24](https://github.com/ogobrecht/apc/issues/24). That issue retains the native macOS and Windows runtime checks and the implementation blockers. Determine separately whether an exact-ID selector is available when assigning a new container to a pod or mutating the whole pod.
 - The [whole-pod race results](experiments/podman-mutations.md#whole-pod-race-window) show that Podman can act on members added or Clients started after final inspection, and that unforced removal can fail after partial changes. Determine how to enforce the lifecycle rules under direct Podman races and verify behavior on current releases and macOS and Windows Podman machines.
 - The [Client launch probe](experiments/podman-client.md) on local rootless Podman 4.3.1 found that conflicts, unrelated errors, and a failure after creation can share exit 125. A CID file can be available before a workload starts, and the outer attached process can exit while the Client remains running. Verify conflict diagnostics, invocation-to-ID correlation after lost responses, and lock-release signals across supported backends.
 - Verify terminal and pipe behavior through APC's subprocess wiring, cancellation during creation and startup, and bounded cleanup when the backend times out or becomes unreachable. Include [the Client probe's remaining cases](experiments/podman-client.md#remaining-verification) on current releases and macOS and Windows Podman machines.
