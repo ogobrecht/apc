@@ -62,6 +62,13 @@ On Podman machines, APC starts each verified Service through the guest's
 local Podman CLI after checking the machine, guest account, and container
 store against the selected SSH connection.
 
+Run `apc stop` to stop all configured Services, or use `apc stop web db`
+to stop selected Services. APC checks the project pod and every selected
+container's ownership and membership before stopping any Service. APC
+reports a result for each Service, including successful no-ops for missing
+or already-stopped containers. The project pod stays available for
+`apc start`.
+
 Run `apc inspect` to print an indented JSON array of the project's Service
 containers, or pass names with `apc inspect web db` to inspect a selection.
 APC verifies each container's ownership and membership in the project pod.

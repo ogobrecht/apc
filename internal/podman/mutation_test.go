@@ -76,12 +76,13 @@ func TestStartContainerMachineRouting(t *testing.T) {
 	}
 }
 
-func TestStartContainerVerifiesAndMutatesInGuest(t *testing.T) {
+func TestServiceMutationVerifiesAndMutatesInGuest(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("guest command fixture requires a POSIX shell")
 	}
 	for _, test := range []struct {
 		name, change, want string
+		operation          string
 		mutates            bool
 	}{
 		{name: "default connection", mutates: true},
@@ -97,8 +98,16 @@ func TestStartContainerVerifiesAndMutatesInGuest(t *testing.T) {
 		{name: "vanished before inspect", change: "absent", want: "verify the owned Service container"},
 		{name: "vanished after inspect", change: "vanished", mutates: true, want: "did not report starting the verified container ID"},
 		{name: "unexpected mutation output", change: "output", mutates: true, want: "did not report starting the verified container ID"},
+		{name: "stop through guest", operation: "stop", mutates: true},
+		{name: "stop refuses guest replacement", operation: "stop", change: "replacement", want: "verify the owned Service container"},
+		{name: "stop target vanishes after guest inspection", operation: "stop", change: "vanished", mutates: true, want: "did not report stopping the verified container ID"},
+		{name: "stop reports a different ID", operation: "stop", change: "output", mutates: true, want: "did not report stopping the verified container ID"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			operation := test.operation
+			if operation == "" {
+				operation = "start"
+			}
 			t.Setenv("CONTAINER_CONNECTION", "")
 			t.Setenv("CONTAINER_HOST", "")
 			backend := remoteBackend
@@ -140,7 +149,7 @@ case "$*" in
 	absent) exit 125 ;;
 	*) printf '%s\n' "$IDENTITY" ;;
 	esac ;;
-"container start --filter id=^${ID}\$")
+"container $OPERATION --filter id=^${ID}\$")
 	printf '%s\n' "$*" >> "$CALLS"
 	case "$CHANGE" in
 	vanished) ;;
@@ -159,7 +168,7 @@ esac
 				}
 				cmd := exec.CommandContext(ctx, "sh", "-c", args[len(want)])
 				cmd.Env = append(os.Environ(),
-					"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"), "CHANGE="+test.change,
+					"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"), "CHANGE="+test.change, "OPERATION="+operation,
 					"GUEST_USER="+user, "GUEST_UID="+uid, "ID="+target.ID, "POD_ID="+target.PodID,
 					"OTHER_ID="+strings.Repeat("c", 64), "CALLS="+calls,
 					"STORE="+fmt.Sprintf(`"guest" "/graph's root" "/run root" %t`, rootless),
@@ -167,19 +176,23 @@ esac
 				)
 				return cmd
 			})
-			err := cli.StartContainer(t.Context(), target)
+			mutate := cli.StartContainer
+			if operation == "stop" {
+				mutate = cli.StopContainer
+			}
+			err := mutate(t.Context(), target)
 			switch {
 			case test.want == "" && err != nil:
-				t.Fatalf("StartContainer = %v, want success", err)
+				t.Fatalf("%s container = %v, want success", operation, err)
 			case test.want != "" && (err == nil || !strings.Contains(err.Error(), test.want)):
-				t.Fatalf("StartContainer = %v, want %q", err, test.want)
+				t.Fatalf("%s container = %v, want %q", operation, err, test.want)
 			}
 			if sshCalls != 1 {
 				t.Fatalf("used %d SSH sessions, want one", sshCalls)
 			}
 			data, err := os.ReadFile(calls)
 			if test.mutates {
-				if want := "container start --filter id=^" + target.ID + "$\n"; err != nil || string(data) != want {
+				if want := "container " + operation + " --filter id=^" + target.ID + "$\n"; err != nil || string(data) != want {
 					t.Fatalf("guest mutation = %q, %v, want %q", data, err, want)
 				}
 			} else if !os.IsNotExist(err) {

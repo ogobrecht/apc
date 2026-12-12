@@ -32,11 +32,24 @@ func (backend backendInfo) storeIdentity() string {
 	return fmt.Sprintf(storeFields, backend.Host.Hostname, backend.Store.GraphRoot, backend.Store.RunRoot, *backend.Host.Security.Rootless)
 }
 
+// StopContainer stops only the verified Service container. An empty successful
+// response can mean the container disappeared before Podman selected it.
+func (cli CLI) StopContainer(ctx context.Context, target ContainerInspection) error {
+	output, err := cli.mutateService(ctx, target, "stop")
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(string(output)) != target.ID {
+		return errors.New("stop container: Podman did not report stopping the verified container ID (the container may have disappeared)")
+	}
+	return nil
+}
+
 // mutateService requires an inspection already checked for project ownership
 // and pod membership.
 func (cli CLI) mutateService(ctx context.Context, target ContainerInspection, operation string) ([]byte, error) {
 	action := operation + " container"
-	if !fullID.MatchString(target.ID) {
+	if !target.HasFullID() {
 		return nil, fmt.Errorf("%s: could not verify container ID", action)
 	}
 	backend, err := cli.inspectBackend(ctx)

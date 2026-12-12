@@ -85,6 +85,20 @@ After APC observes or publishes a project identity under a lock, later locked re
 - Immediately before whole-pod restart or removal, recheck membership and client state for the verified pod. Apply the infra, unrecognized-container, unresolved Client launch, and running-Client checks again. Whole-pod commands require exclusive lifecycle access under the [CLI contract](cli-contract.md#lifecycle-rules). The APC lock coordinates cooperating commands. The backend can resolve a positional pod ID as a name and can act on membership changes made outside that lock.
 - After those checks pass, invoke Podman pod restart or forced pod removal using the verified full pod ID. Forced removal stops running Services and removes the pod in one backend operation. Preserve named volumes. On backend failure, report the error and any partial result that can be verified without making further changes.
 
+### Service stop
+
+Stop holds the lifecycle lock while verifying the project pod, inspecting
+all selected Services, and stopping verified active containers. An absent
+pod or container and an already-stopped Service each get a successful
+per-Service result. A preflight failure prevents all stop mutations.
+Podman 6.2.1 requires a paused Service to be unpaused before stop can
+succeed. [Podman stop state handling](https://github.com/containers/podman/blob/v6.2.1/libpod/container_internal.go#L1338-L1356)
+
+APC uses the local or guest-local CLI with an anchored full-ID filter and
+requires the expected ID in successful output. An empty selection after
+preflight is a failure for that Service. APC reports each mutation outcome
+and preserves completed stops if a later mutation fails.
+
 ### Service startup
 
 APC stores lifecycle lock files in `~/.apc-lifecycle/` under the local OS
@@ -288,6 +302,10 @@ The whole project is intended for local development and prototyping, not product
 - Verify APC's [guest-local Service start routing](https://github.com/ogobrecht/apc/issues/32)
   on native macOS and Windows. Exercise the selected rootless and rootful
   machine connections, guest verification failures, and target disappearance.
+- Verify [APC Service stop](https://github.com/ogobrecht/apc/issues/26) against
+  running Services on native Linux, macOS, and Windows. Exercise selected and
+  default stops, repeated no-ops, guest routing on Podman machines, and
+  disappearance after preflight. The CLI and guest tests use Podman fixtures.
 - Verify image lookup, explicit image refresh, and selected-image preparation with Podman machines on macOS and Windows. Podman 4.3.1 lacks the standalone `pull --policy=missing` option used by startup. Repeat the whole-project `apc pull` check with mixed image and download results and an existing pod on native Windows. The [native macOS check](experiments/two-service-localhost.md#observed-runs) passed.
 - Verify APC's attached Service exec on native macOS and Windows Podman machines. Exercise the machine SSH relay with large redirected streams, native terminal input and cancellation, and cleanup after a lost response. Verify terminal resize and signal handling on the supported platforms. On rootless Linux arm64 with Podman 6.2.1, the APC executable passed literal arguments, piped stdin, separate output streams, and exit status using both a matching existing socket and a private API service. A private-service run verified allocation of a 24×80 TTY and merged output, and a process-group SIGINT check removed the session while leaving the Service running. The live fixture used an isolated VFS store and a static BusyBox image with only root in its group database for the sandbox's single UID/GID mapping. The Linux tests also use a fake API and a real PTY for raw mode and initial sizing. Determine separately whether an exact-ID selector is available when assigning a new container to a pod or mutating the whole pod. [Service targeting investigation](https://github.com/ogobrecht/apc/issues/24)
 - The [Linux Client probe](experiments/podman-client.md#current-linux-client-verification) exercises invocation-token recovery and launch observation with local and remote Podman 6.2.1. Decide which creation failures permit name retry, what authorizes recovery and cleanup, and how to report ambiguous or still-pending operations. A CID file can be available before a workload starts. The attached CLI can exit while the Client remains running.

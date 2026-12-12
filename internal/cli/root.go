@@ -59,6 +59,7 @@ func NewRootCommand(version string) *cobra.Command {
 		newLogsCommand(loadProject, backend),
 		newPullCommand(loadProject, backend),
 		newStartCommand(loadProject, backend),
+		newStopCommand(loadProject, backend),
 	)
 
 	defaultHelp := root.HelpFunc()

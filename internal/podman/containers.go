@@ -19,15 +19,29 @@ type ContainerInspection struct {
 	JSON json.RawMessage `json:"-"`
 }
 
+// HasFullID reports whether the inspection includes a full Podman container ID.
+func (container ContainerInspection) HasFullID() bool {
+	return fullID.MatchString(container.ID)
+}
+
 // IsRunning reads the Service's observed state without requiring startup settings.
 func (container ContainerInspection) IsRunning() (bool, error) {
+	status, err := container.Status()
+	if err != nil {
+		return false, errors.New("could not verify running state from Podman inspection")
+	}
+	return status == "running", nil
+}
+
+// Status returns the observed Podman container status.
+func (container ContainerInspection) Status() (string, error) {
 	var observation struct {
 		State struct{ Status string }
 	}
 	if err := json.Unmarshal(container.JSON, &observation); err != nil || observation.State.Status == "" {
-		return false, errors.New("could not verify running state from Podman inspection")
+		return "", errors.New("could not verify container state from Podman inspection")
 	}
-	return observation.State.Status == "running", nil
+	return observation.State.Status, nil
 }
 
 // ErrContainerMissing indicates that Podman confirmed a container is absent.
