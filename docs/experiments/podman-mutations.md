@@ -101,6 +101,21 @@ The ordinary same-name replacements kept their original IDs and states. A differ
 
 All four service commands also worked with `--filter "id=^${cid}$"` as the sole selector. The anchored filter matches the actual container ID. When a replacement used the vanished ID as its name, each filter command exited 0 with empty stdout and left the replacement untouched, including with forced removal. A caller using this selector needs to detect an empty result as a failure after successful preflight. The tested pod restart and removal commands have no corresponding filter flag. [Local selection path](https://github.com/podman-container-tools/podman/blob/v4.3.1/pkg/domain/infra/abi/containers.go#L37) · [ID filter](https://github.com/podman-container-tools/podman/blob/v4.3.1/pkg/domain/filters/containers.go#L17)
 
+## Native macOS named Service selectors
+
+[Issue #24](https://github.com/ogobrecht/apc/issues/24) repeated the named operations with the native arm64 Podman 6.2.1 client on macOS 26.7.3 and an existing rootless `applehv` machine running the Linux arm64 Podman 5.4.2 server. Each operation used a separate labeled BusyBox sleep container with networking disabled. After checking the original target, the probe removed it and tested an absent target, a replacement named after the original container, and a replacement named after the original container's full ID. Replacement state and start time were compared by its own ID. Cleanup removed the labeled fixtures.
+
+| Operation | Exact filter with original present | Exact filter after original removal | Positional old ID with the ID-as-name replacement |
+| --- | --- | --- | --- |
+| `container stop --time 0` | Exit 0, original ID, container exited. | Exit 0, empty output, replacement untouched. | Exit 0, printed the input, stopped the replacement. |
+| `container restart --time 0` | Exit 0, original ID, container running. | Exit 0, empty output, replacement untouched. | Exit 0, printed the input, changed the replacement's start time. |
+| `container rm --force --time 0` | Exit 0, original ID, container removed. | Exit 0, empty output, replacement untouched. | Exit 0, printed the input, removed the replacement. |
+| `container exec` | Exit 125, unknown `--filter` flag. | Same flag error. | Exit 0, emitted the marker from the replacement. |
+
+The filter was `--filter "id=^${cid}$"`. With no replacement or one reusing only the original name, positional stop, restart, and exec returned 125 with a missing-container error. Forced positional removal returned 0 with empty output. With a nonexistent backend socket, all four operations exited 125 with a connection diagnostic. Exit 125 alone does not distinguish an absent container from a backend failure. A positional exec on the available original passed piped stdin, separated stdout and stderr, propagated exit 17, and allocated a terminal with `-it`.
+
+A separate trace with the same macOS CLI and a disposable Unix-socket stub showed that filtered stop, restart, and removal each issue a filtered container-list request followed by an individual mutation addressed by the selected ID. The live checks exercise replacement before the list, so they do not establish protection if the replacement appears between those two requests. The output ID is insufficient as proof of which container was affected because the positional collision cases printed the old input. Keep the remote mutation and exec prerequisites open while looking for an operation that binds selection to execution. Check the same behavior on current local Linux and native Windows separately. [Podman 6.2.1 remote implementation](https://github.com/containers/podman/blob/v6.2.1/pkg/domain/infra/tunnel/containers.go#L142)
+
 ## Whole-pod race window
 
 The probe models the interleaving deterministically. It checks the original pod ID, ownership labels, and expected membership, including infra. For the Client case it also checks that the Client is inactive. A separate Podman invocation then changes the same pod before another invocation mutates it by ID. The outcomes are for that ordering.
