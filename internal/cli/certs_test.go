@@ -82,30 +82,34 @@ func TestCertsGenerateAndRefresh(t *testing.T) {
 }
 
 func TestCertsServeLocalHTTPS(t *testing.T) {
+	const expectedBody = "APC HTTPS"
+
 	dir := certProjectDir(t)
 	writeCertConfig(t, dir, "[certificates.web]\n")
 	if _, _, err := runCerts(t, dir); err != nil {
 		t.Fatal(err)
 	}
 
-	files := filepath.Join(dir, "certificates")
-	leaf, err := tls.LoadX509KeyPair(filepath.Join(files, "leaf-web.crt"), filepath.Join(files, "leaf-web.key"))
+	certDir := filepath.Join(dir, "certificates")
+	keyPair, err := tls.LoadX509KeyPair(filepath.Join(certDir, "leaf-web.crt"), filepath.Join(certDir, "leaf-web.key"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, "APC HTTPS")
+		_, _ = io.WriteString(w, expectedBody)
 	}))
-	server.TLS = &tls.Config{Certificates: []tls.Certificate{leaf}}
+	server.TLS = &tls.Config{Certificates: []tls.Certificate{keyPair}}
 	server.StartTLS()
-	defer server.Close()
+	t.Cleanup(server.Close)
 
-	// Use a private root pool so the test is independent of host trust.
-	roots := x509.NewCertPool()
-	transport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}}
-	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
-	response, err := client.Get(server.URL)
+	// An explicit root pool keeps the test independent of host trust.
+	newClient := func(roots *x509.CertPool) *http.Client {
+		transport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}}
+		t.Cleanup(transport.CloseIdleConnections)
+		return &http.Client{Transport: transport, Timeout: 5 * time.Second}
+	}
+	untrustedClient := newClient(x509.NewCertPool())
+	response, err := untrustedClient.Get(server.URL)
 	if err == nil {
 		response.Body.Close()
 		t.Fatal("HTTPS request succeeded before the CA was trusted")
@@ -116,18 +120,17 @@ func TestCertsServeLocalHTTPS(t *testing.T) {
 	}
 
 	trustedRoots := x509.NewCertPool()
-	trustedRoots.AddCert(readCertificate(t, filepath.Join(files, "root-ca.crt")))
-	trustedTransport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: trustedRoots}}
-	defer trustedTransport.CloseIdleConnections()
-	trustedClient := &http.Client{Transport: trustedTransport, Timeout: 5 * time.Second}
-	for _, url := range []string{server.URL, strings.Replace(server.URL, "127.0.0.1", "localhost", 1)} {
+	trustedRoots.AddCert(readCertificate(t, filepath.Join(certDir, "root-ca.crt")))
+	trustedClient := newClient(trustedRoots)
+	localhostURL := strings.Replace(server.URL, "127.0.0.1", "localhost", 1)
+	for _, url := range []string{server.URL, localhostURL} {
 		response, err := trustedClient.Get(url)
 		if err != nil {
 			t.Fatalf("request %s: %v", url, err)
 		}
 		body, err := io.ReadAll(response.Body)
 		response.Body.Close()
-		if err != nil || response.StatusCode != http.StatusOK || string(body) != "APC HTTPS" {
+		if err != nil || response.StatusCode != http.StatusOK || string(body) != expectedBody {
 			t.Fatalf("request %s: status=%d body=%q read error=%v", url, response.StatusCode, body, err)
 		}
 	}
