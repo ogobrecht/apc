@@ -5,9 +5,13 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -74,6 +78,58 @@ func TestCertsGenerateAndRefresh(t *testing.T) {
 	refreshed := readCertificate(t, leafPath)
 	if leaf.Equal(refreshed) || refreshed.VerifyHostname("new.localhost") != nil || refreshed.VerifyHostname("web.localhost") == nil || !ca.Equal(readCertificate(t, caPath)) {
 		t.Fatal("SAN refresh did not preserve the CA and replace the old leaf")
+	}
+}
+
+func TestCertsServeLocalHTTPS(t *testing.T) {
+	dir := certProjectDir(t)
+	writeCertConfig(t, dir, "[certificates.web]\n")
+	if _, _, err := runCerts(t, dir); err != nil {
+		t.Fatal(err)
+	}
+
+	files := filepath.Join(dir, "certificates")
+	leaf, err := tls.LoadX509KeyPair(filepath.Join(files, "leaf-web.crt"), filepath.Join(files, "leaf-web.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "APC HTTPS")
+	}))
+	server.TLS = &tls.Config{Certificates: []tls.Certificate{leaf}}
+	server.StartTLS()
+	defer server.Close()
+
+	// Use a private root pool so the test is independent of host trust.
+	roots := x509.NewCertPool()
+	transport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
+	response, err := client.Get(server.URL)
+	if err == nil {
+		response.Body.Close()
+		t.Fatal("HTTPS request succeeded before the CA was trusted")
+	}
+	var unknownAuthority x509.UnknownAuthorityError
+	if !errors.As(err, &unknownAuthority) {
+		t.Fatalf("expected unknown authority, got %v", err)
+	}
+
+	trustedRoots := x509.NewCertPool()
+	trustedRoots.AddCert(readCertificate(t, filepath.Join(files, "root-ca.crt")))
+	trustedTransport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: trustedRoots}}
+	defer trustedTransport.CloseIdleConnections()
+	trustedClient := &http.Client{Transport: trustedTransport, Timeout: 5 * time.Second}
+	for _, url := range []string{server.URL, strings.Replace(server.URL, "127.0.0.1", "localhost", 1)} {
+		response, err := trustedClient.Get(url)
+		if err != nil {
+			t.Fatalf("request %s: %v", url, err)
+		}
+		body, err := io.ReadAll(response.Body)
+		response.Body.Close()
+		if err != nil || response.StatusCode != http.StatusOK || string(body) != "APC HTTPS" {
+			t.Fatalf("request %s: status=%d body=%q read error=%v", url, response.StatusCode, body, err)
+		}
 	}
 }
 
