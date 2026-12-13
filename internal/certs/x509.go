@@ -16,8 +16,9 @@ import (
 )
 
 const (
-	caLifetime   = 9999 * 24 * time.Hour
-	leafLifetime = 9998 * 24 * time.Hour
+	caLifetime        = 9999 * 24 * time.Hour
+	leafLifetime      = 90 * 24 * time.Hour
+	leafRenewalWindow = 30 * 24 * time.Hour
 )
 
 type material struct {
@@ -54,10 +55,10 @@ func validCA(pair material, now time.Time) bool {
 		!now.Before(cert.NotBefore) && now.Before(cert.NotAfter)
 }
 
-func validLeaf(pair, ca material, dns []string, ips []net.IP, now time.Time) bool {
+func reusableLeaf(pair, ca material, dns []string, ips []net.IP, now time.Time) bool {
 	cert := pair.cert
 	if cert == nil || cert.IsCA || cert.KeyUsage&x509.KeyUsageDigitalSignature == 0 ||
-		cert.NotAfter.Sub(cert.NotBefore) != leafLifetime || !now.Before(cert.NotAfter) ||
+		cert.NotAfter.Sub(cert.NotBefore) != leafLifetime || cert.NotAfter.Sub(now) <= leafRenewalWindow ||
 		len(cert.EmailAddresses) != 0 || len(cert.URIs) != 0 {
 		return false
 	}

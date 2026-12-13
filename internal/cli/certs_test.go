@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
@@ -43,7 +44,7 @@ func TestCertsGenerateAndRefresh(t *testing.T) {
 		t.Fatalf("generate leaf: %v\n%s", err, out)
 	}
 	leaf := readCertificate(t, leafPath)
-	if leaf.IsCA || leaf.NotAfter.Sub(leaf.NotBefore) != 9998*24*time.Hour {
+	if leaf.IsCA || leaf.NotAfter.Sub(leaf.NotBefore) != 90*24*time.Hour {
 		t.Fatal("invalid leaf validity or CA status")
 	}
 	roots := x509.NewCertPool()
@@ -78,6 +79,57 @@ func TestCertsGenerateAndRefresh(t *testing.T) {
 	refreshed := readCertificate(t, leafPath)
 	if leaf.Equal(refreshed) || refreshed.VerifyHostname("new.localhost") != nil || refreshed.VerifyHostname("web.localhost") == nil || !ca.Equal(readCertificate(t, caPath)) {
 		t.Fatal("SAN refresh did not preserve the CA and replace the old leaf")
+	}
+}
+
+func TestCertsRenewLeafForLifetimeAndExpiry(t *testing.T) {
+	const day = 24 * time.Hour
+	for _, tc := range []struct {
+		name          string
+		validity      time.Duration
+		remaining     time.Duration
+		wantRefreshed bool
+	}{
+		{"legacy lifetime", 9998 * day, 9900 * day, true},
+		{"outside renewal window", 90 * day, 31 * day, false},
+		{"at renewal window", 90 * day, 30 * day, true},
+		{"expired", 90 * day, -day, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := certProjectDir(t)
+			writeCertConfig(t, dir, "[certificates.web]\n")
+			if _, _, err := runCerts(t, dir); err != nil {
+				t.Fatal(err)
+			}
+			caPath := filepath.Join(dir, "certificates", "root-ca.crt")
+			ca := readCertificate(t, caPath)
+			caPair, err := tls.LoadX509KeyPair(caPath, filepath.Join(dir, "certificates", "root-ca.key"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			leafPath := filepath.Join(dir, "certificates", "leaf-web.crt")
+			leaf := readCertificate(t, leafPath)
+			leaf.NotAfter = time.Now().UTC().Truncate(time.Second).Add(tc.remaining)
+			leaf.NotBefore = leaf.NotAfter.Add(-tc.validity)
+			der, err := x509.CreateCertificate(rand.Reader, leaf, ca, leaf.PublicKey, caPair.PrivateKey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeCertFixture(t, leafPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+
+			out, warnings, err := runCerts(t, dir)
+			if err != nil || strings.Contains(out, "Refreshed") != tc.wantRefreshed {
+				t.Fatalf("expected refresh=%v: %v\n%s\n%s", tc.wantRefreshed, err, out, warnings)
+			}
+			got := readCertificate(t, leafPath)
+			refreshed := !bytes.Equal(got.Raw, der)
+			if refreshed != tc.wantRefreshed || got.NotAfter.Sub(got.NotBefore) != 90*day {
+				t.Fatal("unexpected leaf certificate after renewal check")
+			}
+			if got.CheckSignatureFrom(ca) != nil || !ca.Equal(readCertificate(t, caPath)) {
+				t.Fatal("renewal did not preserve the signing CA")
+			}
+		})
 	}
 }
 

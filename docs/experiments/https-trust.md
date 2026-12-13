@@ -134,12 +134,33 @@ the same CA and using the same leaf key and extensions passed for
 failed for `wrong.localhost` with the root supplied and failed for
 `localhost` with default roots.
 
-These runs made no trust-store changes. The per-process root test leaves
-the login-keychain path open. Apple's documented lifetime exception
-applies to user- and administrator-added roots. Repeat with the public
-root trusted for SSL in a disposable macOS user's login keychain and
-record the actual Safari and other browser results before selecting the
-macOS installer path. [Apple TLS lifetime policy](https://support.apple.com/en-us/102028)
+These runs made no trust-store changes. The login-keychain follow-up
+below tested the proposed user trust settings directly. [Apple TLS lifetime policy](https://support.apple.com/en-us/102028)
+
+### Safari with SSL trust in the login keychain
+
+Safari 26.6.2 (21624.5.1.11.3) on macOS 26.7.3 (25G342), arm64, was
+tested with an APC build from `b280fce`. The test temporarily installed
+only the public CA with `security add-trusted-cert -r trustRoot -p ssl`
+in the current user's login keychain. It compared the generated 9,998-day
+leaf with a 90-day diagnostic leaf signed by the same 9,999-day CA, with
+the same leaf key and extensions. Safari WebDriver kept
+`acceptInsecureCerts` disabled. An independent native `SecTrust` probe
+used the default trust search and SSL server policy without a per-process
+anchor or network fetching.
+
+Before import, neither leaf produced an HTTP request in Safari. With
+the CA in the login keychain, Safari made no HTTP request with the
+9,998-day leaf at `localhost` or `127.0.0.1`. `SecTrust` reported
+`Certificate exceeds maximum temporal validity period` (OSStatus `-67901`).
+With the same trust setting, Safari loaded the expected page with the
+90-day leaf at both names, and `SecTrust` accepted the certificate.
+The probe removed the user trust setting, deleted the test CA by
+fingerprint, and verified its absence from the login keychain. Safari
+again made no HTTP request with either leaf. This result led to the
+[90-day leaf policy](../implementation.md#certificates). The diagnostic
+leaf was signed separately. Repeat the browser checks with leaves issued
+directly by `apc certs` under the new policy.
 
 ## Proposed installation scope
 
@@ -209,7 +230,7 @@ Close the browser again. In the disposable NSS database, delete the root with `c
 | Platform | Pending browser combinations and evidence |
 | --- | --- |
 | Linux | Physical x86-64 and Wayland desktop sessions, other distributions, and confined packages such as Snap and Flatpak were outside the test matrix. Verify which NSS stores confined packages can access if selected for support. Verify distro-wide trust separately if selected. |
-| macOS | Safari, Chrome, Edge, and Firefox on native macOS. Verify login-keychain SSL trust, prompts, and whether each browser honors that scope. For Firefox, check OS-root integration and document behavior when disabled. |
+| macOS | Verify an APC-issued 90-day leaf in Safari with login-keychain SSL trust. Verify login-keychain SSL trust and prompts in Chrome, Edge, and Firefox. For Firefox, check OS-root integration and document behavior when disabled. |
 | Windows | Chrome, Edge, and Firefox on native Windows. Verify Current User Root trust, prompts and policy restrictions with a standard account. For Firefox, check OS-root integration and document behavior when disabled. |
 
 Safari is a macOS desktop target. Keep the platform choices and native checks open for maintainer review before queuing the installer. Missing native evidence is tracked in the [implementation open decisions](../implementation.md#open-decisions).

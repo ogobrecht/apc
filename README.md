@@ -53,10 +53,13 @@ recovery details.
 
 Run `apc certs` to create the project CA and issue TLS certificates for
 Services listed in `[certificates]`. You can run it before creating the
-project pod. APC refreshes invalid or missing leaf files and reissues leaves
-when their SANs or output paths change. Rerun the command after an
-interruption. APC reports file changes and identifies affected Services that
-may need a reload or restart if running. Trust-store installation is pending.
+project pod. APC issues 90-day leaves and renews them when you run `apc certs`
+with 30 days or less remaining. It also refreshes invalid or missing leaf files
+and reissues leaves when their SANs or output paths change. On upgrade, the
+command replaces older long-lived leaves using the existing project CA.
+Rerun the command after an interruption. APC reports file changes and identifies
+affected Services that may need a reload or restart if running. Trust-store
+installation is pending.
 
 This example gives Nginx access to the leaf files in `tls/` and keeps the CA
 material in `certificates/` on the host.

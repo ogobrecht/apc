@@ -153,7 +153,7 @@ func (w *workflow) maintain(dir string, leaves []Leaf) error {
 	for i, leaf := range leaves {
 		dns, ips := desiredSANs(leaf.Service, leaf.SANs)
 		p := plans[i]
-		if w.owners.Leaves[leaf.Service] == p.paths && validLeaf(p.pair(), ca, dns, ips, w.now) {
+		if w.owners.Leaves[leaf.Service] == p.paths && reusableLeaf(p.pair(), ca, dns, ips, w.now) {
 			continue
 		}
 		data, err := issue(w.now, leaf.Service, dns, ips, ca)
