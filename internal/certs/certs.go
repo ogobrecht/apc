@@ -12,8 +12,6 @@ import (
 	"github.com/ogobrecht/apc/internal/projectstate"
 )
 
-const recordKey = "certificates"
-
 // Leaf defines one Service's desired certificate outputs and additional SANs.
 type Leaf struct {
 	Service string
@@ -45,19 +43,45 @@ type Event struct {
 	Service string
 }
 
+// These indexes are also persisted as leaf output roles.
+const (
+	certRole = iota
+	keyRole
+)
+
 type paths [2]string
 
+func (p paths) contains(path string) bool {
+	return p[certRole] == path || p[keyRole] == path
+}
+
 type plan struct {
-	paths
+	paths   paths
 	current [2]observed
 }
 
 func (p plan) pair() material {
-	cert, key := p.current[0].file, p.current[1].file
+	cert, key := p.current[certRole].file, p.current[keyRole].file
 	if cert == nil || key == nil || !key.Private {
 		return material{}
 	}
 	return parsePair(cert.pem, key.pem)
+}
+
+type workflow struct {
+	ctx     context.Context
+	lock    *projectstate.Locked
+	records projectstate.Records
+	owners  ownership
+	root    paths
+	now     time.Time
+	report  func(Event)
+}
+
+func (w *workflow) emit(kind EventKind, service, path string) {
+	if w.report != nil {
+		w.report(Event{Kind: kind, Service: service, Path: path})
+	}
 }
 
 // Maintain creates or refreshes certificates under the project state lock.
@@ -107,21 +131,9 @@ func (w *workflow) maintain(dir string, leaves []Leaf) error {
 		}
 	}
 
-	// Preflight every configured output before publishing a new pair.
-	plans := make([]plan, len(leaves))
-	for i, leaf := range leaves {
-		plans[i], err = w.observe(paths{leaf.Cert, leaf.Key})
-		if err != nil {
-			return fmt.Errorf("Service %q: %w", leaf.Service, err)
-		}
-		for role, path := range plans[i].paths {
-			current := plans[i].current[role]
-			if current.file != nil {
-				if err := w.checkOwner(path, leaf.Service, role, current.parent); err != nil {
-					return err
-				}
-			}
-		}
+	plans, err := w.preflightLeaves(leaves)
+	if err != nil {
+		return err
 	}
 	if ca.cert == nil {
 		snapshot, err := w.lock.Initialize()
@@ -136,7 +148,7 @@ func (w *workflow) maintain(dir string, leaves []Leaf) error {
 		if err := w.publish(root, "", data, material{}); err != nil {
 			return caError(err)
 		}
-		ca = parsePair(data[0], data[1])
+		ca = parsePair(data[certRole], data[keyRole])
 	}
 	for i, leaf := range leaves {
 		dns, ips := desiredSANs(leaf.Service, leaf.SANs)
@@ -155,21 +167,43 @@ func (w *workflow) maintain(dir string, leaves []Leaf) error {
 	return nil
 }
 
+// preflightLeaves checks all configured outputs before issuing any new pairs.
+func (w *workflow) preflightLeaves(leaves []Leaf) ([]plan, error) {
+	plans := make([]plan, len(leaves))
+	for i, leaf := range leaves {
+		p, err := w.observe(paths{leaf.Cert, leaf.Key})
+		if err != nil {
+			return nil, fmt.Errorf("Service %q: %w", leaf.Service, err)
+		}
+		for role, current := range p.current {
+			if current.file == nil {
+				continue
+			}
+			if err := w.checkOwner(p.paths[role], leaf.Service, role, current.parent); err != nil {
+				return nil, err
+			}
+		}
+		plans[i] = p
+	}
+	return plans, nil
+}
+
 func (w *workflow) observe(pair paths) (plan, error) {
 	p := plan{paths: pair}
-	for i, path := range pair {
-		current, err := observe(w.ctx, path, i == 1)
+	for role, path := range pair {
+		current, err := observe(w.ctx, path, role == keyRole)
 		if err != nil {
 			return plan{}, fmt.Errorf("inspect certificate output %q: %w", path, err)
 		}
-		p.current[i] = current
+		p.current[role] = current
 	}
 	return p, nil
 }
 
 func (w *workflow) authority(p plan) (material, error) {
-	cert, key := p.current[0], p.current[1]
-	if w.owners.CA == nil {
+	cert, key := p.current[certRole], p.current[keyRole]
+	owner := w.owners.CA
+	if owner == nil {
 		if cert.file != nil || key.file != nil {
 			return material{}, errors.New("CA material exists without a matching ownership record")
 		}
@@ -179,7 +213,6 @@ func (w *workflow) authority(p plan) (material, error) {
 		return material{}, errors.New("recorded CA material is missing or incomplete")
 	}
 	ca := p.pair()
-	owner := w.owners.CA
 	if !validCA(ca, w.now) {
 		return material{}, errors.New("CA certificate or private key is invalid, mismatched, expired, or has unsafe key permissions")
 	}

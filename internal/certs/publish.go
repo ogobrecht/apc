@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 
 	"github.com/ogobrecht/apc/internal/safepath"
 )
@@ -18,7 +17,7 @@ func (w *workflow) publish(p plan, service string, data [2][]byte, ca material) 
 		if err := w.lock.Check(); err != nil {
 			return err
 		}
-		next, err := w.stageOutput(path, role == 1, p.current[role], data[role])
+		next, err := w.stageOutput(path, role == keyRole, p.current[role], data[role])
 		if err != nil {
 			return fmt.Errorf("stage certificate output %q: %w", path, err)
 		}
@@ -49,7 +48,7 @@ func (w *workflow) stageOutput(path string, key bool, before observed, data []by
 	if before.parent != "" && before.parent != parent {
 		return update{}, errors.New("output parent changed since preflight")
 	}
-	next := update{Path: path, Parent: parent, Stage: ".apc-cert-" + rand.Text()}
+	next := update{Path: path, Parent: parent, Stage: stagePrefix + rand.Text()}
 	if before.file != nil {
 		next.Old = &before.file.stamp
 	}
@@ -89,7 +88,7 @@ func (w *workflow) finish(p publication, ca material) error {
 		return errors.New("staged leaf certificate and key are invalid, mismatched, or signed by another CA")
 	}
 	for role, next := range p.Files {
-		if err := w.commitOutput(p.Service, next, role == 1); err != nil {
+		if err := w.commitOutput(p.Service, next, role == keyRole); err != nil {
 			return fmt.Errorf("publish certificate output %q: %w", next.Path, err)
 		}
 	}
@@ -99,24 +98,24 @@ func (w *workflow) finish(p publication, ca material) error {
 	return w.complete(p, pair)
 }
 
-func (w *workflow) publicationPair(p publication, published bool) (material, error) {
+func (w *workflow) publicationPair(p publication, requirePublished bool) (material, error) {
 	var data [2][]byte
 	for role, next := range p.Files {
 		dir, err := openOutput(next)
 		if err != nil {
 			return material{}, fmt.Errorf("open certificate output %q: %w", next.Path, err)
 		}
-		content, current, err := w.checkOutput(dir, next, role == 1)
+		content, published, err := w.checkOutput(dir, next, role == keyRole)
 		dir.Close()
 		if err != nil {
 			return material{}, fmt.Errorf("verify certificate output %q: %w", next.Path, err)
 		}
-		if published && !current {
+		if requirePublished && !published {
 			return material{}, fmt.Errorf("certificate output %q was not published", next.Path)
 		}
 		data[role] = content.pem
 	}
-	return parsePair(data[0], data[1]), nil
+	return parsePair(data[certRole], data[keyRole]), nil
 }
 
 func openOutput(next update) (*os.Root, error) {
@@ -193,29 +192,16 @@ func (w *workflow) commitOutput(service string, next update, key bool) error {
 }
 
 func (w *workflow) complete(p publication, pair material) error {
-	outputs := paths{p.Files[0].Path, p.Files[1].Path}
+	outputs := p.paths()
 	previous := w.owners.Leaves[p.Service]
 	if p.Service == "" {
 		w.owners.CA = &caOwner{
-			Paths: outputs, Parents: [2]string{p.Files[0].Parent, p.Files[1].Parent},
+			Paths:       outputs,
+			Parents:     [2]string{p.Files[certRole].Parent, p.Files[keyRole].Parent},
 			Fingerprint: sha256.Sum256(pair.cert.Raw),
 		}
 	} else {
-		if w.owners.Leaves == nil {
-			w.owners.Leaves = make(map[string]paths)
-		}
-		if w.owners.Outputs == nil {
-			w.owners.Outputs = make(map[string]leafOwner)
-		}
-		for role, file := range p.Files {
-			old := w.owners.Outputs[file.Path]
-			oldPair := w.owners.Leaves[old.Service]
-			if old.Service != p.Service && slices.Contains(oldPair[:], file.Path) {
-				delete(w.owners.Leaves, old.Service)
-			}
-			w.owners.Outputs[file.Path] = leafOwner{p.Service, role, file.Parent}
-		}
-		w.owners.Leaves[p.Service] = outputs
+		w.owners.recordLeaf(p)
 	}
 	if err := setRecord(&w.records.Ownership, w.owners); err != nil {
 		return err
@@ -226,7 +212,7 @@ func (w *workflow) complete(p publication, pair material) error {
 	}
 	if p.Service != "" {
 		for _, path := range previous {
-			if path != "" && !slices.Contains(outputs[:], path) {
+			if path != "" && !outputs.contains(path) {
 				w.emit(Retained, p.Service, path)
 			}
 		}

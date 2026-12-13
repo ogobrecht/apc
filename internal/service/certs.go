@@ -15,7 +15,10 @@ func GenerateCertificates(ctx context.Context, project *config.Project, report f
 	for _, name := range slices.Sorted(maps.Keys(project.Certificates)) {
 		definition := project.Certificates[name]
 		leaves = append(leaves, certs.Leaf{
-			Service: name, Cert: *definition.CertPath, Key: *definition.KeyPath, SANs: definition.SAN,
+			Service: name,
+			Cert:    *definition.CertPath,
+			Key:     *definition.KeyPath,
+			SANs:    definition.SAN,
 		})
 	}
 	return certs.Maintain(ctx, project.Directory, leaves, report)

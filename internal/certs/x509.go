@@ -15,7 +15,10 @@ import (
 	"time"
 )
 
-const day = 24 * time.Hour
+const (
+	caLifetime   = 9999 * 24 * time.Hour
+	leafLifetime = 9998 * 24 * time.Hour
+)
 
 type material struct {
 	cert *x509.Certificate
@@ -47,14 +50,14 @@ func validCA(pair material, now time.Time) bool {
 	return cert != nil && cert.IsCA && cert.BasicConstraintsValid &&
 		cert.KeyUsage&x509.KeyUsageCertSign != 0 && len(cert.UnhandledCriticalExtensions) == 0 &&
 		bytes.Equal(cert.RawIssuer, cert.RawSubject) && cert.CheckSignatureFrom(cert) == nil &&
-		cert.NotAfter.Sub(cert.NotBefore) == 9999*day &&
+		cert.NotAfter.Sub(cert.NotBefore) == caLifetime &&
 		!now.Before(cert.NotBefore) && now.Before(cert.NotAfter)
 }
 
 func validLeaf(pair, ca material, dns []string, ips []net.IP, now time.Time) bool {
 	cert := pair.cert
 	if cert == nil || cert.IsCA || cert.KeyUsage&x509.KeyUsageDigitalSignature == 0 ||
-		cert.NotAfter.Sub(cert.NotBefore) != 9998*day || !now.Before(cert.NotAfter) ||
+		cert.NotAfter.Sub(cert.NotBefore) != leafLifetime || !now.Before(cert.NotAfter) ||
 		len(cert.EmailAddresses) != 0 || len(cert.URIs) != 0 {
 		return false
 	}
@@ -105,7 +108,7 @@ func issue(now time.Time, name string, dns []string, ips []net.IP, ca material) 
 	template := &x509.Certificate{
 		Subject:               pkix.Name{CommonName: name},
 		NotBefore:             now,
-		NotAfter:              now.Add(9998 * day),
+		NotAfter:              now.Add(leafLifetime),
 		BasicConstraintsValid: true,
 		KeyUsage:              x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
@@ -117,7 +120,7 @@ func issue(now time.Time, name string, dns []string, ips []net.IP, ca material) 
 		template.MaxPathLenZero = true
 		template.KeyUsage = x509.KeyUsageCertSign | x509.KeyUsageCRLSign
 		template.ExtKeyUsage = nil
-		template.NotAfter = now.Add(9999 * day)
+		template.NotAfter = now.Add(caLifetime)
 		ca = material{template, key}
 	}
 	certDER, err := x509.CreateCertificate(rand.Reader, template, ca.cert, &key.PublicKey, ca.key)
@@ -128,7 +131,7 @@ func issue(now time.Time, name string, dns []string, ips []net.IP, ca material) 
 	if err != nil {
 		return result, err
 	}
-	result[0] = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER})
-	result[1] = pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
+	result[certRole] = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER})
+	result[keyRole] = pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
 	return result, nil
 }

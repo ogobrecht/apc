@@ -227,17 +227,23 @@ func TestCertsRefuseInvalidOrUnownedCA(t *testing.T) {
 			key := filepath.Join(dir, "certificates", "root-ca.key")
 			tc.change(t, dir, cert, key)
 			writeCertConfig(t, dir, "[certificates.web]\n")
-			wantCert, certErr := os.ReadFile(cert)
-			wantKey, keyErr := os.ReadFile(key)
+			outputs := []struct {
+				path string
+				data []byte
+				err  error
+			}{{path: cert}, {path: key}}
+			for i := range outputs {
+				outputs[i].data, outputs[i].err = os.ReadFile(outputs[i].path)
+			}
 			if _, _, err := runCerts(t, dir); err == nil || !strings.Contains(err.Error(), tc.diagnostic) ||
 				!strings.Contains(err.Error(), "manual CA recovery") {
 				t.Fatalf("unexpected CA failure: %v", err)
 			}
-			for i, path := range []string{cert, key} {
-				if []error{certErr, keyErr}[i] != nil {
-					assertMissingFile(t, path)
-				} else if !bytes.Equal(readCertFixture(t, path), [][]byte{wantCert, wantKey}[i]) {
-					t.Fatalf("CA failure changed %q", path)
+			for _, output := range outputs {
+				if output.err != nil {
+					assertMissingFile(t, output.path)
+				} else if !bytes.Equal(readCertFixture(t, output.path), output.data) {
+					t.Fatalf("CA failure changed %q", output.path)
 				}
 			}
 			assertMissingFile(t, filepath.Join(dir, "certificates", "leaf-web.crt"))
@@ -257,20 +263,7 @@ func TestCertsRecoverInterruptedPublication(t *testing.T) {
 			}
 			cert := filepath.Join(dir, "certificates", target+".crt")
 			key := filepath.Join(dir, "certificates", target+".key")
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			out := &certificateOutput{afterWrite: func(line string) {
-				if strings.HasPrefix(line, "Created ") && strings.Contains(line, target+".crt") {
-					cancel()
-				}
-			}}
-			cmd := cli.NewRootCommand("test")
-			cmd.SetArgs([]string{"certs", "--config", filepath.Join(dir, "project.toml")})
-			cmd.SetOut(out)
-			cmd.SetErr(&bytes.Buffer{})
-			if err := cmd.ExecuteContext(ctx); !errors.Is(err, context.Canceled) {
-				t.Fatalf("expected interruption, got %v\n%s", err, out)
-			}
+			interruptCertsAfter(t, dir, "Created ", target+".crt")
 			first := readCertificate(t, cert)
 			assertMissingFile(t, key)
 
@@ -324,6 +317,24 @@ func TestCertsRejectUnsafeOutput(t *testing.T) {
 	}
 }
 
+func interruptCertsAfter(t *testing.T, dir, prefix, filename string) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	out := &certificateOutput{afterWrite: func(line string) {
+		if strings.HasPrefix(line, prefix) && strings.Contains(line, filename) {
+			cancel()
+		}
+	}}
+	cmd := cli.NewRootCommand("test")
+	cmd.SetArgs([]string{"certs", "--config", filepath.Join(dir, "project.toml")})
+	cmd.SetOut(out)
+	cmd.SetErr(&bytes.Buffer{})
+	if err := cmd.ExecuteContext(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected interruption, got %v\n%s", err, out)
+	}
+}
+
 type certificateOutput struct {
 	bytes.Buffer
 	afterWrite func(string)
@@ -367,20 +378,7 @@ func TestCertsResumeInterruptedRefresh(t *testing.T) {
 	key := filepath.Join(dir, "certificates", "leaf-web.key")
 	oldKey := readCertFixture(t, key)
 	writeCertConfig(t, dir, "[certificates.web]\nsan = ['refresh.localhost']\n")
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	out := &certificateOutput{afterWrite: func(line string) {
-		if strings.HasPrefix(line, "Refreshed ") && strings.Contains(line, "leaf-web.crt") {
-			cancel()
-		}
-	}}
-	cmd := cli.NewRootCommand("test")
-	cmd.SetArgs([]string{"certs", "--config", filepath.Join(dir, "project.toml")})
-	cmd.SetOut(out)
-	cmd.SetErr(&bytes.Buffer{})
-	if err := cmd.ExecuteContext(ctx); !errors.Is(err, context.Canceled) {
-		t.Fatalf("expected interruption, got %v\n%s", err, out)
-	}
+	interruptCertsAfter(t, dir, "Refreshed ", "leaf-web.crt")
 	cert := filepath.Join(dir, "certificates", "leaf-web.crt")
 	refreshed := readCertificate(t, cert)
 	if refreshed.VerifyHostname("refresh.localhost") != nil || !bytes.Equal(oldKey, readCertFixture(t, key)) {
