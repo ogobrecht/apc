@@ -98,12 +98,6 @@ func TestNamedRestartAndRemove(t *testing.T) {
 			name: "remove validates all names before Podman", command: "remove", args: []string{"db", "bad", "other"},
 			wantErr: `unknown services: ["bad" "other"]`,
 		},
-		{
-			name: "restart requires names", command: "restart", wantErr: "requires at least 1 arg",
-		},
-		{
-			name: "remove requires names", command: "remove", wantErr: "requires at least 1 arg",
-		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			dir := setupLifecycleProject(t, dbID, webID, test.variant)

@@ -15,10 +15,7 @@ import (
 	"github.com/ogobrecht/apc/internal/projectstate"
 )
 
-const (
-	clientLaunchesKey     = "client_launches"
-	clientRecoveryTimeout = 12 * time.Second
-)
+const clientRecoveryTimeout = 12 * time.Second
 
 // The map key is the invocation label. An empty ID means create may still
 // commit. A recorded ID means a start may have been submitted for that ID.
@@ -30,59 +27,42 @@ type clientLaunch struct {
 	ID      string `json:"id,omitempty"`
 }
 
-func pendingClientLaunches(snapshot projectstate.Snapshot) (map[string]clientLaunch, error) {
-	raw, exists := snapshot.Recovery[clientLaunchesKey]
-	if !exists {
-		return make(map[string]clientLaunch), nil
-	}
-	var launches map[string]clientLaunch
-	if err := json.Unmarshal(raw, &launches); err != nil || len(launches) == 0 {
-		return nil, errors.New("invalid pending Client launch records")
-	}
-	for token, launch := range launches {
-		decoded, err := hex.DecodeString(token)
-		if err != nil || len(decoded) != 16 || hex.EncodeToString(decoded) != token ||
-			!podman.IsFullID(launch.PodID) || !podman.IsFullID(launch.Backend) ||
-			launch.Name == "" || launch.Client == "" || launch.ID != "" && !podman.IsFullID(launch.ID) {
-			return nil, errors.New("invalid pending Client launch record")
+// updateClientLaunches merges validated legacy records before applying an
+// optional update. A conflict leaves both published files intact.
+func updateClientLaunches(ctx context.Context, lifecycle projectstate.Lifecycle, token string, change *clientLaunch) (map[string]clientLaunch, error) {
+	launches := make(map[string]clientLaunch)
+	err := lifecycle.UpdateClientLaunches(ctx, func(shared, legacy map[string]json.RawMessage) ([]byte, error) {
+		for _, records := range []map[string]json.RawMessage{shared, legacy} {
+			for key, raw := range records {
+				var launch clientLaunch
+				if err := json.Unmarshal(raw, &launch); err != nil || !validClientLaunch(key, launch) {
+					return nil, errors.New("invalid pending Client launch record")
+				}
+				if previous, exists := launches[key]; exists && previous != launch {
+					return nil, fmt.Errorf("conflicting pending Client launch record %s", key)
+				}
+				launches[key] = launch
+			}
 		}
-	}
-	return launches, nil
-}
-
-// Call under the lifecycle lock, acquiring the state lock only for publication.
-func saveClientLaunch(ctx context.Context, directory, projectID, token string, launch *clientLaunch) error {
-	return projectstate.WithLock(ctx, directory, func(lock *projectstate.Locked) error {
-		snapshot, err := lock.Read()
-		if err != nil {
-			return err
-		}
-		if snapshot.ID != projectID {
-			return errors.New("project identity changed during Client launch")
-		}
-		launches, err := pendingClientLaunches(snapshot)
-		if err != nil {
-			return err
-		}
-		if launch == nil {
+		if token == "" {
+			if len(legacy) == 0 {
+				return nil, nil
+			}
+		} else if change == nil {
 			delete(launches, token)
 		} else {
-			launches[token] = *launch
+			launches[token] = *change
 		}
-		if len(launches) == 0 {
-			delete(snapshot.Recovery, clientLaunchesKey)
-		} else {
-			data, err := json.Marshal(launches)
-			if err != nil {
-				return err
-			}
-			if snapshot.Recovery == nil {
-				snapshot.Recovery = make(map[string]json.RawMessage)
-			}
-			snapshot.Recovery[clientLaunchesKey] = data
-		}
-		return lock.Publish(snapshot.Records)
+		return json.Marshal(launches)
 	})
+	return launches, err
+}
+
+func validClientLaunch(token string, launch clientLaunch) bool {
+	decoded, err := hex.DecodeString(token)
+	return err == nil && len(decoded) == 16 && hex.EncodeToString(decoded) == token &&
+		podman.IsFullID(launch.PodID) && podman.IsFullID(launch.Backend) &&
+		launch.Name != "" && launch.Client != "" && (launch.ID == "" || podman.IsFullID(launch.ID))
 }
 
 func clientLabels(projectID, client, token string) map[string]string {
@@ -113,8 +93,8 @@ func inspectClient(ctx context.Context, adapter ClientExecutor, projectID, token
 	return target, state, err
 }
 
-func reconcileClientLaunches(ctx context.Context, adapter ClientExecutor, directory, backend string, snapshot projectstate.Snapshot, stderr io.Writer) error {
-	launches, err := pendingClientLaunches(snapshot)
+func reconcileClientLaunches(ctx context.Context, adapter ClientExecutor, backend string, lifecycle projectstate.Lifecycle, stderr io.Writer) error {
+	launches, err := updateClientLaunches(ctx, lifecycle, "", nil)
 	if err != nil {
 		return err
 	}
@@ -124,7 +104,7 @@ func reconcileClientLaunches(ctx context.Context, adapter ClientExecutor, direct
 			return err
 		}
 		check, cancel := context.WithTimeout(ctx, clientRecoveryTimeout)
-		running, err := reconcileClientLaunch(check, adapter, snapshot.ID, backend, token, launch)
+		running, err := reconcileClientLaunch(check, adapter, lifecycle.ID, backend, token, launch)
 		cancel()
 		if err != nil {
 			fmt.Fprintf(stderr, "Client launch %q (%s) remains unresolved: %v\n", launch.Name, token, err)
@@ -133,7 +113,7 @@ func reconcileClientLaunches(ctx context.Context, adapter ClientExecutor, direct
 		if running {
 			fmt.Fprintf(stderr, "Client launch %q (%s) is running; leaving it running\n", launch.Name, token)
 		}
-		if err := saveClientLaunch(ctx, directory, snapshot.ID, token, nil); err != nil {
+		if _, err := updateClientLaunches(ctx, lifecycle, token, nil); err != nil {
 			return err
 		}
 	}

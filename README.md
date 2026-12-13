@@ -76,9 +76,18 @@ Run `apc restart web db` to restart selected Services. Every selected
 container must exist. Restart starts any selected container that is stopped.
 Run `apc remove web db` to remove selected Service containers. Missing
 containers are successful no-ops, and named volumes remain available.
-Both commands require Service names, check the entire selection before
-making changes, and report a result for each Service. If a mutation fails,
-completed changes remain in place and APC exits unsuccessfully.
+Both commands check the entire selection before making changes and report
+a result for each Service. If a mutation fails, completed changes remain
+in place and APC exits unsuccessfully.
+
+With no Service names, `apc restart` starts or restarts the entire pod, and
+`apc remove` stops and removes it while preserving named volumes. APC
+checks ownership, every pod member, and pending Client launches. Both
+commands reject unknown members and running Clients. Restart also rejects
+inactive Clients, which removal can clean up. While either command runs,
+avoid changing the pod or its members directly with Podman. APC serializes
+lifecycle operations across project copies that share the same project ID
+under the same OS account.
 
 Run `apc inspect` to print an indented JSON array of the project's Service
 containers, or pass names with `apc inspect web db` to inspect a selection.

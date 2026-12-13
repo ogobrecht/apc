@@ -83,7 +83,7 @@ After APC observes or publishes a project identity under a lock, later locked re
 - Use the verified resource ID for Podman mutations wherever the operation supports it. If that ID disappears, report the failure and preserve completed work. Never fall back to mutating a replacement by name.
 - For Service start, stop, restart, and removal, use the anchored full-ID filter with the engine's local CLI. On a Podman machine, run that CLI through machine SSH. Match the selected connection's SSH endpoint and user to exactly one running machine. Verify the guest account and store against the selected connection and confirm that the guest-local CLI sees the same owned container by full ID before mutation. If any check fails, report the failure before mutation. Route the existing Service start adapter through this path on machine backends. See the [native macOS probe](experiments/podman-mutations.md#guest-local-mutations-and-attached-exec-on-macos).
 - Immediately before whole-pod restart or removal, recheck membership and client state for the verified pod. Apply the infra, unrecognized-container, unresolved Client launch, and running-Client checks again. Whole-pod commands require exclusive lifecycle access under the [CLI contract](cli-contract.md#lifecycle-rules). The APC lock coordinates cooperating commands. The backend can resolve a positional pod ID as a name and can act on membership changes made outside that lock.
-- After those checks pass, invoke Podman pod restart or forced pod removal using the verified full pod ID. Forced removal stops running Services and removes the pod in one backend operation. Preserve named volumes. On backend failure, report the error and any partial result that can be verified without making further changes.
+- After those checks pass, invoke Podman pod restart or forced pod removal using the verified full pod ID. Forced removal stops running Services and removes the pod in one backend operation. Preserve named volumes. On backend failure, report the error and inspect the original pod and member IDs for any verified disappearance or state change. Client cleanup reacquires the lifecycle lock after a confirmed Client launch has released it.
 
 ### Service stop
 
@@ -272,24 +272,24 @@ The whole project is intended for local development and prototyping, not product
 - On execution or launch failure, normal exit, or cancellation after creation, attempt bounded cleanup using only the verified container ID. Give cleanup a separate timeout so execution cancellation does not prevent the attempt. Treat an already-absent verified ID as complete. If creation's outcome is uncertain and the ID cannot be established, report that a container may be left behind. A name match alone never authorizes cleanup.
 - Preserve a Client's nonzero exit status if cleanup also fails and report the cleanup error separately on stderr. If the Client exits successfully and cleanup fails, report the error and return a nonzero status.
 
-APC stores pending launches in `recovery.client_launches` in the project
-snapshot. The entry key is the random `apc.invocation` label. Each entry
-records the selected store fingerprint, expected pod ID, generated container
-name, and configured Client name. APC adds the verified container ID before
+APC stores pending launches in `~/.apc-lifecycle/<project-id>-client-launches.json`.
+Client commands and whole-pod restart and removal use this file under the
+project's lifecycle lock. Atomic publication lets project copies run by
+the same OS account on the same host see the same pending launches. The
+entry key is the random `apc.invocation` label. Each entry records the
+selected store fingerprint, expected pod ID, generated container name,
+and configured Client name. APC adds the verified container ID before
 dispatching attached start. An entry without an ID can represent a create that
 has yet to commit. An entry with an ID can represent a start that has yet to
 commit. A successful empty token lookup leaves the first case unresolved.
 The same full ID being absent resolves the second case.
 
-As part of [issue #30](https://github.com/ogobrecht/apc/issues/30), move pending
-launches to `~/.apc-lifecycle/<project-id>-client-launches.json`. Client commands
-and whole-pod restart and removal must read and update the shared file under the
-project's lifecycle lock, with atomic publication for updates. Project copies
-run by the same OS account on the same host then see the same pending launches.
-Preserve existing unresolved records in `recovery.client_launches` during the
-transition. If the current snapshot has records APC cannot safely carry forward,
-fail before sending a Client launch or whole-pod mutation. Project identity and
-directory-specific ownership and recovery records stay in `.apc/state.json`.
+APC merges legacy `recovery.client_launches` records from the current project
+snapshot. It publishes the merged shared file before clearing the legacy
+entry, so a retry can merge identical records after an interruption.
+Malformed records and conflicting copies of an invocation block Client
+launch and whole-pod mutation. Project identity and directory-specific
+ownership and recovery records stay in `.apc/state.json`.
 
 The infra container's membership and running state establish that the pod
 can host a Client. Podman can change the aggregate pod status as a Client is
@@ -368,7 +368,8 @@ the attached CLI can exit while the Client remains running.
   the selected ID for both outcomes. [Removal targeting evidence](experiments/podman-mutations.md#verified-ids-and-name-reuse)
 - Verify image lookup, explicit image refresh, and selected-image preparation with Podman machines on macOS and Windows. Podman 4.3.1 lacks the standalone `pull --policy=missing` option used by startup. Repeat the whole-project `apc pull` check with mixed image and download results and an existing pod on native Windows. The [native macOS check](experiments/two-service-localhost.md#observed-runs) passed.
 - Verify APC's attached Service exec on native macOS and Windows Podman machines. Exercise the machine SSH relay with large redirected streams, native terminal input and cancellation, and cleanup after a lost response. Verify terminal resize and signal handling on the supported platforms. On rootless Linux arm64 with Podman 6.2.1, the APC executable passed literal arguments, piped stdin, separate output streams, and exit status using both a matching existing socket and a private API service. A private-service run verified allocation of a 24×80 TTY and merged output, and a process-group SIGINT check removed the session while leaving the Service running. The live fixture used an isolated VFS store and a static BusyBox image with only root in its group database for the sandbox's single UID/GID mapping. The Linux tests also use a fake API and a real PTY for raw mode and initial sizing. Determine separately whether an exact-ID selector is available when assigning a new container to a pod or mutating the whole pod. [Service targeting investigation](https://github.com/ogobrecht/apc/issues/24)
-- Verify APC's Client pipe and terminal wiring, keyboard interrupts, cancellation, and bounded cleanup on native macOS and Windows. APC treats signals sent directly to the host process on Machine SSH as cancellation. Decide how to forward those signals to the attached workload, since OpenSSH's command process does not relay them and Podman's `kill` lacks the exact-ID filter. The native macOS probes cover [Podman Client launch](experiments/podman-client.md#native-macos-client-probe) and [pod targeting and membership](experiments/podman-mutations.md#native-macos-pod-targeting-and-membership). Verify native Windows whole-pod operations before the first release.
+- Verify APC's Client pipe and terminal wiring, keyboard interrupts, cancellation, and bounded cleanup on native macOS and Windows. APC treats signals sent directly to the host process on Machine SSH as cancellation. Decide how to forward those signals to the attached workload, since OpenSSH's command process does not relay them and Podman's `kill` lacks the exact-ID filter. The native macOS probes cover [Podman Client launch](experiments/podman-client.md#native-macos-client-probe) and [pod targeting and membership](experiments/podman-mutations.md#native-macos-pod-targeting-and-membership).
+- Verify APC whole-pod restart and removal on native macOS and Windows Podman machines, including shared launch records and forced removal preserving named volumes. On rootless Linux arm64 with Podman 6.2.1, the APC executable started a stopped pod and removed it while the Service was running. The named volume and its data remained available. [Issue #35](https://github.com/ogobrecht/apc/issues/35) is the native Windows release gate.
 - Verify download publication and recovery on native Windows NTFS and the actual Podman machine shares. Repeat the download filesystem tests with the target on each volume. Host and guest writers must also pass the project state lock verification before sharing a project across that boundary.
 - Verify extraction directory identities, no-replace renames, and backup recovery on native Windows NTFS and the actual Podman machine shares. Repeat the [extraction replacement checks](experiments/config-filesystem.md#extraction-replacement-verification) with both the stage and destination on each volume. Host and guest writers must also pass the project state lock verification before sharing a project across that boundary.
 - Certificate recovery and trust: detail the manual CA recovery procedure and safe ownership checks; verify P-256 compatibility and identify the exact trust-store mechanisms and scopes on supported platforms.

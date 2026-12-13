@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"time"
 )
 
 // ContainerInspection holds the reported identity, ownership, and original JSON for one container.
@@ -35,13 +36,30 @@ func (container ContainerInspection) IsRunning() (bool, error) {
 
 // Status returns the observed Podman container status.
 func (container ContainerInspection) Status() (string, error) {
+	state, err := container.RuntimeState()
+	return state.Status, err
+}
+
+// RuntimeState holds the reported container status and most recent start time.
+type RuntimeState struct {
+	Status    string
+	StartedAt time.Time
+}
+
+// RuntimeState reads the container status and any reported start time.
+func (container ContainerInspection) RuntimeState() (RuntimeState, error) {
 	var observation struct {
-		State struct{ Status string }
+		State struct {
+			Status    string
+			StartedAt json.RawMessage
+		}
 	}
 	if err := json.Unmarshal(container.JSON, &observation); err != nil || observation.State.Status == "" {
-		return "", errors.New("could not verify container state from Podman inspection")
+		return RuntimeState{}, errors.New("could not verify container state from Podman inspection")
 	}
-	return observation.State.Status, nil
+	var startedAt time.Time
+	_ = json.Unmarshal(observation.State.StartedAt, &startedAt)
+	return RuntimeState{Status: observation.State.Status, StartedAt: startedAt}, nil
 }
 
 // ErrContainerMissing indicates that Podman confirmed a container is absent.

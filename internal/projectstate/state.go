@@ -208,10 +208,22 @@ func (l *Locked) writeSnapshot(snapshot Snapshot, previous *snapshotFile, replac
 	if err != nil {
 		return err
 	}
-	staged := ".state-" + rand.Text()
-	file, err := l.dir.OpenFile(staged, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	source, err := stageSnapshot(l.dir, data, func(staged string, source *snapshotFile) error {
+		return l.publishStagedSnapshot(staged, source, previous, replace)
+	})
 	if err != nil {
 		return err
+	}
+	l.projectID = snapshot.ID
+	l.baseline = source
+	return nil
+}
+
+func stageSnapshot(dir *os.Root, data []byte, publish func(string, *snapshotFile) error) (*snapshotFile, error) {
+	staged := ".state-" + rand.Text()
+	file, err := dir.OpenFile(staged, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return nil, err
 	}
 	_, err = file.Write(data)
 	if err == nil {
@@ -221,30 +233,34 @@ func (l *Locked) writeSnapshot(snapshot Snapshot, previous *snapshotFile, replac
 	if statErr == nil {
 		defer func() {
 			// Leave a substituted entry alone when cleaning up the staged file.
-			if current, err := l.dir.Lstat(staged); err == nil && os.SameFile(info, current) {
-				_ = l.dir.Remove(staged)
+			if current, err := dir.Lstat(staged); err == nil && os.SameFile(info, current) {
+				_ = dir.Remove(staged)
 			}
 		}()
 	}
 	if err := errors.Join(err, statErr, file.Close()); err != nil {
-		return fmt.Errorf("stage snapshot: %w", err)
+		return nil, fmt.Errorf("stage snapshot: %w", err)
 	}
 	source := &snapshotFile{info: info, data: data}
-	if err := l.publishStagedSnapshot(staged, source, previous, replace); err != nil {
-		return err
+	if err := publish(staged, source); err != nil {
+		return nil, err
 	}
-	l.projectID = snapshot.ID
-	l.baseline = source
-	return nil
+	return source, nil
 }
 
 func (l *Locked) publishStagedSnapshot(staged string, source, previous *snapshotFile, replace func(*os.Root, string, string) error) error {
-	if err := checkSnapshotUnchanged(l.dir, stateFile, previous); err != nil {
+	return publishStagedFile(l.ctx, l.dir, stateFile, staged, source, previous, l.checkLock, replace)
+}
+
+func publishStagedFile(ctx context.Context, dir *os.Root, name, staged string, source, previous *snapshotFile,
+	check func() error, replace func(*os.Root, string, string) error,
+) error {
+	if err := checkSnapshotUnchanged(dir, name, previous); err != nil {
 		return err
 	}
 	// Windows can finalize the write time when the writing handle closes.
 	// Use the closed file's timestamp after confirming it is still our file.
-	info, err := regularEntry(l.dir, staged)
+	info, err := regularEntry(dir, staged)
 	if err != nil {
 		return fmt.Errorf("staged snapshot changed: %w", err)
 	}
@@ -252,16 +268,16 @@ func (l *Locked) publishStagedSnapshot(staged string, source, previous *snapshot
 		return errors.New("staged snapshot changed since it was written")
 	}
 	closed := &snapshotFile{info: info, data: source.data}
-	if err := checkSnapshotUnchanged(l.dir, staged, closed); err != nil {
+	if err := checkSnapshotUnchanged(dir, staged, closed); err != nil {
 		return fmt.Errorf("staged snapshot changed: %w", err)
 	}
-	if err := l.checkLock(); err != nil {
+	if err := check(); err != nil {
 		return err
 	}
-	if err := l.ctx.Err(); err != nil {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := replace(l.dir, staged, stateFile); err != nil {
+	if err := replace(dir, staged, name); err != nil {
 		return err
 	}
 	source.info = info

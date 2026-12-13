@@ -3,8 +3,10 @@ package cli_test
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -125,6 +127,23 @@ func setupClientProject(t *testing.T, scenario string) string {
 		t.Skip("exercises the Linux Podman subprocess path")
 	}
 	dir := setupLogsProject(t, nil, "")
+	var identity [16]byte
+	rand.Read(identity[:])
+	owner := fmt.Sprintf("%x", identity)
+	writeLifecycleFixture(t, dir, ".apc/state.json", fmt.Sprintf(`{"version":1,"project_id":%q}`, owner))
+	t.Setenv("APC_CLIENT_OWNER", owner)
+	t.Setenv("APC_CLIENT_LAUNCH_FILE", clientLaunchFile(t, owner))
+	for _, suffix := range []string{"-client-launches.json", ".lock"} {
+		account, err := user.Current()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := os.Remove(filepath.Join(account.HomeDir, ".apc-lifecycle", owner+suffix)); err != nil && !os.IsNotExist(err) {
+				t.Error(err)
+			}
+		})
+	}
 	path := os.Getenv("PATH")
 	t.Setenv("PATH", path+string(os.PathListSeparator)+"/usr/bin"+string(os.PathListSeparator)+"/bin")
 	t.Setenv("APC_CLIENT_SCENARIO", scenario)
@@ -199,7 +218,26 @@ func clientLaunchRecords(t *testing.T, dir string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(snapshot.Recovery["client_launches"])
+	if len(snapshot.Recovery["client_launches"]) != 0 {
+		t.Fatal("Client command left legacy launch records in the local snapshot")
+	}
+	data, err := os.ReadFile(clientLaunchFile(t, snapshot.ID))
+	if os.IsNotExist(err) || strings.TrimSpace(string(data)) == "{}" {
+		return ""
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func clientLaunchFile(t *testing.T, owner string) string {
+	t.Helper()
+	account, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(account.HomeDir, ".apc-lifecycle", owner+"-client-launches.json")
 }
 
 func readClientFixture(t *testing.T, dir, name string) string {
@@ -219,7 +257,8 @@ pod=$APC_CLIENT_POD
 infra=$APC_CLIENT_INFRA
 cid=$APC_CLIENT_ID
 second=$APC_CLIENT_SECOND
-owner=0123456789abcdef0123456789abcdef
+owner=$APC_CLIENT_OWNER
+service_id=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
 base=log-fixture-tool
 note() { printf '%s\n' "$1" >> calls; }
 bad() { printf 'unexpected fixture invocation: %s\n' "$*" >&2; exit 92; }
@@ -240,7 +279,7 @@ inspect() {
 find_by() {
     field=$1
     value=$2
-    for d in container next incumbent; do
+    for d in container next incumbent infra service; do
         if [ -f "$d/$field" ] && [ "$(cat "$d/$field")" = "$value" ]; then
             printf '%s\n' "$d"
             return
@@ -257,21 +296,47 @@ write_container() {
     printf created > "$1/state"
 }
 case "$*" in
-    'pod inspect -- log-fixture')
-        [ "$scenario" != 'missing pod' ] || exit 125
+    'pod inspect -- log-fixture'|"pod inspect -- $pod")
+        [ "$scenario" != 'missing pod' ] && [ ! -e removed-pod ] || exit 125
+        if [ "$4" = "$pod" ]; then
+            note exact-pod
+            if [ "$scenario" = late-client ]; then printf running > container/state; fi
+            if [ "$scenario" = late-launch-record ]; then
+                printf '{"11111111111111111111111111111111":{"backend":"%s","pod_id":"%s","name":"log-fixture-tool","client":"tool"}}' "$cid" "$pod" > "$APC_CLIENT_LAUNCH_FILE"
+            fi
+            if [ "$scenario" = replaced-final ]; then pod=$second; fi
+        fi
         state=running
         if [ "$scenario" = stopped ] || { [ "$scenario" = 'pod stopped before create' ] && [ -e checked-image ]; }; then
             state=exited
         fi
         if [ "$scenario" = 'pod replaced before create' ] && [ -e checked-image ]; then pod=$second; fi
         [ "$scenario" != unowned ] || owner=invalid
+        [ ! -f infra/state ] || state=$(cat infra/state)
+        if [ "$scenario" = missing-infra ]; then infra=$second; fi
         printf '{"Id":"%s","Name":"log-fixture","InfraContainerID":"%s","Labels":{"managed_by":"apc","apc.project_id":"%s"},"Containers":[{"Id":"%s","State":"%s"}' "$pod" "$infra" "$owner" "$infra" "$state"
-        for d in container next; do
+        for d in container next service; do
             [ ! -f "$d/id" ] || printf ',{"Id":"%s"}' "$(cat "$d/id")"
         done
         printf ']}\n'
         exit 0 ;;
-    'pod exists -- log-fixture') exit 1 ;;
+    'pod exists -- log-fixture'|"pod exists -- $pod") exit 1 ;;
+    "pod restart -- $pod")
+        note pod-restart
+        [ -f infra/state ] && [ -f service/state ] || bad "$@"
+        printf running > infra/state
+        if [ "$scenario" = partial-restart ]; then exit 125; fi
+        printf running > service/state
+        printf '%s\n' "$pod"
+        exit 0 ;;
+    "pod rm --force -- $pod")
+        note pod-rm
+        rm -rf service
+        if [ "$scenario" = partial-remove ]; then exit 125; fi
+        rm -rf container infra
+        touch removed-pod
+        printf '%s\n' "$pod"
+        exit 0 ;;
     'info --format json')
         printf '%s\n' '{"host":{"hostname":"fixture","serviceIsRemote":false,"security":{"rootless":true}},"store":{"graphRoot":"/graph","runRoot":"/run"}}'
         exit 0 ;;
@@ -283,7 +348,16 @@ case "$1:$2" in
             [ "$2" != exists ] || exit 1
             exit 125
         }
-        [ "$2" != inspect ] || inspect "$d"
+        if [ "$2" = inspect ]; then
+            case "$d" in
+                infra) printf '{"Id":"%s","Name":"log-fixture-infra","Pod":"%s","State":{"Status":"%s"}}\n' "$infra" "$pod" "$(cat infra/state)" ;;
+                service)
+                    role=service
+                    if [ "$scenario" = unknown-member ]; then role=alien; fi
+                    printf '{"Id":"%s","Name":"log-fixture-legacy","Pod":"%s","Config":{"Labels":{"managed_by":"apc","apc.project_id":"%s","apc.role":"%s","apc.name":"legacy"}},"State":{"Status":"%s"}}\n' "$service_id" "$pod" "$owner" "$role" "$(cat service/state)" ;;
+                *) inspect "$d" ;;
+            esac
+        fi
         exit 0 ;;
     container:ls)
         case "$7" in
@@ -310,7 +384,7 @@ if [ "$1" = create ]; then
         shift
     done
     [ "$interactive" = yes ] && [ "$#" = 7 ] && [ "$2:$3:$4:$5:$6:$7" = 'example/tool:fixed value:$HOME; *:--help:--:' ] || bad "$@"
-    [ "${#token}" = 32 ] && grep -q "$token" .apc/state.json || bad 'launch was not persisted'
+    [ "${#token}" = 32 ] && grep -q "$token" "$APC_CLIENT_LAUNCH_FILE" || bad 'launch was not persisted'
     [ ! -f late/token ] || [ "$token" != "$(cat late/token)" ] || bad 'launch token was reused'
     [ "$name" = "$base" ] || [ "$name" = "$base-2" ] || bad name "$name"
     if { [ "$scenario" = conflict ] || [ "$scenario" = 'unrelated create failure' ]; } && [ ! -d incumbent ]; then
@@ -345,7 +419,7 @@ if [ "$1:$2" = --remote=false:container ]; then
     case "$op" in
         start)
             [ "$6:$7:$8" = '--attach:--interactive:--sig-proxy=true' ] || bad "$@"
-            grep -q "$id" .apc/state.json || bad 'start was not persisted'
+            grep -q "$id" "$APC_CLIENT_LAUNCH_FILE" || bad 'start was not persisted'
             if [ "$scenario" = 'no exact match' ]; then
                 rm -r -- "$d"
                 write_container incumbent "$second" "$id" none "$pod"

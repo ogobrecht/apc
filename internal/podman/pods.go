@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"strings"
 )
 
 // PodInspection holds the reported identity, membership, and original JSON for one pod.
@@ -58,4 +59,29 @@ func (cli CLI) diagnosePodInspectError(ctx context.Context, name string, inspect
 		return fmt.Errorf("inspect pod %q: %w", name, err)
 	}
 	return inspectErr
+}
+
+// RestartPod restarts the verified pod, including a pod that is stopped.
+func (cli CLI) RestartPod(ctx context.Context, id string) error {
+	return cli.mutatePod(ctx, id, "restart")
+}
+
+// RemovePod stops and removes the verified pod and its members.
+func (cli CLI) RemovePod(ctx context.Context, id string) error {
+	return cli.mutatePod(ctx, id, "rm", "--force")
+}
+
+func (cli CLI) mutatePod(ctx context.Context, id, operation string, options ...string) error {
+	if !IsFullID(id) {
+		return errors.New("could not verify full pod ID")
+	}
+	args := append([]string{"pod", operation}, options...)
+	output, err := cli.runMutation(ctx, "pod "+operation, append(args, "--", id)...)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(string(output)) != id {
+		return fmt.Errorf("podman pod %s did not report the verified pod ID %s", operation, id)
+	}
+	return nil
 }

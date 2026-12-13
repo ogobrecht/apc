@@ -29,10 +29,11 @@ type RemovePodman interface {
 	RemoveContainer(ctx context.Context, target podman.ContainerInspection) error
 }
 
-// LifecycleResult reports the outcome for one selected Service.
+// LifecycleResult reports the outcome for a project pod or selected Service.
 type LifecycleResult struct {
 	Name   string
 	Status string
+	Pod    bool
 }
 
 // StopResult reports the outcome for one selected Service.

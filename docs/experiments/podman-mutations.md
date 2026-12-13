@@ -175,6 +175,6 @@ The pod mutation API offers no membership or running-Client precondition. A back
 
 ### Whole-pod open decisions
 
-- Decide under [#25](https://github.com/ogobrecht/apc/issues/25) how to bind pod assignment and mutation to exact identity and enforce membership and running-Client rules under direct Podman changes. The probe fixes the ordering before mutation. It leaves interleavings within mutation and failure recovery open.
-- Verify whole-pod operations on native Windows under #25. The [native macOS run](#native-macos-pod-targeting-and-membership) already covered pod selection, late members, and Clients started after inspection. The named Service evidence above covers guest-local **container** selectors.
-- Keep [#29](https://github.com/ogobrecht/apc/issues/29) and [#30](https://github.com/ogobrecht/apc/issues/30) blocked by #25 pending those design decisions.
+- The first release requires exclusive lifecycle access. APC rechecks the verified pod, members, and Client launches under its project lifecycle lock before calling Podman with the full pod ID. Consult the [lifecycle contract](../cli-contract.md#lifecycle-rules) for the restrictions on other Podman writers.
+- Investigate a backend operation that can enforce exact identity, membership, and Client state in the presence of direct Podman changes.
+- Verify APC whole-pod operations on native Podman machines. The [native macOS probe](#native-macos-pod-targeting-and-membership) exercised Podman selection, late members, and Clients started after inspection. [Issue #35](https://github.com/ogobrecht/apc/issues/35) is the native Windows release gate.

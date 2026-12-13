@@ -17,6 +17,8 @@ type Lifecycle struct {
 	ID        string
 	published bool
 	configDir string
+	home      string
+	lock      *os.File
 }
 
 // HasIdentity reports whether the project had a published identity on entry.
@@ -50,11 +52,12 @@ func WithLifecycle(ctx context.Context, configDir string, fn func(Lifecycle) err
 
 func withLifecycle(ctx context.Context, home, configDir string, fn func(Lifecycle) error) error {
 	withIdentityLock := func(observedID string) error {
-		lifecycle := Lifecycle{ID: observedID, published: observedID != "", configDir: configDir}
+		lifecycle := Lifecycle{ID: observedID, published: observedID != "", configDir: configDir, home: home}
 		if !lifecycle.published {
 			lifecycle.ID = newID()
 		}
-		return namedLifecycleLock(ctx, home, lifecycle.ID+".lock", func() error {
+		return namedLifecycleLock(ctx, home, lifecycle.ID+".lock", func(file *os.File) error {
+			lifecycle.lock = file
 			current, err := Read(configDir)
 			if err != nil && !errors.Is(err, ErrMissing) {
 				return err
@@ -71,7 +74,7 @@ func withLifecycle(ctx context.Context, home, configDir string, fn func(Lifecycl
 		case errors.Is(err, ErrMissing):
 			// Serialize first starts until there is an ID that can be used
 			// by both the original directory and any copies.
-			err = namedLifecycleLock(ctx, home, "initialize.lock", func() error {
+			err = namedLifecycleLock(ctx, home, "initialize.lock", func(*os.File) error {
 				snapshot, err := Read(configDir)
 				if err != nil && !errors.Is(err, ErrMissing) {
 					return err
@@ -88,23 +91,33 @@ func withLifecycle(ctx context.Context, home, configDir string, fn func(Lifecycl
 	return ctx.Err()
 }
 
-func namedLifecycleLock(ctx context.Context, home, name string, fn func() error) error {
+func namedLifecycleLock(ctx context.Context, home, name string, fn func(*os.File) error) error {
 	file, err := acquireLifecycleLock(ctx, home, name)
 	if err != nil {
 		return fmt.Errorf("acquire lifecycle lock %q: %w", name, err)
 	}
 	defer file.Close()
-	return fn()
+	return fn(file)
 }
 
-func acquireLifecycleLock(ctx context.Context, home, name string) (*os.File, error) {
+func openLifecycleDir(home string, create bool) (*os.Root, *os.Root, error) {
 	parent, err := os.OpenRoot(home)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	defer parent.Close()
-	if err := parent.Mkdir(lifecycleDir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-		return nil, err
+	dir, err := openLifecycleDirEntry(parent, create)
+	if err != nil {
+		parent.Close()
+		return nil, nil, err
+	}
+	return parent, dir, nil
+}
+
+func openLifecycleDirEntry(parent *os.Root, create bool) (*os.Root, error) {
+	if create {
+		if err := parent.Mkdir(lifecycleDir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+			return nil, err
+		}
 	}
 	entry, err := parent.Lstat(lifecycleDir)
 	if err != nil {
@@ -117,10 +130,20 @@ func acquireLifecycleLock(ctx context.Context, home, name string) (*os.File, err
 	if err != nil {
 		return nil, err
 	}
-	defer dir.Close()
 	if err := checkDirectoryEntry(parent, dir, lifecycleDir, entry); err != nil {
+		dir.Close()
 		return nil, err
 	}
+	return dir, nil
+}
+
+func acquireLifecycleLock(ctx context.Context, home, name string) (*os.File, error) {
+	parent, dir, err := openLifecycleDir(home, true)
+	if err != nil {
+		return nil, err
+	}
+	defer parent.Close()
+	defer dir.Close()
 	info, err := regularEntry(dir, name)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
@@ -130,7 +153,7 @@ func acquireLifecycleLock(ctx context.Context, home, name string) (*os.File, err
 		return nil, err
 	}
 	check := func() error {
-		if err := checkDirectoryEntry(parent, dir, lifecycleDir, entry); err != nil {
+		if err := checkDirectoryEntry(parent, dir, lifecycleDir, nil); err != nil {
 			return err
 		}
 		return checkLockFile(dir, name, file, nil)
