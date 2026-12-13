@@ -21,6 +21,34 @@ The leaf had DNS SANs `localhost`, `web`, and `web.localhost`, and IP SANs `127.
 
 Chrome's headless DOM output contained the OpenSSL response and its load log identified the authority errors. Firefox WebDriver BiDi reported the navigation errors and confirmed the expected response text with `acceptInsecureCerts: false`. Every tested browser accepted both specified lifetimes. No lifetime release blocker was observed in these runs.
 
+### macOS SSL policy with a per-process root
+
+On macOS 26.7.3 (25G342), arm64, APC built from `d7be75b` generated the
+P-256 CA and leaf with the specified 9,999-day and 9,998-day lifetimes.
+OpenSSL strict verification passed. The system curl 8.7.1 reached the
+loopback server at `localhost`, `127.0.0.1`, and `web.localhost` with the
+APC root passed using `--cacert`. Its checks rejected the unknown root
+with the default trust configuration and rejected a hostname missing
+from the SANs with the APC root supplied.
+
+A separate probe applied Apple's SSL server policy (`SecPolicyCreateSSL`,
+`SecTrustEvaluateWithError`) with network fetching disabled and the APC
+root supplied through `SecTrustSetAnchorCertificates` and
+`SecTrustSetAnchorCertificatesOnly`. It rejected the 9,998-day leaf for
+`localhost` with OSStatus `-67901` and the detail `Certificate exceeds
+maximum temporal validity period`. A 90-day diagnostic leaf signed by
+the same CA and using the same leaf key and extensions passed for
+`localhost`, `127.0.0.1`, `::1`, and `web.localhost`. The diagnostic leaf
+failed for `wrong.localhost` with the root supplied and failed for
+`localhost` with default roots.
+
+These runs made no trust-store changes. The per-process root test leaves
+the login-keychain path open. Apple's documented lifetime exception
+applies to user- and administrator-added roots. Repeat with the public
+root trusted for SSL in a disposable macOS user's login keychain and
+record the actual Safari and other browser results before selecting the
+macOS installer path. [Apple TLS lifetime policy](https://support.apple.com/en-us/102028)
+
 ## Proposed installation scope
 
 | Platform | Proposed mechanism and scope | Tools and privileges |
