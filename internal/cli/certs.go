@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"errors"
 	"fmt"
 
 	"github.com/ogobrecht/apc/internal/certs"
@@ -18,27 +17,30 @@ func newCertsCommand(loadProject func(*cobra.Command) (*config.Project, error)) 
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if install {
-				return errors.New("certificate trust installation (--install) is not implemented yet")
-			}
 			project, err := loadProject(cmd)
 			if err != nil {
 				return err
 			}
 			changed := false
-			if err := service.GenerateCertificates(cmd.Context(), project, func(event certs.Event) {
+			return service.MaintainCertificates(cmd.Context(), project, install, func(event certs.Event) {
 				changed = true
 				printCertificateEvent(cmd, event)
-			}); err != nil {
-				return fmt.Errorf("generate project certificates: %w", err)
-			}
-			if !changed {
-				fmt.Fprintln(cmd.OutOrStdout(), "Project certificates are up to date.")
-			}
-			return nil
+			}, func() {
+				if !changed {
+					fmt.Fprintln(cmd.OutOrStdout(), "Project certificates are up to date.")
+				}
+			}, func(result certs.TrustResult) {
+				if result.Err != nil {
+					cmd.PrintErrf("Failed %s (%s): %v\n", result.Store, result.Scope, result.Err)
+				} else if result.Skip != "" {
+					fmt.Fprintf(cmd.OutOrStdout(), "Skipped %s: %s (%s)\n", result.Store, result.Skip, result.Scope)
+				} else {
+					fmt.Fprintf(cmd.OutOrStdout(), "Installed %s (%s): %s\n", result.Store, result.Scope, result.Identity)
+				}
+			})
 		},
 	}
-	cmd.Flags().BoolVar(&install, "install", false, "Install the project CA in trust stores (planned)")
+	cmd.Flags().BoolVar(&install, "install", false, "Install the project CA in current-user trust stores")
 	return cmd
 }
 

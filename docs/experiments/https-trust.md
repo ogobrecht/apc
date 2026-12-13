@@ -242,12 +242,34 @@ For the native macOS and Windows probes, use the candidate commands above in the
 
 Close the browser again. In the disposable NSS database, delete the root with `certutil -d "sql:$db" -D -n 'APC issue 38'`. On macOS, remove the user trust setting with `security remove-trusted-cert root-ca.crt` and delete the matching certificate from the login keychain by fingerprint. On Windows, remove the matching current-user store entry with `certutil.exe -user -delstore Root <thumbprint>` using its Windows certificate thumbprint. Confirm the test root is gone and the browser rejects the page again. Stop the HTTPS server and discard the temporary profiles, project, and keys or revert the VM snapshot.
 
+## Issue #40 installer verification
+
+On Debian 12 arm64, APC started a rootless Podman 6.2.1 Nginx Service
+mounting the README demo's generated 90-day leaf and key. The sandbox
+lacked `/dev/net/tun` and subordinate ID mappings. The run used an
+isolated VFS store, host networking, and an Nginx worker bound to
+`127.0.0.1:28443` using the single mapped user. The README demo uses
+normal Podman port publishing.
+
+Headless Chrome 159.0.8154.58 and Firefox 162.0 (WebDriver with
+`acceptInsecureCerts: false`) rejected the root before installation.
+Running `apc certs --install` installed the same public root in Chrome's
+shared NSS database and the registered Firefox profile. The run passed
+with the Firefox profile registered in either the legacy or XDG layout. A repeat command
+succeeded, and the NSS listings showed one root with the expected SHA-256
+fingerprint and `C,,` trust flags in each store. Both browsers loaded
+the expected `APC HTTPS` response at `https://127.0.0.1:28443/`,
+`https://localhost:28443/`, and `https://web.localhost:28443/`.
+Both browsers rejected all three URLs after the root was removed from
+the disposable databases. A separate curl check passed using the
+public CA explicitly. No regular user or system trust store was modified.
+
 ## Remaining native checks
 
 | Platform | Pending browser combinations and evidence |
 | --- | --- |
-| Linux | Repeat the browser checks with the APC-issued 90-day leaf. Physical x86-64, Wayland desktop sessions, and other distributions were outside the test matrix. |
-| macOS | Verify login-keychain SSL trust with the APC-issued 90-day leaf in Chrome, Edge, and Firefox. Check authorization prompt behavior and verify Firefox OS-root integration and behavior when disabled. |
-| Windows | Deferred until a native host is available. Verify Current User Root trust, prompts and policy restrictions with a standard account in Chrome, Edge, and Firefox. For Firefox, check OS-root integration and document behavior when disabled. |
+| Linux | Repeat the end-to-end installer check in Edge with the 90-day leaf. Physical x86-64, Wayland desktop sessions, and other distributions were outside the test matrix. |
+| macOS | Run the APC installer on a native host. Safari accepted the APC-issued 90-day leaf with the equivalent manual login-keychain command. Check authorization prompts and verify Chrome, Edge, and Firefox, including Firefox with OS-root integration disabled. |
+| Windows | Deferred until a native host is available. Run the APC installer and verify Current User Root trust, prompts, and policy restrictions with a standard account in Chrome, Edge, and Firefox. For Firefox, verify behavior with OS-root integration disabled. |
 
 Missing native evidence is tracked in the [implementation open decisions](../implementation.md#open-decisions).

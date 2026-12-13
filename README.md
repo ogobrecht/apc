@@ -58,8 +58,13 @@ with 30 days or less remaining. It also refreshes invalid or missing leaf files
 and reissues leaves when their SANs or output paths change. On upgrade, the
 command replaces older long-lived leaves using the existing project CA.
 Rerun the command after an interruption. APC reports file changes and identifies
-affected Services that may need a reload or restart if running. Trust-store
-installation is pending.
+affected Services that may need a reload or restart if running.
+
+Run `apc certs --install` to install the public project CA in supported
+current-user trust stores after generation. APC reports each store and any
+failures. Rerun after installing a browser or launching it to initialize its
+profile. On Linux, install the NSS `certutil` tool for supported browsers.
+See [trust installation and recovery](docs/implementation.md#trust-installation-and-recovery).
 
 This example gives Nginx access to the leaf files in `tls/` and keeps the CA
 material in `certificates/` on the host.
@@ -72,9 +77,10 @@ name = "localdemo"
 
 [services.web]
 image = "docker.io/library/nginx:alpine"
-ports = ["8443:8443"]
+ports = ["127.0.0.1:8443:8443"]
 volumes = [
-  "./tls:/tls:ro",
+  "./tls/web.crt:/tls/web.crt:ro",
+  "./tls/web.key:/tls/web.key:ro",
   "./nginx.conf:/etc/nginx/conf.d/default.conf:ro",
 ]
 
@@ -84,8 +90,7 @@ cert_path = "tls/web.crt"
 key_path = "tls/web.key"
 ```
 
-Save this as `nginx.conf` beside `apc.toml`, then run `apc certs` and
-`apc start`.
+Save this as `nginx.conf` beside `apc.toml`.
 
 ```nginx
 server {
@@ -95,6 +100,13 @@ server {
     location / { return 200 "APC HTTPS\n"; }
 }
 ```
+
+Run `apc certs --install` followed by `apc start`. Restart the browser
+after installing trust, then open `https://127.0.0.1:8443/` in a browser
+whose store APC updated. The URL matches a generated IP SAN and the page
+displays `APC HTTPS` over a trusted connection. On Linux, a client that
+uses the system store can check the same Service with
+`curl --fail --cacert certificates/root-ca.crt https://127.0.0.1:8443/`.
 
 Ignore `certificates/` and any custom private-key outputs in version control.
 See the [certificate requirements and CA recovery steps](docs/implementation.md#certificates).

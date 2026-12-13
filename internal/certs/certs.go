@@ -4,6 +4,7 @@ package certs
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -84,13 +85,14 @@ func (w *workflow) emit(kind EventKind, service, path string) {
 	}
 }
 
-// Maintain creates or refreshes certificates under the project state lock.
-func Maintain(ctx context.Context, dir string, leaves []Leaf, report func(Event)) error {
+// Maintain creates or refreshes certificates under the project state lock and returns the verified public root.
+func Maintain(ctx context.Context, dir string, leaves []Leaf, report func(Event)) (*x509.Certificate, error) {
 	root := paths{
 		filepath.Join(dir, "certificates", "root-ca.crt"),
 		filepath.Join(dir, "certificates", "root-ca.key"),
 	}
-	return projectstate.WithLock(ctx, dir, func(lock *projectstate.Locked) error {
+	var rootCertificate *x509.Certificate
+	err := projectstate.WithLock(ctx, dir, func(lock *projectstate.Locked) error {
 		snapshot, err := lock.Read()
 		if err != nil && !errors.Is(err, projectstate.ErrMissing) {
 			return err
@@ -99,54 +101,59 @@ func Maintain(ctx context.Context, dir string, leaves []Leaf, report func(Event)
 			ctx: ctx, lock: lock, records: snapshot.Records, root: root,
 			now: time.Now().UTC().Truncate(time.Second), report: report,
 		}
-		return w.maintain(dir, leaves)
+		rootCertificate, err = w.maintain(dir, leaves)
+		return err
 	})
+	if err != nil {
+		return nil, err
+	}
+	return rootCertificate, nil
 }
 
-func (w *workflow) maintain(dir string, leaves []Leaf) error {
+func (w *workflow) maintain(dir string, leaves []Leaf) (*x509.Certificate, error) {
 	pending, err := w.loadRecords()
 	if err != nil {
-		return fmt.Errorf("read certificate records in %q: %w", filepath.Join(dir, ".apc", "state.json"), err)
+		return nil, fmt.Errorf("read certificate records in %q: %w", filepath.Join(dir, ".apc", "state.json"), err)
 	}
 	if pending != nil && pending.Service == "" {
 		if err := w.finish(*pending, material{}); err != nil {
-			return caError(err)
+			return nil, caError(err)
 		}
 	}
 
 	root, err := w.observe(w.root)
 	if err != nil {
-		return caError(err)
+		return nil, caError(err)
 	}
 	ca, err := w.authority(root)
 	if err != nil {
-		return caError(err)
+		return nil, caError(err)
 	}
 	if pending != nil && pending.Service != "" {
 		if ca.cert == nil {
-			return caError(errors.New("the project CA is missing during leaf recovery"))
+			return nil, caError(errors.New("the project CA is missing during leaf recovery"))
 		}
 		if err := w.finish(*pending, ca); err != nil {
-			return fmt.Errorf("resume certificate publication for Service %q: %w", pending.Service, err)
+			return nil, fmt.Errorf("resume certificate publication for Service %q: %w", pending.Service, err)
 		}
 	}
 
 	plans, err := w.preflightLeaves(leaves)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if ca.cert == nil {
 		snapshot, err := w.lock.Initialize()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		w.records = snapshot.Records
 		data, err := issue(w.now, "APC project CA", nil, nil, material{})
 		if err != nil {
-			return caError(err)
+			return nil, caError(err)
 		}
 		if err := w.publish(root, "", data, material{}); err != nil {
-			return caError(err)
+			return nil, caError(err)
 		}
 		ca = parsePair(data[certRole], data[keyRole])
 	}
@@ -158,13 +165,13 @@ func (w *workflow) maintain(dir string, leaves []Leaf) error {
 		}
 		data, err := issue(w.now, leaf.Service, dns, ips, ca)
 		if err != nil {
-			return fmt.Errorf("issue certificate for Service %q: %w", leaf.Service, err)
+			return nil, fmt.Errorf("issue certificate for Service %q: %w", leaf.Service, err)
 		}
 		if err := w.publish(p, leaf.Service, data, ca); err != nil {
-			return fmt.Errorf("publish certificates for Service %q: %w", leaf.Service, err)
+			return nil, fmt.Errorf("publish certificates for Service %q: %w", leaf.Service, err)
 		}
 	}
-	return nil
+	return ca.cert, nil
 }
 
 // preflightLeaves checks all configured outputs before issuing any new pairs.

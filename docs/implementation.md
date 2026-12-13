@@ -216,7 +216,7 @@ A rootless Linux smoke test with Podman 6.2.1 pulled a local OCI image and extra
 ## Certificates
 
 - Use one project/pod root CA and one signed leaf certificate for each service explicitly listed in `[certificates]`, with SANs for `localhost`, `127.0.0.1`, `::1`, the service name, and configured SANs. An omitted certificates section requests no leaf certificates.
-- `apc certs` creates the project CA even when no leaf certificates are configured. Trust installation via `apc certs --install` is planned.
+- `apc certs` creates the project CA even when no leaf certificates are configured.
 - If existing CA certificate and key material is incomplete, mismatched, or invalid, fail with an explanation. The [manual recovery procedure](#manual-ca-recovery) covers deliberate replacement.
 - Record prior CA generation in local state. If both CA files are missing but a prior CA is recorded, fail instead of creating a replacement. Generate an initial CA only when neither file exists and no prior CA is recorded.
 - Regenerate a configured leaf using the valid existing CA if its certificate or key is missing, expired, mismatched, or invalid, provided its outputs are safe to overwrite. On `apc certs`, also renew a leaf with 30 days or less remaining and replace a leaf whose original validity period differs from the current 90-day policy. Warn before replacing existing files. Refuse output paths that collide with the CA, another leaf, or unrelated project files.
@@ -230,10 +230,10 @@ A rootless Linux smoke test with Podman 6.2.1 pulled a local OCI image and extra
 - A certificate definition may set `cert_path` and `key_path` to choose the leaf certificate and private-key output paths. Resolve relative paths against the config directory. When omitted, use `certificates/leaf-<service>.crt` and `certificates/leaf-<service>.key` under the config directory. Path resolution and defaults apply at runtime; `apc.json` preserves only the configured values as written.
 - Use restrictive key permissions (for example `0600`); never log or commit private keys, and never copy keys into container images.
 - Regenerate leaf certificates if desired SANs change.
-- `apc certs` first creates missing certificates and recreates leaf certificates when their configured SANs change. The planned `--install` flag will install the root CA into required system and browser trust stores only after certificate generation succeeds. If generation fails, do not attempt installation; clearly report whether generation or installation failed.
+- `apc certs` first creates missing certificates and recreates leaf certificates when their configured SANs change. The `--install` flag installs the verified public root CA into supported current-user trust stores only after certificate generation succeeds. If generation fails, do not attempt installation; clearly report whether generation or installation failed.
 - Follow the mkcert design for platform trust-store integration, using Go standard-library crypto primitives where possible.
 - The first release targets warning-free HTTPS in current Safari, Chrome, Edge, and Firefox on their supported desktop platforms when the CA is installed in the relevant trust stores, the service serves the generated certificate, and the URL matches its SANs. Test trust-store installation and browser acceptance for supported combinations. Clearly report any required browser trust store that cannot be configured; do not claim its installation succeeded.
-- If a supported browser rejects the specified long-lived certificates, treat that conflict as an unresolved release blocker; do not silently shorten their lifetime.
+- If a supported browser rejects the specified certificate lifetimes, track it as a release blocker.
 - Configure certificate mounts and service-specific HTTPS through the project configuration and service image. Do not guess how an image enables HTTPS. Document an example mounting the generated files and configuring a service to use them.
 - Report leaf files created or changed and remind the user that affected running services may need a reload or restart. Do not automatically restart services.
 - Limit the initial installer to current-user trust. Report each store and scope. If any required store cannot be resolved or updated, report each result and exit with failure while leaving successful installations in place. Provide recovery guidance.
@@ -251,6 +251,45 @@ The remaining native browser checks are part of verification and can proceed
 alongside implementation. Windows testing is deferred until a native host is
 available. The Windows lifecycle release gates [#33](https://github.com/ogobrecht/apc/issues/33)
 and [#35](https://github.com/ogobrecht/apc/issues/35) remain in effect.
+
+### Trust installation and recovery
+
+APC passes a temporary copy of the validated public certificate to the
+platform trust tool. On Linux it uses the NSS `certutil` tool for Chrome and
+Edge's initialized shared database and for initialized Firefox profiles
+listed in `profiles.ini` under `~/.mozilla/firefox` or
+`${XDG_CONFIG_HOME:-$HOME/.config}/mozilla/firefox`. It selects the legacy
+shared database when initialized, otherwise uses `$XDG_DATA_HOME/pki/nssdb` (default
+`~/.local/share/pki/nssdb`). Linux system TLS clients can use an explicit
+CA bundle, for example `curl --cacert certificates/root-ca.crt`.
+
+On macOS APC uses the built-in `security` tool and the current user's login
+keychain. On Windows it uses Windows `certutil.exe` and Current User Root.
+OS trust updates can require user authorization or be restricted by
+policy. For Firefox on these platforms, APC checks installed policy and
+registered profile preferences for OS-root integration. Check
+`about:policies` and the selected profile's settings if Firefox still
+rejects the certificate.
+
+Close the browser before retrying an NSS database update. Resolve the
+reported errors (such as a missing tool, locked database, authorization,
+or disabled Firefox integration) and rerun `apc certs --install`.
+Successful imports remain in place. If APC skipped a browser or profile,
+install the browser and launch the profile once before rerunning. Restart
+browsers after trust changes.
+
+To remove trust, use the public root certificate to identify the exact
+entry in each reported store. The Linux nickname is `APC project CA`
+followed by the certificate's SHA-256 fingerprint as printed by APC.
+Inspect the entry with `certutil -d "sql:$store" -L -n "$nickname" -a`, compare
+its fingerprint with the project root, and remove it with
+`certutil -d "sql:$store" -D -n "$nickname"`. On macOS, use Keychain Access to
+remove the matching entry and its user trust setting from the login
+keychain, or follow the [native probe cleanup](experiments/https-trust.md#reproduce-and-clean-up).
+On Windows, use `certmgr.msc` to identify and remove the matching certificate
+from Current User Trusted Root Certification Authorities. Keep
+`root-ca.crt` available when retiring the trust entry. APC's
+[manual CA recovery](#manual-ca-recovery) covers replacing the project CA.
 
 ### Certificate publication and retry
 
@@ -277,7 +316,7 @@ exited and the state record confirms they are unreferenced.
 If a leaf path changes, APC issues a matched pair at the configured paths
 and reports retired paths. A file at a path still in use by the pair can be
 refreshed. Warnings precede replacements, and APC reports when a running
-Service may need a reload or restart. Trust installation is pending.
+Service may need a reload or restart.
 
 ### Manual CA recovery
 
@@ -502,11 +541,11 @@ and [Lip Gloss release notes](https://github.com/charmbracelet/lipgloss/releases
   and Windows. On Windows, verify the protected private-key ACL and same-volume
   replacements on NTFS and supported Podman machine shares. Repeat the
   path-alias and ownership conflict checks on each platform.
-- Complete the [remaining native HTTPS checks](experiments/https-trust.md#remaining-native-checks)
-  for Chrome, Edge, and Firefox on macOS and, when a native host is available,
-  Windows. Verify the installer and the APC-issued certificates in the
-  agreed current-user stores. Treat rejection of the specified lifetimes by
-  a supported browser as a release blocker.
+- Complete the [remaining native HTTPS checks](experiments/https-trust.md#remaining-native-checks).
+  Verify the installer in the agreed current-user stores on native macOS
+  and Windows, and repeat the Linux Edge check with the APC-issued 90-day
+  leaf. Treat rejection of the specified lifetimes by a supported browser
+  as a release blocker.
 - Runtime baseline. The [machine setup and bind-mount probe](experiments/podman-machine-mounts.md) verifies config-relative directory and file binds with spaces and missing-source rejection on rootless Linux Podman 4.3.1 and 6.2.1 through local and remote CLIs. The 6.2.1 service returned the same error for hidden paths as for a missing source. Regular binds and a relative symlink worked under the alternate guest parent. An absolute symlink still pointing into the hidden parent failed.
   - On Apple Silicon macOS, the probe verified an existing running `applehv` machine using the selected rootless connection (client 6.2.1 and server 5.4.2). The connection matched the machine's SSH user and port. With `/Users` shared at the same path via virtiofs, SSH and both native and explicit guest binds returned the markers, including through relative and absolute symlinks. Both bind sets rejected the missing source.
   - Verify fresh initialization and startup, rootful mode, custom and unshared paths, macOS `libkrun`, and `applehv` on Intel. The native Windows WSL 2 and Hyper-V probes are deferred under issue #9's exception. Verify Windows drive path translation and repeat the Hyper-V share check from a fresh shell after closing the initialization console. For each run, record the provider, startup outcome, client and server versions, guest mount target and filesystem type, SSH and bind reads, and source-specific missing-path diagnostics.

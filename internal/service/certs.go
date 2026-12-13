@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"slices"
 
@@ -9,8 +10,8 @@ import (
 	"github.com/ogobrecht/apc/internal/config"
 )
 
-// GenerateCertificates maintains project certificates independently of Podman.
-func GenerateCertificates(ctx context.Context, project *config.Project, report func(certs.Event)) error {
+// MaintainCertificates generates project certificates and optionally installs the verified CA.
+func MaintainCertificates(ctx context.Context, project *config.Project, install bool, report func(certs.Event), generated func(), trustReport func(certs.TrustResult)) error {
 	leaves := make([]certs.Leaf, 0, len(project.Certificates))
 	for _, name := range slices.Sorted(maps.Keys(project.Certificates)) {
 		definition := project.Certificates[name]
@@ -21,5 +22,17 @@ func GenerateCertificates(ctx context.Context, project *config.Project, report f
 			SANs:    definition.SAN,
 		})
 	}
-	return certs.Maintain(ctx, project.Directory, leaves, report)
+	root, err := certs.Maintain(ctx, project.Directory, leaves, report)
+	if err != nil {
+		return fmt.Errorf("generate project certificates: %w", err)
+	}
+	if generated != nil {
+		generated()
+	}
+	if install {
+		if err := certs.InstallTrust(ctx, root, trustReport); err != nil {
+			return fmt.Errorf("install project CA: %w", err)
+		}
+	}
+	return nil
 }
