@@ -13,6 +13,7 @@ import (
 type PodInspection struct {
 	ID               string            `json:"Id"`
 	Name             string            `json:"Name"`
+	State            string            `json:"State"`
 	Labels           map[string]string `json:"Labels"`
 	InfraContainerID string            `json:"InfraContainerID"`
 	Containers       []PodContainer    `json:"Containers"`

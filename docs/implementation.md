@@ -374,10 +374,39 @@ the attached CLI can exit while the Client remains running.
 
 ## TUI
 
-- Dashboard for the configured pod and service state; show containers, images, ports, certificates, downloads, and custom commands.
-- Support refresh, filtering, selection, and help. Suggested keys: `q`/`Ctrl+C` quit, `r` refresh, `?` help, arrows or `j`/`k` navigate, `Enter` inspect selected service.
-- Keep UI responsive: run Podman/download work asynchronously with Bubble Tea commands. Show loading, empty, error, and stale-data states.
-- Read through the shared service layer; do not call `internal/podman` directly.
+- The Service view shows the configured pod and all configured Services in name
+  order. Confirmed absence appears as `missing`. The detail view shows the
+  original verified container inspection as scrollable JSON.
+- The shared service layer uses the same pod ownership and Service membership
+  checks as `apc inspect`. Bubble Tea commands perform the queries asynchronously.
+  The view shows loading and errors, and marks the last successful result as
+  stale while refreshing or when the refresh fails.
+- The project is loaded on entry, including the usual `apc.json` export.
+  Refresh rechecks Podman state. Reopen the dashboard to load TOML changes.
+- Filtering and views for images, ports, certificates, downloads, and custom
+  commands are planned.
+
+### Dashboard demo
+
+Copy the [two-Service example](experiments/testdata/two-service/) to a fresh
+directory and open two terminals in that directory.
+
+1. Run `apc dashboard` in the first terminal. The pod, `reader`, and `web`
+   show as missing.
+2. Run `apc start web` in the second terminal. Press `r` in the dashboard.
+   The pod and `web` now have live status, and `reader` still shows as missing.
+3. Use the arrows or `j`/`k` to select `web`, press `Enter` to inspect its JSON,
+   then press `Esc` and `?` to see the key bindings.
+4. Run `apc stop web` in the second terminal and press `r` in the dashboard
+   to see the container's stopped state. Press `q` or `Ctrl+C` to quit.
+
+The Linux arm64 terminal check used live Podman 4.3.1 for the missing pod and
+a Podman fixture for mixed Service states, inspection, and refresh. The
+[maintainer-approved stack](https://github.com/ogobrecht/apc/issues/37) uses
+Bubble Tea v2, the Bubbles viewport, and Lip Gloss v2. See the upstream
+[Bubble Tea release notes](https://github.com/charmbracelet/bubbletea/releases),
+[Bubbles compatibility guide](https://github.com/charmbracelet/bubbles/blob/main/UPGRADE_GUIDE_V2.md),
+and [Lip Gloss release notes](https://github.com/charmbracelet/lipgloss/releases).
 
 ## Tests and documentation
 
@@ -394,6 +423,9 @@ the attached CLI can exit while the Client remains running.
 
 ## Open decisions
 
+- Verify the dashboard demo on native macOS and Windows with Podman machines.
+  Check keyboard input, scrolling, terminal resize and restoration, and quit
+  while a query is in flight.
 - Verify host custom commands on native macOS and Windows. Repeat the
   config-relative working directory, literal arguments, redirected streams, and
   exit-status checks from the [Linux demo](experiments/host-custom-command.md)

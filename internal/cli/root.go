@@ -56,6 +56,7 @@ func NewRootCommand(version string) *cobra.Command {
 	root.AddCommand(
 		validate,
 		newInspectCommand(loadProject, backend),
+		newDashboardCommand(loadProject, backend),
 		newLogsCommand(loadProject, backend),
 		newPullCommand(loadProject, backend),
 		newCertsCommand(loadProject),

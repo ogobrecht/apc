@@ -142,6 +142,14 @@ least one Service can be inspected and no inspection fails. A named selection
 requires every selected container to exist. Use `apc inspect --pod` to print
 the verified pod's inspection as a JSON object.
 
+Run `apc dashboard` in a terminal to see the configured pod and every
+configured Service, including missing containers. Use the arrow keys or
+`j`/`k` to select a Service, `Enter` to open its verified Podman inspection,
+and `Esc` to return to the list. Press `r` to refresh live state, `?` for help,
+and `q` or `Ctrl+C` to quit. The dashboard keeps the last successful view
+visible and marks it as stale if a refresh fails.
+See the [short dashboard demo](docs/implementation.md#dashboard-demo).
+
 Run `apc logs` to read logs from all configured Service containers, or use
 `apc logs web db` to select Services. Use `apc logs -f web` or
 `apc logs --follow web` to keep streaming until the stream ends or you press

@@ -17,7 +17,7 @@ func TestRootCommand(t *testing.T) {
 	const custom = project + "[commands.greet]\ncommand = ['echo', 'hello']\n"
 	const customHeading = "Configured Commands:"
 	const customHelpError = "Cannot list configured custom commands:"
-	builtInHelp := []string{"Usage:", "apc [flags]", "Available Commands:", "  completion ", "  help ", "  validate ", "--config", "--version"}
+	builtInHelp := []string{"Usage:", "apc [flags]", "Available Commands:", "  completion ", "  dashboard ", "  help ", "  validate ", "--config", "--version"}
 	tests := []struct {
 		name            string
 		args            []string
@@ -81,6 +81,12 @@ func TestRootCommand(t *testing.T) {
 			files:        map[string]string{"apc.toml": project},
 			wantExport:   "apc.json",
 			wantRootHelp: true,
+		},
+		{
+			name:       "dashboard help bypasses configuration",
+			args:       []string{"dashboard", "--help"},
+			files:      map[string]string{"apc.toml": "[unterminated"},
+			wantOutput: []string{"apc dashboard", "--config"},
 		},
 		{
 			name:         "discovery failure",
