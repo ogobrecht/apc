@@ -25,28 +25,32 @@ Chrome's headless DOM output contained the OpenSSL response and its load log ide
 
 The December 13, 2026 follow-up used Debian 12.15 (bookworm) and non-headless X11 browser windows under Xvfb and Openbox. Edge ran as an unprivileged user in a disposable QEMU x86-64 guest emulated on arm64. Chrome and Firefox ran in the arm64 container with fresh homes and profiles. Each environment used OpenSSL 3.0.22, Debian's NSS tools (`libnss3-tools` `2:3.87.1-1+deb12u4`), and the [fixture](#reproduce-and-clean-up) from #38, regenerated with APC built from `6a63032`. OpenSSL confirmed the P-256 profiles, 9,999-day CA and 9,998-day leaf, SANs, and strict TLS server verification.
 
-The tests navigated to `https://localhost:8443/`, `https://127.0.0.1:8443/`, and `https://web.localhost:8443/`. Each browser was restarted between trust changes. Only the public root was imported, with NSS trust flags `C,,`. The probe checked that the imported certificate matched the generated root.
+The tests used `https://localhost:8443/`, `https://127.0.0.1:8443/`, and `https://web.localhost:8443/`. Each browser was restarted after each trust-store change. The probe imported the public root certificate with NSS trust flags `C,,` and verified its SHA-256 fingerprint against the generated root. Each result in the table applies to all three URLs.
 
 | Browser and package | Architecture | Effective store and scope | Before import and after removal | With APC CA trusted |
 | --- | --- | --- | --- | --- |
-| Microsoft Edge Stable 159.0.4402.55 (Microsoft DEB `159.0.4402.55-1`) | x86-64 (emulated) | Current-user NSS Shared DB | `ERR_CERT_AUTHORITY_INVALID` on all three URLs | Secure TLS 1.3 and expected page on all three URLs. |
-| Google Chrome Stable 159.0.8154.58 (Google DEB `159.0.8154.58-1`) | arm64 | Current-user NSS Shared DB | `ERR_CERT_AUTHORITY_INVALID` on all three URLs | Secure TLS 1.3 and expected page on all three URLs. |
-| Mozilla Firefox 162.0 (Mozilla stable tarball) | arm64 | NSS SQL DB in the selected Firefox profile | `SEC_ERROR_UNKNOWN_ISSUER` on all three URLs | Valid navigation and expected page on all three URLs. |
-| Firefox ESR 153.9.0 (Debian DEB `153.9.0esr-1~deb12u1`) | arm64 | NSS SQL DB in the selected Firefox profile | `SEC_ERROR_UNKNOWN_ISSUER` on all three URLs | Valid navigation and expected page on all three URLs. |
+| Microsoft Edge Stable 159.0.4402.55 (Microsoft DEB `159.0.4402.55-1`) | x86-64 (emulated) | Current-user NSS Shared DB | `ERR_CERT_AUTHORITY_INVALID` | Secure TLS 1.3 and expected page |
+| Google Chrome Stable 159.0.8154.58 (Google DEB `159.0.8154.58-1`) | arm64 | Current-user NSS Shared DB | `ERR_CERT_AUTHORITY_INVALID` | Secure TLS 1.3 and expected page |
+| Mozilla Firefox 162.0 (Mozilla stable tarball) | arm64 | NSS SQL DB in the selected Firefox profile | `SEC_ERROR_UNKNOWN_ISSUER` | Valid navigation and expected page |
+| Firefox ESR 153.9.0 (Debian DEB `153.9.0esr-1~deb12u1`) | arm64 | NSS SQL DB in the selected Firefox profile | `SEC_ERROR_UNKNOWN_ISSUER` | Valid navigation and expected page |
 
 DevTools Protocol in Edge and Chrome reported the navigation error before trust and after removal. With trust, the visible security state was `secure` and the reported leaf SHA-256 fingerprint matched APC's leaf. For Firefox, WebDriver BiDi used `acceptInsecureCerts: false`, verified successful navigation, and checked the exact URL, the OpenSSL page marker, and `isSecureContext`. All tested browsers accepted the specified lifetimes with the APC root trusted.
 
-| Root location and database state | Edge Stable | Chrome Stable |
-| --- | --- | --- |
-| Root only in `~/.local/share/pki/nssdb`, legacy path absent | Accepted | Accepted |
-| Root only in `~/.local/share/pki/nssdb`, empty legacy DB present | Rejected | Rejected |
-| Root only in `~/.pki/nssdb`, both databases present | Accepted | Accepted |
+Edge and Chrome initialized the NSS Shared DB at `~/.local/share/pki/nssdb` on first launch in a clean home. With a custom `XDG_DATA_HOME`, both initialized and read `$XDG_DATA_HOME/pki/nssdb`. Both browsers preferred an initialized legacy database at `~/.pki/nssdb`, even when it lacked the APC root.
 
-Edge and Chrome initialized the current path on first launch in a clean home. In fresh homes with a custom `XDG_DATA_HOME`, both initialized and read `$XDG_DATA_HOME/pki/nssdb`. An initialized legacy database took precedence even when it lacked the root. Both Firefox builds rejected the page when the root was trusted in both shared paths and the selected Firefox profile lacked the root. A current-user import into the effective shared database or the selected Firefox profile was sufficient for each tested package.
+| Root location and database state | Edge and Chrome |
+| --- | --- |
+| Root only in `~/.local/share/pki/nssdb`, legacy path absent | Accepted |
+| Root only in `~/.local/share/pki/nssdb`, empty legacy database present | Rejected |
+| Root only in `~/.pki/nssdb`, both databases present | Accepted |
+
+Both Firefox builds rejected the page when both shared databases trusted the root and the selected profile lacked it.
 
 #### Reproduce the Linux store checks
 
-Start the APC fixture below. In a separate shell, set `probe` to the fixture directory and run `xvfb-run -a -s '-screen 0 1280x900x24' env probe="$probe" bash`. Start `openbox --sm-disable &` in that shell. An existing X11 desktop session can also supply the display and display authorization. Follow the commands below for each package in a fresh home, and run `launch_browser` again after each trust-store change.
+Start the [APC fixture](#reproduce-and-clean-up) and leave its OpenSSL server running. In a separate shell, set `probe` to the fixture directory and run `xvfb-run -a -s '-screen 0 1280x900x24' env probe="$probe" bash`. Start Openbox in that shell with `openbox --sm-disable &`. An existing X11 desktop session can also supply the display and display authorization.
+
+Run the following setup in a fresh home for each browser package. For Firefox, use the executable for the build you are testing.
 
 ```sh
 browser=chrome  # chrome, edge, or firefox
@@ -62,27 +66,52 @@ unset MOZ_HEADLESS
 
 launch_browser() {
     case "$browser" in
-        chrome) google-chrome-stable --ozone-platform=x11 --user-data-dir="$HOME/profile" --no-first-run ;;
-        edge)   microsoft-edge-stable --ozone-platform=x11 --user-data-dir="$HOME/profile" --no-first-run ;;
-        firefox) firefox --no-remote --profile "$HOME/profile" ;;
+        chrome)
+            google-chrome-stable --ozone-platform=x11 --user-data-dir="$HOME/profile" --no-first-run
+            ;;
+        edge)
+            microsoft-edge-stable --ozone-platform=x11 --user-data-dir="$HOME/profile" --no-first-run
+            ;;
+        firefox)
+            firefox --no-remote --profile "$HOME/profile"
+            ;;
     esac
 }
 launch_browser
 ```
 
-Open each of the three URLs listed above. In trusted runs, check the OpenSSL response and the connection security indicator. In untrusted runs, record the certificate error without accepting an exception. With the browser closed, use the commands below to initialize a database, import the root, compare its fingerprint, and remove it after the relevant stage. Set `db` to `$XDG_DATA_HOME/pki/nssdb` or `$HOME/.pki/nssdb` for the shared-store cases and to `$HOME/profile` for the Firefox profile case.
+At each stage, open all three URLs. Check the OpenSSL response and the connection security indicator when the page loads. If the browser rejects the certificate, record the error without accepting an exception. Close the browser before changing a database, then rerun `launch_browser`.
+
+Set `db` to the database for the current stage. The shared database paths are `$XDG_DATA_HOME/pki/nssdb` and `$HOME/.pki/nssdb`. Use `$HOME/profile` for the Firefox profile. To initialize an empty database, run just these commands.
 
 ```sh
 mkdir -p "$db"
 test -f "$db/cert9.db" || certutil -d "sql:$db" -N --empty-password
+```
+
+To add trust, import the root and compare the two fingerprints.
+
+```sh
 certutil -d "sql:$db" -A -t 'C,,' -n 'APC issue 41' -i "$probe/certificates/root-ca.crt"
 certutil -d "sql:$db" -L -n 'APC issue 41' -a | openssl x509 -noout -fingerprint -sha256
 openssl x509 -in "$probe/certificates/root-ca.crt" -noout -fingerprint -sha256
-# After the trusted check, close the browser and delete the test root.
+```
+
+To remove trust, delete the test root from the database where you imported it.
+
+```sh
 certutil -d "sql:$db" -D -n 'APC issue 41'
 ```
 
-For the shared-store checks, start without the CA and note the initialized store with `find "$HOME" -name cert9.db`. Import into the current path while the legacy path is absent, then initialize the legacy DB empty and retry with trust still only in the current path. Move the root from current to legacy while keeping both databases, retry, remove the root, and check rejection again. For Firefox, also test with the root imported into both shared databases and the selected profile left empty, then remove those entries before testing the profile import.
+For Edge and Chrome, check the URLs after each of these steps.
+
+1. Start without the root and locate the initialized database with `find "$HOME" -name cert9.db`.
+2. Import the root into the current database while the legacy path is absent.
+3. Initialize an empty legacy database. Leave the root in the current database.
+4. Remove the root from the current database and import it into the legacy database. Keep both databases.
+5. Remove the root from the legacy database and confirm that the browser rejects the certificate again.
+
+For Firefox, start without the root, then import it into both shared databases and check rejection with the selected profile left empty. Remove the root from both shared databases before importing it into the selected profile. Verify acceptance, then remove the profile import and check rejection again.
 
 ### macOS SSL policy with a per-process root
 
