@@ -34,28 +34,26 @@ type dashboardQuery interface {
 	Inspect(context.Context, string) (json.RawMessage, error)
 }
 
-var viewNames = [service.DashboardViewCount]string{"Services", "Images", "Ports", "Certificates", "Downloads", "Commands"}
-
 type viewState struct {
-	selected string
-	filter   string
-	loaded   bool
+	selectedID string
+	filter     string
+	loaded     bool
 }
 
 type dashboard struct {
-	ctx        context.Context
-	query      dashboardQuery
-	snapshot   service.DashboardSnapshot
-	podLoaded  bool
-	refreshing bool
-	current    service.DashboardView
-	views      [service.DashboardViewCount]viewState
-	editing    bool
-	filter     []rune
-	help       bool
-	width      int
-	height     int
-	detail     *inspection
+	ctx         context.Context
+	query       dashboardQuery
+	snapshot    service.DashboardSnapshot
+	podLoaded   bool
+	refreshing  bool
+	current     service.DashboardView
+	views       [service.DashboardViewCount]viewState
+	editing     bool
+	filterDraft []rune
+	help        bool
+	width       int
+	height      int
+	detail      *inspection
 }
 
 type inspection struct {
@@ -174,37 +172,22 @@ func (m *dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m *dashboard) appendFilter(text string) {
 	for _, r := range text {
-		if len(m.filter) >= 256 {
+		if len(m.filterDraft) >= 256 {
 			break
 		}
 		if unicode.IsPrint(r) {
-			m.filter = append(m.filter, r)
+			m.filterDraft = append(m.filterDraft, r)
 		}
 	}
 }
 
 func (m *dashboard) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	key := msg.String()
-	state := &m.views[m.current]
 	if key == "ctrl+c" {
 		return tea.Quit
 	}
 	if m.editing {
-		switch key {
-		case "enter":
-			state.filter = strings.TrimSpace(string(m.filter))
-			m.editing = false
-			m.rememberSelection()
-		case "esc":
-			m.editing = false
-			m.rememberSelection()
-		case "backspace":
-			m.filter = m.filter[:max(0, len(m.filter)-1)]
-		case "ctrl+u":
-			m.filter = nil
-		default:
-			m.appendFilter(msg.Text)
-		}
+		m.handleFilterKey(key, msg.Text)
 		return nil
 	}
 
@@ -221,6 +204,7 @@ func (m *dashboard) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		return tea.Batch(refresh, m.startInspection())
 	case "esc":
+		state := &m.views[m.current]
 		switch {
 		case m.detail != nil:
 			if m.detail.cancel != nil {
@@ -242,6 +226,27 @@ func (m *dashboard) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		detail.body, cmd = detail.body.Update(msg)
 		return cmd
 	}
+	return m.handleListKey(key)
+}
+
+func (m *dashboard) handleFilterKey(key, input string) {
+	switch key {
+	case "enter", "esc":
+		if key == "enter" {
+			m.views[m.current].filter = strings.TrimSpace(string(m.filterDraft))
+		}
+		m.editing = false
+		m.rememberSelection()
+	case "backspace":
+		m.filterDraft = m.filterDraft[:max(0, len(m.filterDraft)-1)]
+	case "ctrl+u":
+		m.filterDraft = nil
+	default:
+		m.appendFilter(input)
+	}
+}
+
+func (m *dashboard) handleListKey(key string) tea.Cmd {
 	switch key {
 	case "tab":
 		m.current = (m.current + 1) % service.DashboardViewCount
@@ -250,27 +255,24 @@ func (m *dashboard) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		m.current = (m.current + service.DashboardViewCount - 1) % service.DashboardViewCount
 		m.rememberSelection()
 	case "/":
-		m.filter = []rune(state.filter)
+		m.filterDraft = []rune(m.views[m.current].filter)
 		m.editing = true
-	case "up", "k", "down", "j", "enter":
+	case "up", "k":
+		m.moveSelection(-1)
+	case "down", "j":
+		m.moveSelection(1)
+	case "enter":
 		rows, selected := m.visibleRows()
 		if len(rows) == 0 {
 			return nil
 		}
-		switch key {
-		case "up", "k":
-			state.selected = rows[max(0, selected-1)].ID
-		case "down", "j":
-			state.selected = rows[min(len(rows)-1, selected+1)].ID
-		case "enter":
-			row := rows[selected]
-			state.selected = row.ID
-			body := viewport.New()
-			body.SoftWrap = true
-			m.detail = &inspection{id: row.ID, name: row.Name, body: body}
-			m.updateResourceInspection()
-			return m.startInspection()
-		}
+		row := rows[selected]
+		m.views[m.current].selectedID = row.ID
+		body := viewport.New()
+		body.SoftWrap = true
+		m.detail = &inspection{id: row.ID, name: row.Name, body: body}
+		m.updateResourceInspection()
+		return m.startInspection()
 	}
 	return nil
 }
@@ -279,7 +281,7 @@ func (m *dashboard) visibleRows() ([]service.DashboardRow, int) {
 	state := m.views[m.current]
 	filter := state.filter
 	if m.editing {
-		filter = strings.TrimSpace(string(m.filter))
+		filter = strings.TrimSpace(string(m.filterDraft))
 	}
 	rows := m.snapshot.Views[m.current].Rows
 	if filter != "" {
@@ -292,14 +294,19 @@ func (m *dashboard) visibleRows() ([]service.DashboardRow, int) {
 		}
 		rows = matches
 	}
-	selected := slices.IndexFunc(rows, func(row service.DashboardRow) bool { return row.ID == state.selected })
+	selected := slices.IndexFunc(rows, func(row service.DashboardRow) bool { return row.ID == state.selectedID })
 	return rows, max(0, selected)
 }
 
 func (m *dashboard) rememberSelection() {
+	m.moveSelection(0)
+}
+
+func (m *dashboard) moveSelection(offset int) {
 	rows, selected := m.visibleRows()
 	if len(rows) != 0 {
-		m.views[m.current].selected = rows[selected].ID
+		next := min(len(rows)-1, max(0, selected+offset))
+		m.views[m.current].selectedID = rows[next].ID
 	}
 }
 
@@ -309,15 +316,16 @@ func (m *dashboard) updateResourceInspection() {
 	}
 	detail := m.detail
 	for _, row := range m.snapshot.Views[m.current].Rows {
-		if row.ID == detail.id {
-			data, err := json.MarshalIndent(row.Details, "", "  ")
-			if err != nil {
-				detail.body.SetContent("Could not display resource details")
-				return
-			}
-			detail.body.SetContent(terminalText(row.Status + "\n\n" + string(data)))
+		if row.ID != detail.id {
+			continue
+		}
+		data, err := json.MarshalIndent(row.Details, "", "  ")
+		if err != nil {
+			detail.body.SetContent("Could not display resource details")
 			return
 		}
+		detail.body.SetContent(terminalText(row.Status + "\n\n" + string(data)))
+		return
 	}
 	detail.body.SetContent("Resource is no longer observed")
 }
@@ -343,8 +351,16 @@ func (m *dashboard) listView() string {
 	if m.podLoaded && (m.refreshing || m.snapshot.PodErr != nil) {
 		header += " (stale)"
 	}
-	tabs := viewNames
-	tabs[m.current] = "[" + tabs[m.current] + "]"
+	tabs := [service.DashboardViewCount]string{
+		service.ServicesView:     "Services",
+		service.ImagesView:       "Images",
+		service.PortsView:        "Ports",
+		service.CertificatesView: "Certificates",
+		service.DownloadsView:    "Downloads",
+		service.CommandsView:     "Commands",
+	}
+	viewName := tabs[m.current]
+	tabs[m.current] = "[" + viewName + "]"
 	tabBar := strings.Join(tabs[:], "  ")
 	if lipgloss.Width(tabBar) > m.width {
 		tabBar = tabs[m.current]
@@ -354,7 +370,7 @@ func (m *dashboard) listView() string {
 		header += "\n" + status
 	}
 	if m.editing {
-		input := m.filter
+		input := m.filterDraft
 		for len(input) > 0 && lipgloss.Width(string(input)) > m.width-len("Filter: _") {
 			input = input[1:]
 		}
@@ -366,10 +382,10 @@ func (m *dashboard) listView() string {
 	footer := m.footer()
 	rows, selected := m.visibleRows()
 	if len(rows) == 0 {
-		empty := "No configured " + viewNames[m.current]
+		empty := "No configured " + viewName
 		switch {
 		case m.editing || m.views[m.current].filter != "":
-			empty = "No matching " + viewNames[m.current]
+			empty = "No matching " + viewName
 		case m.current == service.PortsView:
 			empty = "No configured or observed Ports"
 		}

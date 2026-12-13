@@ -58,6 +58,19 @@ func TestDashboardResources(t *testing.T) {
 	snapshot = query.Refresh(t.Context())
 	assertDashboardRows(t, snapshot, CertificatesView, "web=present")
 	assertDashboardRows(t, snapshot, DownloadsView, "nginx=present")
+	certDetails := snapshot.Views[CertificatesView].Rows[0].Details
+	for _, field := range []string{"Certificate status", "Private key status"} {
+		if got := certDetails[field]; got != "present" {
+			t.Errorf("%s = %v, want present", field, got)
+		}
+	}
+	downloadDetails := snapshot.Views[DownloadsView].Rows[0].Details
+	if got := downloadDetails["Target status"]; got != "present" {
+		t.Errorf("Target status = %v, want present", got)
+	}
+	if _, ok := downloadDetails["Extract to status"]; ok {
+		t.Error("download without an extraction path reported extraction status")
+	}
 	if snapshot.PodErr == nil || snapshot.Views[PortsView].Err == nil || snapshot.Views[DownloadsView].Err != nil {
 		t.Fatalf("unexpected observation errors: %+v", snapshot)
 	}

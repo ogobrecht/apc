@@ -62,7 +62,7 @@ func dashboardRow(name, status string, details map[string]any) DashboardRow {
 	return DashboardRow{ID: name, Name: name, Status: status, Details: details}
 }
 
-// NewDashboard binds dashboard queries to the loaded project and Podman backend.
+// NewDashboard binds dashboard queries to a validated project and Podman backend.
 func NewDashboard(adapter DashboardInspector, project *config.Project) Dashboard {
 	return Dashboard{adapter: adapter, project: project}
 }
@@ -83,13 +83,13 @@ func (d Dashboard) Refresh(ctx context.Context) DashboardSnapshot {
 	snapshot := d.Configured()
 	d.observePod(ctx, &snapshot)
 	d.observeImages(ctx, &snapshot.Views[ImagesView])
-	observeFiles(ctx, &snapshot.Views[CertificatesView], "Certificate", "Private key", false)
-	observeFiles(ctx, &snapshot.Views[DownloadsView], "Target", "Extract to", true)
+	d.observeFileOutputs(ctx, &snapshot)
 	return snapshot
 }
 
 func (d Dashboard) observePod(ctx context.Context, snapshot *DashboardSnapshot) {
-	services, ports := &snapshot.Views[ServicesView], &snapshot.Views[PortsView]
+	services := &snapshot.Views[ServicesView]
+	ports := &snapshot.Views[PortsView]
 	pod, err := verifyProjectPod(ctx, d.adapter, d.project)
 	if errors.Is(err, podman.ErrPodMissing) {
 		snapshot.PodStatus = "missing"
@@ -107,17 +107,24 @@ func (d Dashboard) observePod(ctx context.Context, snapshot *DashboardSnapshot) 
 		snapshot.PodStatus = "present"
 	}
 
+	d.observeServices(ctx, pod, services)
+	observed, err := dashboardPublishedPorts(pod.inspection)
+	ports.Rows = append(ports.Rows, observed...)
+	ports.Err = err
+}
+
+func (d Dashboard) observeServices(ctx context.Context, pod verifiedPod, services *DashboardObservation) {
 	var failures []error
 	for i := range services.Rows {
 		if err := ctx.Err(); err != nil {
 			failures = append(failures, err)
 			break
 		}
-		entry := &services.Rows[i]
-		container, err := pod.inspectService(ctx, d.adapter, entry.Name)
+		row := &services.Rows[i]
+		container, err := pod.inspectService(ctx, d.adapter, row.Name)
 		switch {
 		case errors.Is(err, podman.ErrContainerMissing):
-			entry.Status = "missing"
+			row.Status = "missing"
 			continue
 		case err != nil:
 			failures = append(failures, err)
@@ -125,15 +132,12 @@ func (d Dashboard) observePod(ctx context.Context, snapshot *DashboardSnapshot) 
 		}
 		status, err := container.Status()
 		if err != nil {
-			failures = append(failures, fmt.Errorf("service %q: %w", entry.Name, err))
+			failures = append(failures, fmt.Errorf("service %q: %w", row.Name, err))
 			continue
 		}
-		entry.Status = status
+		row.Status = status
 	}
 	services.Err = errors.Join(failures...)
-	observed, err := dashboardPublishedPorts(pod.inspection)
-	ports.Rows = append(ports.Rows, observed...)
-	ports.Err = err
 }
 
 // Inspect returns one Service's original JSON after fresh ownership and membership checks.

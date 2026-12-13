@@ -18,6 +18,13 @@ import (
 	"github.com/ogobrecht/apc/internal/safepath"
 )
 
+const (
+	certificateLabel = "Certificate"
+	privateKeyLabel  = "Private key"
+	targetLabel      = "Target"
+	extractionLabel  = "Extract to"
+)
+
 func (d Dashboard) configureResources(snapshot *DashboardSnapshot) {
 	images := projectImageUsers(d.project)
 	for _, reference := range slices.Sorted(maps.Keys(images)) {
@@ -38,7 +45,11 @@ func (d Dashboard) configureResources(snapshot *DashboardSnapshot) {
 
 	for _, name := range slices.Sorted(maps.Keys(d.project.Certificates)) {
 		cert := d.project.Certificates[name]
-		details := map[string]any{"Service": name, "Certificate": *cert.CertPath, "Private key": *cert.KeyPath}
+		details := map[string]any{
+			"Service":        name,
+			certificateLabel: *cert.CertPath,
+			privateKeyLabel:  *cert.KeyPath,
+		}
 		if len(cert.SAN) > 0 {
 			details["Additional SANs"] = cert.SAN
 		}
@@ -48,10 +59,12 @@ func (d Dashboard) configureResources(snapshot *DashboardSnapshot) {
 	for _, name := range slices.Sorted(maps.Keys(d.project.Downloads)) {
 		download := d.project.Downloads[name]
 		details := map[string]any{
-			"Source": dashboardDownloadSource(download.Source), "Target": download.Target, "Fetch always": download.FetchAlways,
+			"Source":       dashboardDownloadSource(download.Source),
+			targetLabel:    download.Target,
+			"Fetch always": download.FetchAlways,
 		}
 		if download.ExtractTo != nil {
-			details["Extract to"] = *download.ExtractTo
+			details[extractionLabel] = *download.ExtractTo
 		}
 		snapshot.Views[DownloadsView].Rows = append(snapshot.Views[DownloadsView].Rows, dashboardRow(name, "unknown", details))
 	}
@@ -64,7 +77,11 @@ func (d Dashboard) configureResources(snapshot *DashboardSnapshot) {
 		} else if command.Client != nil {
 			target = "Client " + *command.Client
 		}
-		details := map[string]any{"Target": target, "Executable": command.Command[0], "Argument count": len(command.Command) - 1}
+		details := map[string]any{
+			"Target":         target,
+			"Executable":     command.Command[0],
+			"Argument count": len(command.Command) - 1,
+		}
 		snapshot.Views[CommandsView].Rows = append(snapshot.Views[CommandsView].Rows, dashboardRow(name, target, details))
 	}
 }
@@ -102,7 +119,8 @@ func addConfiguredPorts(view *DashboardObservation, kind string, containers map[
 		for _, mapping := range containers[name].Ports {
 			port, _ := config.ParsePublishedPort(mapping) // Validated by config.Load.
 			row := dashboardRow(mapping, "configured", map[string]any{
-				"Mapping": mapping, "Declared by": kind + " " + name,
+				"Mapping":                      mapping,
+				"Declared by":                  kind + " " + name,
 				"Host port assigned by Podman": port.HostFirst == 0,
 			})
 			row.ID = fmt.Sprintf("configured/%d", len(view.Rows))
@@ -131,11 +149,17 @@ func dashboardPublishedPorts(pod podman.PodInspection) ([]DashboardRow, error) {
 			}
 			mapping := host + ":" + containerPort
 			port, err := config.ParsePublishedPort(mapping)
-			if err != nil || port.ContainerFirst != port.ContainerLast || port.HostFirst != port.HostLast || port.HostFirst == 0 {
+			if err != nil ||
+				port.ContainerFirst != port.ContainerLast ||
+				port.HostFirst != port.HostLast ||
+				port.HostFirst == 0 {
 				return nil, unverifiable("pod ports")
 			}
 			row := dashboardRow(mapping, "published", map[string]any{
-				"Pod": pod.Name, "Container port": containerPort, "Host IP": *address.HostIP, "Host port": port.HostFirst,
+				"Pod":            pod.Name,
+				"Container port": containerPort,
+				"Host IP":        *address.HostIP,
+				"Host port":      port.HostFirst,
 			})
 			rows = append(rows, row)
 		}
@@ -150,7 +174,21 @@ func dashboardPublishedPorts(pod podman.PodInspection) ([]DashboardRow, error) {
 	return rows, nil
 }
 
-func observeFiles(ctx context.Context, view *DashboardObservation, first, second string, secondIsDir bool) {
+func (d Dashboard) observeFileOutputs(ctx context.Context, snapshot *DashboardSnapshot) {
+	observeFiles(ctx, &snapshot.Views[CertificatesView], certificateLabel, privateKeyLabel, false,
+		func(name string) (string, *string) {
+			cert := d.project.Certificates[name]
+			return *cert.CertPath, cert.KeyPath
+		})
+	observeFiles(ctx, &snapshot.Views[DownloadsView], targetLabel, extractionLabel, true,
+		func(name string) (string, *string) {
+			download := d.project.Downloads[name]
+			return download.Target, download.ExtractTo
+		})
+}
+
+// observeFiles checks a required file and an optional second output per row.
+func observeFiles(ctx context.Context, view *DashboardObservation, fileLabel, otherLabel string, otherIsDir bool, paths func(string) (string, *string)) {
 	var failures []error
 	for i := range view.Rows {
 		if err := ctx.Err(); err != nil {
@@ -158,22 +196,23 @@ func observeFiles(ctx context.Context, view *DashboardObservation, first, second
 			break
 		}
 		row := &view.Rows[i]
-		firstStatus, firstErr := dashboardPathStatus(row.Details[first].(string), false)
-		row.Details[first+" status"] = firstStatus
-		row.Status = firstStatus
-		if path, ok := row.Details[second].(string); ok {
-			secondStatus, secondErr := dashboardPathStatus(path, secondIsDir)
-			row.Details[second+" status"] = secondStatus
+		filePath, otherPath := paths(row.Name)
+		fileStatus, err := dashboardPathStatus(filePath, false)
+		row.Details[fileLabel+" status"] = fileStatus
+		row.Status = fileStatus
+		if otherPath != nil {
+			otherStatus, otherErr := dashboardPathStatus(*otherPath, otherIsDir)
+			row.Details[otherLabel+" status"] = otherStatus
+			err = errors.Join(err, otherErr)
 			switch {
-			case secondErr != nil || firstErr != nil:
+			case err != nil:
 				row.Status = "unknown"
-			case firstStatus != secondStatus:
+			case fileStatus != otherStatus:
 				row.Status = "incomplete"
 			}
-			firstErr = errors.Join(firstErr, secondErr)
 		}
-		if firstErr != nil {
-			failures = append(failures, fmt.Errorf("%s: %w", row.Name, firstErr))
+		if err != nil {
+			failures = append(failures, fmt.Errorf("%s: %w", row.Name, err))
 		}
 	}
 	view.Err = errors.Join(failures...)
