@@ -131,15 +131,12 @@ func setupClientProject(t *testing.T, scenario string) string {
 	rand.Read(identity[:])
 	owner := fmt.Sprintf("%x", identity)
 	writeLifecycleFixture(t, dir, ".apc/state.json", fmt.Sprintf(`{"version":1,"project_id":%q}`, owner))
+	launchFile := clientLaunchFile(t, owner)
 	t.Setenv("APC_CLIENT_OWNER", owner)
-	t.Setenv("APC_CLIENT_LAUNCH_FILE", clientLaunchFile(t, owner))
-	for _, suffix := range []string{"-client-launches.json", ".lock"} {
-		account, err := user.Current()
-		if err != nil {
-			t.Fatal(err)
-		}
+	t.Setenv("APC_CLIENT_LAUNCH_FILE", launchFile)
+	for _, path := range []string{launchFile, filepath.Join(filepath.Dir(launchFile), owner+".lock")} {
 		t.Cleanup(func() {
-			if err := os.Remove(filepath.Join(account.HomeDir, ".apc-lifecycle", owner+suffix)); err != nil && !os.IsNotExist(err) {
+			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 				t.Error(err)
 			}
 		})

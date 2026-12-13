@@ -33,8 +33,10 @@ type RemoveProjectPodman interface {
 }
 
 type podMutation struct {
-	verb, successStatus string
-	apply               func(context.Context, string) error
+	allowMissingPod      bool
+	allowInactiveClients bool
+	successStatus        string
+	apply                func(context.Context, string) error
 }
 
 // RestartProject restarts the whole project pod or the explicitly selected Services.
@@ -42,7 +44,10 @@ func RestartProject(ctx context.Context, adapter RestartProjectPodman, project *
 	if len(selected) != 0 {
 		return RestartServices(ctx, adapter, project, selected, report)
 	}
-	return mutateProjectPod(ctx, adapter, project, report, podMutation{"restart", "restarted", adapter.RestartPod})
+	return mutateProjectPod(ctx, adapter, project, report, podMutation{
+		successStatus: "restarted",
+		apply:         adapter.RestartPod,
+	})
 }
 
 // RemoveProject removes the whole project pod or the explicitly selected Services.
@@ -50,7 +55,12 @@ func RemoveProject(ctx context.Context, adapter RemoveProjectPodman, project *co
 	if len(selected) != 0 {
 		return RemoveServices(ctx, adapter, project, selected, report)
 	}
-	return mutateProjectPod(ctx, adapter, project, report, podMutation{"remove", "removed", adapter.RemovePod})
+	return mutateProjectPod(ctx, adapter, project, report, podMutation{
+		allowMissingPod:      true,
+		allowInactiveClients: true,
+		successStatus:        "removed",
+		apply:                adapter.RemovePod,
+	})
 }
 
 func mutateProjectPod(ctx context.Context, adapter podLifecycleInspector, project *config.Project, report func(LifecycleResult), mutation podMutation) error {
@@ -63,7 +73,7 @@ func mutateProjectPod(ctx context.Context, adapter podLifecycleInspector, projec
 					return err
 				}
 			}
-			if mutation.verb == "remove" {
+			if mutation.allowMissingPod {
 				result.Status = "missing pod"
 				return nil
 			}
@@ -78,7 +88,7 @@ func mutateProjectPod(ctx context.Context, adapter podLifecycleInspector, projec
 		if !podman.IsFullID(pod.inspection.ID) {
 			return errors.New("could not verify full project pod ID")
 		}
-		if _, err := preflightPodMutation(ctx, adapter, lifecycle, pod, mutation.verb); err != nil {
+		if _, err := preflightPodMutation(ctx, adapter, lifecycle, pod, mutation.allowInactiveClients); err != nil {
 			return err
 		}
 
@@ -95,7 +105,7 @@ func mutateProjectPod(ctx context.Context, adapter podLifecycleInspector, projec
 		if err != nil {
 			return err
 		}
-		members, err := preflightPodMutation(ctx, adapter, lifecycle, pod, mutation.verb)
+		members, err := preflightPodMutation(ctx, adapter, lifecycle, pod, mutation.allowInactiveClients)
 		if err != nil {
 			return err
 		}
@@ -126,14 +136,14 @@ func checkPendingClientLaunches(ctx context.Context, lifecycle projectstate.Life
 	return errors.Join(failures...)
 }
 
-func preflightPodMutation(ctx context.Context, adapter podLifecycleInspector, lifecycle projectstate.Lifecycle, pod verifiedPod, verb string) ([]podman.ContainerInspection, error) {
+func preflightPodMutation(ctx context.Context, adapter podLifecycleInspector, lifecycle projectstate.Lifecycle, pod verifiedPod, allowInactiveClients bool) ([]podman.ContainerInspection, error) {
 	if err := checkPendingClientLaunches(ctx, lifecycle); err != nil {
 		return nil, err
 	}
 	inspection := pod.inspection
-	infra := inspection.InfraContainerID
-	if !podman.IsFullID(infra) || !slices.ContainsFunc(inspection.Containers, func(member podman.PodContainer) bool {
-		return member.ID == infra
+	infraID := inspection.InfraContainerID
+	if !podman.IsFullID(infraID) || !slices.ContainsFunc(inspection.Containers, func(member podman.PodContainer) bool {
+		return member.ID == infraID
 	}) {
 		return nil, errors.New("could not verify infra membership in the project pod")
 	}
@@ -159,40 +169,50 @@ func preflightPodMutation(ctx context.Context, adapter podLifecycleInspector, li
 			failures = append(failures, fmt.Errorf("could not verify project pod membership for %q (%s)", member.Name, entry.ID))
 			continue
 		}
-		if member.ID != infra {
-			if err := checkWorkloadMember(pod, member, verb); err != nil {
-				failures = append(failures, err)
-				continue
-			}
+		if err := checkPodMember(pod, member, allowInactiveClients); err != nil {
+			failures = append(failures, err)
+			continue
 		}
 		members = append(members, member)
 	}
 	return members, errors.Join(failures...)
 }
 
-func checkWorkloadMember(pod verifiedPod, member podman.ContainerInspection, verb string) error {
-	labels := member.Config.Labels
-	name, role := labels["apc.name"], labels["apc.role"]
-	if labels["managed_by"] != "apc" || labels["apc.project_id"] != pod.projectID || name == "" ||
-		(role != "client" && (role != "service" || member.Name != pod.inspection.Name+"-"+name)) {
-		return fmt.Errorf("unrecognized pod member %q (%s)", member.Name, member.ID)
-	}
-	if role == "service" {
+func checkPodMember(pod verifiedPod, member podman.ContainerInspection, allowInactiveClients bool) error {
+	if member.ID == pod.inspection.InfraContainerID {
 		return nil
 	}
-	status, err := member.Status()
-	if err == nil {
-		switch status {
-		case "running":
-			return fmt.Errorf("Client %q (%s) is running", member.Name, member.ID)
-		case "configured", "created", "initialized", "exited", "stopped":
-			if verb == "remove" {
-				return nil
-			}
-			return fmt.Errorf("inactive Client %q (%s) remains in the pod; remove it before restarting", member.Name, member.ID)
-		}
+
+	labels := member.Config.Labels
+	name := labels["apc.name"]
+	owned := labels["managed_by"] == "apc" && labels["apc.project_id"] == pod.projectID && name != ""
+	role := labels["apc.role"]
+	isService := role == "service" && member.Name == pod.inspection.Name+"-"+name
+	isClient := role == "client"
+	switch {
+	case owned && isService:
+		return nil
+	case owned && isClient:
+		return checkPodClientState(member, allowInactiveClients)
+	default:
+		return fmt.Errorf("unrecognized pod member %q (%s)", member.Name, member.ID)
 	}
-	return fmt.Errorf("could not verify an inactive state for Client %q (%s)", member.Name, member.ID)
+}
+
+func checkPodClientState(member podman.ContainerInspection, allowInactiveClients bool) error {
+	// Status returns an empty status on an inspection error.
+	status, _ := member.Status()
+	switch status {
+	case "running":
+		return fmt.Errorf("Client %q (%s) is running", member.Name, member.ID)
+	case "configured", "created", "initialized", "exited", "stopped":
+		if allowInactiveClients {
+			return nil
+		}
+		return fmt.Errorf("inactive Client %q (%s) remains in the pod; remove it before restarting", member.Name, member.ID)
+	default:
+		return fmt.Errorf("could not verify an inactive state for Client %q (%s)", member.Name, member.ID)
+	}
 }
 
 // Observe the original IDs after a failed mutation. A missing or unreadable

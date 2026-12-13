@@ -58,6 +58,7 @@ func (container ContainerInspection) RuntimeState() (RuntimeState, error) {
 		return RuntimeState{}, errors.New("could not verify container state from Podman inspection")
 	}
 	var startedAt time.Time
+	// A missing or unreadable timestamp still leaves a usable status.
 	_ = json.Unmarshal(observation.State.StartedAt, &startedAt)
 	return RuntimeState{Status: observation.State.Status, StartedAt: startedAt}, nil
 }

@@ -13,7 +13,8 @@ const clientLaunchesKey = "client_launches"
 
 // UpdateClientLaunches reads the account-wide launch records and any legacy
 // records in the current snapshot. The callback validates and merges the
-// records and returns the complete map to publish. Call under WithLifecycle.
+// records and returns the complete map to publish. It may return nil to keep
+// the shared file as-is when there are no legacy records. Call under WithLifecycle.
 func (l Lifecycle) UpdateClientLaunches(ctx context.Context, update func(shared, legacy map[string]json.RawMessage) ([]byte, error)) error {
 	parent, dir, err := openLifecycleDir(l.home, false)
 	if err != nil {
@@ -23,12 +24,7 @@ func (l Lifecycle) UpdateClientLaunches(ctx context.Context, update func(shared,
 	defer dir.Close()
 
 	name := l.ID + "-client-launches.json"
-	check := func() error {
-		if err := checkDirectoryEntry(parent, dir, lifecycleDir, nil); err != nil {
-			return err
-		}
-		return checkLockFile(dir, l.ID+".lock", l.lock, nil)
-	}
+	check := func() error { return checkLifecycleLock(parent, dir, l.ID+".lock", l.lock) }
 	err = WithLock(ctx, l.configDir, func(local *Locked) error {
 		if err := check(); err != nil {
 			return err
@@ -51,8 +47,8 @@ func (l Lifecycle) UpdateClientLaunches(ctx context.Context, update func(shared,
 		case !errors.Is(err, ErrMissing):
 			return err
 		}
-		raw, migrate := snapshot.Recovery[clientLaunchesKey]
-		if migrate {
+		raw, hasLegacy := snapshot.Recovery[clientLaunchesKey]
+		if hasLegacy {
 			legacy, err = decodeLaunchRecords(raw)
 			if err != nil || len(legacy) == 0 {
 				return errors.New("invalid legacy pending Client launch records")
@@ -80,7 +76,7 @@ func (l Lifecycle) UpdateClientLaunches(ctx context.Context, update func(shared,
 		}
 		// If publication succeeds but clearing the old snapshot fails, the
 		// next call will see both copies of the same records.
-		if migrate {
+		if hasLegacy {
 			delete(snapshot.Recovery, clientLaunchesKey)
 			return local.Publish(snapshot.Records)
 		}

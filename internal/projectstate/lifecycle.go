@@ -152,12 +152,7 @@ func acquireLifecycleLock(ctx context.Context, home, name string) (*os.File, err
 	if err != nil {
 		return nil, err
 	}
-	check := func() error {
-		if err := checkDirectoryEntry(parent, dir, lifecycleDir, nil); err != nil {
-			return err
-		}
-		return checkLockFile(dir, name, file, nil)
-	}
+	check := func() error { return checkLifecycleLock(parent, dir, name, file) }
 	wait, cancel := context.WithTimeout(ctx, lockTimeout)
 	defer cancel()
 	err = waitForLock(wait, file, check, nil)
@@ -169,4 +164,11 @@ func acquireLifecycleLock(ctx context.Context, home, name string) (*os.File, err
 		return nil, err
 	}
 	return file, nil
+}
+
+func checkLifecycleLock(parent, dir *os.Root, name string, file *os.File) error {
+	if err := checkDirectoryEntry(parent, dir, lifecycleDir, nil); err != nil {
+		return err
+	}
+	return checkLockFile(dir, name, file, nil)
 }
