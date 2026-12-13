@@ -242,8 +242,8 @@ A rootless Linux smoke test with Podman 6.2.1 pulled a local OCI image and extra
 - `--install` acts on the machine where APC runs. Installing trust on other devices is a documented manual task: copy only the CA certificate, never the CA private key, and install it in the device's relevant trust store.
 
 The [local HTTPS trust probe](experiments/https-trust.md) records acceptance of
-the generated P-256 profiles and specified lifetimes in Chrome and Firefox on
-Linux, with the tested store scopes and proposals for maintainer review.
+the generated P-256 profiles and specified lifetimes in Linux browsers, with
+the tested current-user store scopes and proposals for maintainer review.
 
 ### Certificate publication and retry
 
@@ -497,11 +497,11 @@ and [Lip Gloss release notes](https://github.com/charmbracelet/lipgloss/releases
   path-alias and ownership conflict checks on each platform.
 - Review the [proposed trust-store mechanisms and scopes](experiments/https-trust.md#proposed-installation-scope)
   before queuing the installer. Complete the [remaining native checks](experiments/https-trust.md#remaining-native-checks)
-  for Edge on Linux, Safari, Chrome, Edge, and Firefox on macOS, and Chrome,
-  Edge, and Firefox on Windows. Confirm the current-user scopes on macOS and
-  Windows and decide whether Linux needs distro-wide trust for system TLS
-  clients. Treat any browser rejection of the specified lifetimes as a release
-  blocker.
+  for Safari, Chrome, Edge, and Firefox on macOS and Chrome, Edge, and Firefox
+  on Windows. Confirm the current-user scopes on macOS and Windows. Decide
+  whether Linux needs distro-wide trust for system TLS clients and which
+  confined Linux packages to support. Treat any browser rejection of the
+  specified lifetimes as a release blocker.
 - Runtime baseline. The [machine setup and bind-mount probe](experiments/podman-machine-mounts.md) verifies config-relative directory and file binds with spaces and missing-source rejection on rootless Linux Podman 4.3.1 and 6.2.1 through local and remote CLIs. The 6.2.1 service returned the same error for hidden paths as for a missing source. Regular binds and a relative symlink worked under the alternate guest parent. An absolute symlink still pointing into the hidden parent failed.
   - On Apple Silicon macOS, the probe verified an existing running `applehv` machine using the selected rootless connection (client 6.2.1 and server 5.4.2). The connection matched the machine's SSH user and port. With `/Users` shared at the same path via virtiofs, SSH and both native and explicit guest binds returned the markers, including through relative and absolute symlinks. Both bind sets rejected the missing source.
   - Verify fresh initialization and startup, rootful mode, custom and unshared paths, macOS `libkrun`, and `applehv` on Intel. The native Windows WSL 2 and Hyper-V probes are deferred under issue #9's exception. Verify Windows drive path translation and repeat the Hyper-V share check from a fresh shell after closing the initialization console. For each run, record the provider, startup outcome, client and server versions, guest mount target and filesystem type, SSH and bind reads, and source-specific missing-path diagnostics.
