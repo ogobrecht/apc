@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,10 +14,7 @@ import (
 
 func TestDashboardRefresh(t *testing.T) {
 	fixture := &dashboardFixture{
-		snapshot: service.DashboardSnapshot{
-			PodName: "demo", PodStatus: "Running",
-			Services: []service.DashboardService{{Name: "db", Status: "running"}, {Name: "web", Status: "missing"}},
-		},
+		snapshot: serviceFixture("Running", "running", "missing"),
 	}
 	model := newDashboard(t.Context(), fixture)
 	run := model.Init()
@@ -31,7 +29,7 @@ func TestDashboardRefresh(t *testing.T) {
 	expectView(t, model, "Refreshing", "stale", "running")
 	fixture.err = errors.New("backend unavailable")
 	fixture.snapshot.PodStatus = "unknown"
-	fixture.snapshot.Services[0].Status = "unknown"
+	fixture.snapshot.Views[service.ServicesView].Rows[0].Status = "unknown"
 	if _, duplicate := model.Update(tea.KeyPressMsg{Code: 'r'}); duplicate != nil {
 		t.Fatal("refresh started a duplicate request")
 	}
@@ -40,7 +38,7 @@ func TestDashboardRefresh(t *testing.T) {
 
 	fixture.err = nil
 	fixture.snapshot.PodStatus = "missing"
-	fixture.snapshot.Services[0].Status = "missing"
+	fixture.snapshot.Views[service.ServicesView].Rows[0].Status = "missing"
 	_, run = model.Update(tea.KeyPressMsg{Code: 'r'})
 	model.Update(run())
 	expectView(t, model, "demo", "missing", "> db")
@@ -50,10 +48,7 @@ func TestDashboardRefresh(t *testing.T) {
 }
 
 func TestDashboardInspectAndKeys(t *testing.T) {
-	fixture := &dashboardFixture{snapshot: service.DashboardSnapshot{
-		PodName: "demo", PodStatus: "present",
-		Services: []service.DashboardService{{Name: "db", Status: "running"}, {Name: "web", Status: "exited"}},
-	}}
+	fixture := &dashboardFixture{snapshot: serviceFixture("present", "running", "exited")}
 	model := newDashboard(t.Context(), fixture)
 	model.Update(model.Init()())
 	for _, code := range []rune{'j', 'k', tea.KeyDown} {
@@ -93,10 +88,7 @@ func TestDashboardEmptyAndInitialError(t *testing.T) {
 }
 
 func TestDashboardIgnoresInspectionAfterLeaving(t *testing.T) {
-	fixture := &dashboardFixture{snapshot: service.DashboardSnapshot{
-		PodName: "demo", PodStatus: "present",
-		Services: []service.DashboardService{{Name: "db", Status: "running"}, {Name: "web", Status: "missing"}},
-	}}
+	fixture := &dashboardFixture{snapshot: serviceFixture("present", "running", "missing")}
 	model := newDashboard(t.Context(), fixture)
 	_, inspectDB := model.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	model.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
@@ -131,21 +123,37 @@ type dashboardFixture struct {
 	inspectErr        error
 }
 
-func (f *dashboardFixture) Configured() service.DashboardSnapshot {
-	snapshot := f.snapshot
-	snapshot.PodStatus = "unknown"
-	snapshot.Services = append([]service.DashboardService(nil), snapshot.Services...)
-	for i := range snapshot.Services {
-		snapshot.Services[i].Status = "unknown"
+func serviceFixture(podStatus, dbStatus, webStatus string) service.DashboardSnapshot {
+	snapshot := service.DashboardSnapshot{PodName: "demo", PodStatus: podStatus}
+	snapshot.Views[service.ServicesView].Rows = []service.DashboardRow{
+		{ID: "db", Name: "db", Status: dbStatus}, {ID: "web", Name: "web", Status: webStatus},
 	}
 	return snapshot
 }
 
-func (f *dashboardFixture) Refresh(context.Context) (service.DashboardSnapshot, error) {
+func (f *dashboardFixture) Configured() service.DashboardSnapshot {
+	snapshot := f.snapshot
+	snapshot.PodStatus = "unknown"
+	for view, observation := range snapshot.Views {
+		snapshot.Views[view].Rows = slices.Clone(observation.Rows)
+		if view != int(service.CommandsView) && view != int(service.PortsView) {
+			for i := range snapshot.Views[view].Rows {
+				snapshot.Views[view].Rows[i].Status = "unknown"
+			}
+		}
+	}
+	return snapshot
+}
+
+func (f *dashboardFixture) Refresh(context.Context) service.DashboardSnapshot {
 	f.refreshes++
 	snapshot := f.snapshot
-	snapshot.Services = append([]service.DashboardService(nil), snapshot.Services...)
-	return snapshot, f.err
+	for view, observation := range snapshot.Views {
+		snapshot.Views[view].Rows = slices.Clone(observation.Rows)
+	}
+	snapshot.Views[service.ServicesView].Err = f.err
+	snapshot.PodErr = f.err
+	return snapshot
 }
 
 func (f *dashboardFixture) Inspect(ctx context.Context, name string) (json.RawMessage, error) {

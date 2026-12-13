@@ -7,10 +7,10 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func newDashboardCommand(loadProject func(*cobra.Command) (*config.Project, error), adapter service.ServiceInspector) *cobra.Command {
+func newDashboardCommand(loadProject func(*cobra.Command) (*config.Project, error), adapter service.DashboardInspector) *cobra.Command {
 	return &cobra.Command{
 		Use:          "dashboard",
-		Short:        "View and inspect project Services in a read-only dashboard",
+		Short:        "View and inspect project resources in a read-only dashboard",
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {

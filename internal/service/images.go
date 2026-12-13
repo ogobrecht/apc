@@ -25,14 +25,12 @@ type ImagePullResult struct {
 	Err       error
 }
 
-// PullImages refreshes each distinct Service and Client image, continuing
-// after failures. Results are ordered by image reference, with Service and
-// Client names sorted within each result. The returned error joins all failures.
-func PullImages(ctx context.Context, adapter ImagePodman, project *config.Project) ([]ImagePullResult, error) {
-	type imageUsers struct {
-		services []string
-		clients  []string
-	}
+type imageUsers struct {
+	services []string
+	clients  []string
+}
+
+func projectImageUsers(project *config.Project) map[string]imageUsers {
 	usersByReference := make(map[string]imageUsers)
 	for name, container := range project.Services {
 		reference := container.Image
@@ -47,12 +45,22 @@ func PullImages(ctx context.Context, adapter ImagePodman, project *config.Projec
 		usersByReference[reference] = users
 	}
 
+	for _, users := range usersByReference {
+		slices.Sort(users.services)
+		slices.Sort(users.clients)
+	}
+	return usersByReference
+}
+
+// PullImages refreshes each distinct Service and Client image, continuing
+// after failures. Results are ordered by image reference, with Service and
+// Client names sorted within each result. The returned error joins all failures.
+func PullImages(ctx context.Context, adapter ImagePodman, project *config.Project) ([]ImagePullResult, error) {
+	usersByReference := projectImageUsers(project)
 	results := make([]ImagePullResult, 0, len(usersByReference))
 	var failures []error
 	for _, reference := range slices.Sorted(maps.Keys(usersByReference)) {
 		users := usersByReference[reference]
-		slices.Sort(users.services)
-		slices.Sort(users.clients)
 		result := ImagePullResult{
 			Reference: reference,
 			Services:  users.services,

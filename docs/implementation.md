@@ -378,31 +378,63 @@ the attached CLI can exit while the Client remains running.
   order. Confirmed absence appears as `missing`. The detail view shows the
   original verified container inspection as scrollable JSON.
 - The shared service layer uses the same pod ownership and Service membership
-  checks as `apc inspect`. Bubble Tea commands perform the queries asynchronously.
-  The view shows loading and errors, and marks the last successful result as
-  stale while refreshing or when the refresh fails.
+  checks as `apc inspect`. The Images view shows local availability for each
+  unique Service or Client image. The Ports view shows each configured Service
+  or Client mapping and the published bindings reported by the verified pod,
+  including host ports assigned by Podman. Published bindings belong to the
+  shared pod network namespace and can remain visible when a Service is stopped.
+- Certificates shows the configured leaf paths and additional SANs. Downloads
+  shows the configured destinations, fetch policy, and local source or HTTP(S)
+  origin. Both views observe file or directory presence. `incomplete` means
+  one of two configured outputs exists. These observations check entry types
+  and presence only. Commands shows the configured execution target, executable,
+  and argument count.
+- Bubble Tea commands perform observations asynchronously. Each view shows
+  loading and errors and marks its last successful observation as stale during
+  refresh or after failure. Successful observations in other views still update.
+  Pressing `r` during Service inspection also refreshes the selected inspection.
 - The project is loaded on entry, including the usual `apc.json` export.
-  Refresh rechecks Podman state. Reopen the dashboard to load TOML changes.
-- Filtering and views for images, ports, certificates, downloads, and custom
-  commands are planned.
+  Refresh rechecks Podman and local output entries. Reopen the dashboard to
+  load TOML changes.
+
+| Key | Action |
+| --- | --- |
+| `Tab` / `Shift+Tab` | Switch to the next or previous view. |
+| `↑` / `↓` or `k` / `j` | Select a row or scroll its details. |
+| `PgUp` / `PgDn` | Scroll details a page at a time. |
+| `/` | Edit the current view's case-insensitive name and status filter. The list previews matches as you type. |
+| `Backspace` / `Ctrl+U` | Delete the last character or erase the filter text during editing. |
+| `Enter` | Apply an edited filter or inspect the selected row. |
+| `Esc` | Cancel editing, return from details, or clear the current filter. |
+| `r` | Refresh observations. |
+| `?` | Toggle help. |
+| `q` / `Ctrl+C` | Quit. Use `Ctrl+C` while editing a filter. |
 
 ### Dashboard demo
 
-Copy the [two-Service example](experiments/testdata/two-service/) to a fresh
-directory and open two terminals in that directory.
+Copy the example project to a fresh directory and open two terminals there.
+The example uses host port 18443. Choose a free loopback port in `apc.toml`
+if that port is in use. [Dashboard example](experiments/testdata/dashboard/)
 
-1. Run `apc dashboard` in the first terminal. The pod, `reader`, and `web`
-   show as missing.
-2. Run `apc start web` in the second terminal. Press `r` in the dashboard.
-   The pod and `web` now have live status, and `reader` still shows as missing.
-3. Use the arrows or `j`/`k` to select `web`, press `Enter` to inspect its JSON,
-   then press `Esc` and `?` to see the key bindings.
-4. Run `apc stop web` in the second terminal and press `r` in the dashboard
-   to see the container's stopped state. Press `q` or `Ctrl+C` to quit.
+1. Run `apc dashboard` in the first terminal. The `web` Service, leaf
+   certificate, and Download show as missing on a fresh project. The Ports
+   view already shows the configured loopback mapping.
+2. Run `apc certs` and then `apc start web` in the second terminal. Check the
+   HTTPS response with
+   `curl --cacert certificates/root-ca.crt https://localhost:18443/`.
+3. Press `r` in the dashboard. Inspect `web` for its container JSON. Use
+   `Tab` to see the local Nginx image, the published port, and the certificate
+   and Download outputs. In Images, type `/nginx` and press `Enter` to show
+   only the Nginx reference. Press `Esc` to clear the filter.
+4. Open Commands and inspect `check` to see its Client target. Run
+   `apc check` in the second terminal to make the HTTPS request from inside
+   the pod. Refresh the dashboard to see the Client image's local availability.
 
-The Linux arm64 terminal check used live Podman 4.3.1 for the missing pod and
-a Podman fixture for mixed Service states, inspection, and refresh. The
-[maintainer-approved stack](https://github.com/ogobrecht/apc/issues/37) uses
+Linux arm64 terminal checks used live Podman 4.3.1 for the missing pod and
+local image queries. The checks exercised view switching, filters,
+inspection, refresh after certificate generation and Download target
+creation, and terminal restoration. Runtime fixtures cover verified Service
+states and published ports. The [maintainer-approved stack](https://github.com/ogobrecht/apc/issues/37) uses
 Bubble Tea v2, the Bubbles viewport, and Lip Gloss v2. See the upstream
 [Bubble Tea release notes](https://github.com/charmbracelet/bubbletea/releases),
 [Bubbles compatibility guide](https://github.com/charmbracelet/bubbles/blob/main/UPGRADE_GUIDE_V2.md),
@@ -423,9 +455,9 @@ and [Lip Gloss release notes](https://github.com/charmbracelet/lipgloss/releases
 
 ## Open decisions
 
-- Verify the dashboard demo on native macOS and Windows with Podman machines.
-  Check keyboard input, scrolling, terminal resize and restoration, and quit
-  while a query is in flight.
+- Verify the HTTPS dashboard demo on native macOS and Windows with Podman
+  machines. Check keyboard input, view switching, filtering, scrolling,
+  terminal resize and restoration, and quit while a query is in flight.
 - Verify host custom commands on native macOS and Windows. Repeat the
   config-relative working directory, literal arguments, redirected streams, and
   exit-status checks from the [Linux demo](experiments/host-custom-command.md)

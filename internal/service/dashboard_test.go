@@ -7,7 +7,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"reflect"
 	"testing"
 
 	"github.com/ogobrecht/apc/internal/config"
@@ -29,6 +28,7 @@ func TestDashboardObservations(t *testing.T) {
 	if err := json.Unmarshal(capture.Pods[0], &backend.pod); err != nil {
 		t.Fatal(err)
 	}
+	backend.pod.JSON = capture.Pods[0]
 	for _, raw := range capture.Containers {
 		var container podman.ContainerInspection
 		if err := json.Unmarshal(raw, &container); err != nil {
@@ -53,10 +53,11 @@ func TestDashboardObservations(t *testing.T) {
 	query := NewDashboard(&backend, project)
 
 	backend.podErr = podman.ErrPodMissing
-	got, err := query.Refresh(t.Context())
-	want := []DashboardService{{Name: "base", Status: "missing"}, {Name: "db", Status: "missing"}}
-	if err != nil || got.PodStatus != "missing" || !reflect.DeepEqual(got.Services, want) || backend.containerCalls != 0 {
-		t.Fatalf("absent pod = %+v, %v; container lookups = %d", got, err, backend.containerCalls)
+	got := query.Refresh(t.Context())
+	assertDashboardRows(t, got, ServicesView, "base=missing", "db=missing")
+	assertDashboardRows(t, got, PortsView)
+	if got.PodErr != nil || got.PodStatus != "missing" || backend.containerCalls != 0 {
+		t.Fatalf("absent pod = %+v; container lookups = %d", got, backend.containerCalls)
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".apc")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("dashboard created project state: %v", err)
@@ -71,10 +72,11 @@ func TestDashboardObservations(t *testing.T) {
 	}
 	backend.podErr = nil
 	backend.pod.State = "Running"
-	got, err = query.Refresh(t.Context())
-	want[0].Status = "running"
-	if err != nil || got.PodStatus != "Running" || !reflect.DeepEqual(got.Services, want) {
-		t.Fatalf("verified pod = %+v, %v; want services %+v", got, err, want)
+	got = query.Refresh(t.Context())
+	assertDashboardRows(t, got, ServicesView, "base=running", "db=missing")
+	assertDashboardRows(t, got, PortsView, "127.0.0.1:18081:8081/udp=published", "18080:8080/tcp=published")
+	if got.PodErr != nil || got.PodStatus != "Running" || got.Views[ServicesView].Err != nil || got.Views[PortsView].Err != nil {
+		t.Fatalf("verified pod = %+v", got)
 	}
 
 	inspection, err := query.Inspect(t.Context(), "base")
@@ -86,9 +88,17 @@ func TestDashboardObservations(t *testing.T) {
 	if err == nil || len(inspection) != 0 {
 		t.Fatalf("unverified inspection returned data or no error: %v", err)
 	}
-	got, err = query.Refresh(t.Context())
-	if err == nil || got.Services[0].Status != "unknown" || got.Services[1].Status != "missing" {
-		t.Fatalf("conflicting member = %+v, %v", got, err)
+	got = query.Refresh(t.Context())
+	assertDashboardRows(t, got, ServicesView, "base=unknown", "db=missing")
+	if got.Views[ServicesView].Err == nil || got.Views[PortsView].Err != nil {
+		t.Fatalf("conflicting member = %+v", got)
+	}
+
+	backend.pod.Labels["apc.project_id"] = "different"
+	got = query.Refresh(t.Context())
+	assertDashboardRows(t, got, PortsView)
+	if got.Views[PortsView].Err == nil {
+		t.Fatal("expected a port observation error for a pod with conflicting ownership")
 	}
 }
 
@@ -97,6 +107,7 @@ type dashboardInspector struct {
 	podErr         error
 	container      podman.ContainerInspection
 	containerCalls int
+	images         map[string]bool
 }
 
 func (f *dashboardInspector) InspectPod(context.Context, string) (podman.PodInspection, error) {
@@ -109,4 +120,8 @@ func (f *dashboardInspector) InspectContainer(_ context.Context, name string) (p
 		return f.container, nil
 	}
 	return podman.ContainerInspection{}, podman.ErrContainerMissing
+}
+
+func (f *dashboardInspector) ImageExists(_ context.Context, image string) (bool, error) {
+	return f.images[image], nil
 }
