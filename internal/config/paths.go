@@ -28,7 +28,7 @@ func (p *Project) validateResources() error {
 	for _, name := range sortedKeys(p.Downloads) {
 		download := p.Downloads[name]
 		field := childPath("downloads", name)
-		source, err := downloadSource(p.Directory, download.Source)
+		source, err := ResolveDownloadSource(p.Directory, download.Source)
 		if err != nil {
 			return fmt.Errorf("%s.source: %w", field, err)
 		}

@@ -40,3 +40,6 @@ workdir
 
 # APC test folder
 .apc/
+
+# Local development certificates
+certificates/

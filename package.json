@@ -1,13 +1,13 @@
 {
   "devDependencies": {
     "@ai-hero/sandcastle": "^0.15.0",
-    "@types/node": "^26.6.11"
-  },
-  "dependencies": {
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.16",
     "zod": "^4.6.7"
   },
   "scripts": {
     "build-image": "npx sandcastle podman build-image",
-    "sandcastle": "npx tsx .sandcastle/main.mts"
+    "sandcastle": "npx tsx .sandcastle/main.mts",
+    "sandcastle-cleanup":"for wt in .sandcastle/worktrees/sandcastle-issue-*; do git worktree remove \"$wt\" --force; done && git branch | grep 'sandcastle/issue-' | xargs git branch -d"
   }
 }

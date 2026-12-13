@@ -62,7 +62,7 @@ const isAheadOfHead = async (branch: string): Promise<boolean> => {
 
 // Maximum number of plan→execute→merge cycles before stopping.
 // Raise this if your backlog is large; lower it for a quick smoke-test run.
-const MAX_ITERATIONS = 3;
+const MAX_ITERATIONS = 1;
 
 // Install hooks only for worktree phases (execute + review). Planner and
 // merger bind-mount the real checkout (no branch), so an `npm install`

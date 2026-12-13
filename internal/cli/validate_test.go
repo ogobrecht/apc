@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -16,10 +17,12 @@ func TestValidateCommand(t *testing.T) {
 		name      string
 		args      []string
 		explicit  bool
+		corrupt   bool
 		suffix    string
 		wantError string
 	}{
 		{name: "discover", args: []string{"validate"}},
+		{name: "with corrupt state", args: []string{"validate"}, corrupt: true},
 		{name: "explicit before command", args: []string{"--config", "project.toml", "validate"}, explicit: true},
 		{name: "explicit after command", args: []string{"validate", "--config", "project.toml"}, explicit: true},
 		{name: "reserved command", args: []string{"validate"}, suffix: "[commands.dashboard]\ncommand = ['echo']\n", wantError: "commands.dashboard"},
@@ -36,6 +39,15 @@ func TestValidateCommand(t *testing.T) {
 			}
 			if err := os.WriteFile(configPath, []byte(config+tt.suffix), 0o600); err != nil {
 				t.Fatal(err)
+			}
+			statePath := filepath.Join(".apc", "state.json")
+			if tt.corrupt {
+				if err := os.Mkdir(".apc", 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(statePath, []byte("{"), 0o600); err != nil {
+					t.Fatal(err)
+				}
 			}
 
 			var stderr bytes.Buffer
@@ -60,7 +72,12 @@ func TestValidateCommand(t *testing.T) {
 					t.Fatalf("expected apc.json to exist, got %v", exportErr)
 				}
 			}
-			if _, err := os.Stat(".apc"); !errors.Is(err, os.ErrNotExist) {
+			if tt.corrupt {
+				data, err := os.ReadFile(statePath)
+				if err != nil || string(data) != "{" {
+					t.Errorf("state changed: %q, %v", data, err)
+				}
+			} else if _, err := os.Stat(".apc"); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("unexpected project state status: %v", err)
 			}
 		})
