@@ -236,13 +236,21 @@ A rootless Linux smoke test with Podman 6.2.1 pulled a local OCI image and extra
 - If a supported browser rejects the specified long-lived certificates, treat that conflict as an unresolved release blocker; do not silently shorten their lifetime.
 - Configure certificate mounts and service-specific HTTPS through the project configuration and service image. Do not guess how an image enables HTTPS. Document an example mounting the generated files and configuring a service to use them.
 - Report leaf files created or changed and remind the user that affected running services may need a reload or restart. Do not automatically restart services.
-- Prefer current-user trust installation where supported. Where a required store needs elevated privileges, clearly request or explain them. Report each trust store and scope changed. If any required installation fails, report each result and exit with failure while leaving successful installations in place; provide recovery guidance.
-- Configure required trust stores for browsers detected on the machine; do not fail solely because a supported browser is absent. Report configured stores, undetected browsers, and detected stores that failed. Document rerunning installation after adding a browser.
+- Limit the initial installer to current-user trust. Report each store and scope. If any required store cannot be resolved or updated, report each result and exit with failure while leaving successful installations in place. Provide recovery guidance.
+- Configure required trust stores for detected browsers in scope. Report absent browsers and uninitialized profiles as skips. Document rerunning installation after adding a browser or initializing a profile.
 - `--install` acts on the machine where APC runs. Installing trust on other devices is a documented manual task: copy only the CA certificate, never the CA private key, and install it in the device's relevant trust store.
 
-The [local HTTPS trust probe](experiments/https-trust.md) records acceptance of
-the generated P-256 profiles and specified lifetimes in Linux browsers, with
-the tested current-user store scopes and proposals for maintainer review.
+### Initial trust-store scope
+
+- On Linux, use the effective current-user NSS Shared DB for Chrome and Edge, preferring the initialized legacy database where it takes precedence. Import once if both browsers use the same database. For Firefox, use each detected initialized profile's NSS database. Use NSS TLS server CA trust (`C,,`). Distro-wide stores, elevated fallbacks, and confined packages such as Snap and Flatpak are outside the initial scope.
+- On macOS, use SSL trust in the current user's login keychain. On Windows, use Current User Root as the implementation target, pending native verification. Preserve Firefox preferences and policy on both platforms. Report when Firefox's OS-root integration is disabled. Automatic Firefox profile imports on these two platforms are outside the initial scope.
+
+The [local HTTPS trust probe](experiments/https-trust.md) records the verified
+Linux browser stores and Safari's acceptance of the APC-issued 90-day leaf.
+The remaining native browser checks are part of verification and can proceed
+alongside implementation. Windows testing is deferred until a native host is
+available. The Windows lifecycle release gates [#33](https://github.com/ogobrecht/apc/issues/33)
+and [#35](https://github.com/ogobrecht/apc/issues/35) remain in effect.
 
 ### Certificate publication and retry
 
@@ -494,13 +502,11 @@ and [Lip Gloss release notes](https://github.com/charmbracelet/lipgloss/releases
   and Windows. On Windows, verify the protected private-key ACL and same-volume
   replacements on NTFS and supported Podman machine shares. Repeat the
   path-alias and ownership conflict checks on each platform.
-- Review the [proposed trust-store mechanisms and scopes](experiments/https-trust.md#proposed-installation-scope)
-  before queuing the installer. Complete the [remaining native checks](experiments/https-trust.md#remaining-native-checks)
-  for Safari, Chrome, Edge, and Firefox on macOS and Chrome, Edge, and Firefox
-  on Windows. Confirm the current-user scopes on macOS and Windows. Decide
-  whether Linux needs distro-wide trust for system TLS clients and which
-  confined Linux packages to support. Treat any browser rejection of the
-  specified lifetimes as a release blocker.
+- Complete the [remaining native HTTPS checks](experiments/https-trust.md#remaining-native-checks)
+  for Chrome, Edge, and Firefox on macOS and, when a native host is available,
+  Windows. Verify the installer and the APC-issued certificates in the
+  agreed current-user stores. Treat rejection of the specified lifetimes by
+  a supported browser as a release blocker.
 - Runtime baseline. The [machine setup and bind-mount probe](experiments/podman-machine-mounts.md) verifies config-relative directory and file binds with spaces and missing-source rejection on rootless Linux Podman 4.3.1 and 6.2.1 through local and remote CLIs. The 6.2.1 service returned the same error for hidden paths as for a missing source. Regular binds and a relative symlink worked under the alternate guest parent. An absolute symlink still pointing into the hidden parent failed.
   - On Apple Silicon macOS, the probe verified an existing running `applehv` machine using the selected rootless connection (client 6.2.1 and server 5.4.2). The connection matched the machine's SSH user and port. With `/Users` shared at the same path via virtiofs, SSH and both native and explicit guest binds returned the markers, including through relative and absolute symlinks. Both bind sets rejected the missing source.
   - Verify fresh initialization and startup, rootful mode, custom and unshared paths, macOS `libkrun`, and `applehv` on Intel. The native Windows WSL 2 and Hyper-V probes are deferred under issue #9's exception. Verify Windows drive path translation and repeat the Hyper-V share check from a fresh shell after closing the initialization console. For each run, record the provider, startup outcome, client and server versions, guest mount target and filesystem type, SSH and bind reads, and source-specific missing-path diagnostics.
