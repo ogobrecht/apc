@@ -9,10 +9,10 @@ import (
 )
 
 type linuxBrowser struct {
-	name        string
-	executables []string
-	desktop     []string
-	flatpak     string
+	name         string
+	executables  []string
+	desktopFiles []string
+	flatpakID    string
 }
 
 func (i *trustInstaller) install() {
@@ -21,54 +21,69 @@ func (i *trustInstaller) install() {
 		i.result("Linux NSS", "", err)
 		return
 	}
-	data := os.Getenv("XDG_DATA_HOME")
-	if !filepath.IsAbs(data) {
-		data = filepath.Join(home, ".local", "share")
+	dataHome := os.Getenv("XDG_DATA_HOME")
+	if !filepath.IsAbs(dataHome) {
+		dataHome = filepath.Join(home, ".local", "share")
 	}
-	chrome := linuxBrowser{"Google Chrome", []string{"google-chrome", "google-chrome-stable", "google-chrome-beta", "google-chrome-unstable"},
-		[]string{"google-chrome.desktop", "google-chrome-beta.desktop", "google-chrome-unstable.desktop"}, "com.google.Chrome"}
-	edge := linuxBrowser{"Microsoft Edge", []string{"microsoft-edge", "microsoft-edge-stable", "microsoft-edge-beta", "microsoft-edge-dev"},
-		[]string{"microsoft-edge.desktop", "microsoft-edge-beta.desktop", "microsoft-edge-dev.desktop"}, "com.microsoft.Edge"}
-	firefox := linuxBrowser{"Firefox", []string{"firefox", "firefox-esr", "firefox-bin"},
-		[]string{"firefox.desktop", "firefox-esr.desktop", "org.mozilla.firefox.desktop"}, "org.mozilla.firefox"}
+	chrome := linuxBrowser{
+		name:         "Google Chrome",
+		executables:  []string{"google-chrome", "google-chrome-stable", "google-chrome-beta", "google-chrome-unstable"},
+		desktopFiles: []string{"google-chrome.desktop", "google-chrome-beta.desktop", "google-chrome-unstable.desktop"},
+		flatpakID:    "com.google.Chrome",
+	}
+	edge := linuxBrowser{
+		name:         "Microsoft Edge",
+		executables:  []string{"microsoft-edge", "microsoft-edge-stable", "microsoft-edge-beta", "microsoft-edge-dev"},
+		desktopFiles: []string{"microsoft-edge.desktop", "microsoft-edge-beta.desktop", "microsoft-edge-dev.desktop"},
+		flatpakID:    "com.microsoft.Edge",
+	}
+	firefox := linuxBrowser{
+		name:         "Firefox",
+		executables:  []string{"firefox", "firefox-esr", "firefox-bin"},
+		desktopFiles: []string{"firefox.desktop", "firefox-esr.desktop", "org.mozilla.firefox.desktop"},
+		flatpakID:    "org.mozilla.firefox",
+	}
 
-	var shared []string
+	var sharedBrowsers []string
 	for _, browser := range []linuxBrowser{chrome, edge} {
-		if i.linuxBrowserPresent(browser, data) {
-			shared = append(shared, browser.name)
+		if i.linuxBrowserPresent(browser, dataHome) {
+			sharedBrowsers = append(sharedBrowsers, browser.name)
 		}
 	}
 	tool, _ := exec.LookPath("certutil")
-	if len(shared) > 0 {
-		legacy := filepath.Join(home, ".pki", "nssdb")
-		current := filepath.Join(data, "pki", "nssdb")
-		path := current
-		found, err := nssInitialized(legacy)
-		if found || err != nil {
-			path = legacy
-		}
-		store := fmt.Sprintf("%s NSS Shared DB %q", strings.Join(shared, " and "), path)
-		if err != nil {
-			i.result(store, "", err)
-		} else {
-			i.installNSS(tool, store, path)
-		}
+	if len(sharedBrowsers) > 0 {
+		i.installSharedNSS(tool, strings.Join(sharedBrowsers, " and "), home, dataHome)
 	}
-	if i.linuxBrowserPresent(firefox, data) {
+	if i.linuxBrowserPresent(firefox, dataHome) {
 		i.installLinuxFirefox(tool, home)
 	}
 }
 
+func (i *trustInstaller) installSharedNSS(tool, browsers, home, dataHome string) {
+	legacyDB := filepath.Join(home, ".pki", "nssdb")
+	found, err := nssInitialized(legacyDB)
+	db := legacyDB
+	if !found && err == nil {
+		db = filepath.Join(dataHome, "pki", "nssdb")
+	}
+	store := fmt.Sprintf("%s NSS Shared DB %q", browsers, db)
+	if err != nil {
+		i.result(store, "", err)
+		return
+	}
+	i.installNSS(tool, store, db)
+}
+
 func (i *trustInstaller) installLinuxFirefox(tool, home string) {
-	config := os.Getenv("XDG_CONFIG_HOME")
-	if !filepath.IsAbs(config) {
-		config = filepath.Join(home, ".config")
+	configHome := os.Getenv("XDG_CONFIG_HOME")
+	if !filepath.IsAbs(configHome) {
+		configHome = filepath.Join(home, ".config")
 	}
 	seen := make(map[string]bool)
 	registryFailed := false
 	for _, dir := range []string{
 		filepath.Join(home, ".mozilla", "firefox"),
-		filepath.Join(config, "mozilla", "firefox"),
+		filepath.Join(configHome, "mozilla", "firefox"),
 	} {
 		profiles, err := firefoxProfiles(dir)
 		if err != nil {
@@ -88,7 +103,7 @@ func (i *trustInstaller) installLinuxFirefox(tool, home string) {
 	}
 }
 
-func (i *trustInstaller) linuxBrowserPresent(browser linuxBrowser, data string) bool {
+func (i *trustInstaller) linuxBrowserPresent(browser linuxBrowser, dataHome string) bool {
 	dataDirs := os.Getenv("XDG_DATA_DIRS")
 	if dataDirs == "" {
 		dataDirs = "/usr/local/share:/usr/share"
@@ -106,24 +121,25 @@ func (i *trustInstaller) linuxBrowserPresent(browser linuxBrowser, data string) 
 		}
 		confined = confined || installedFile(filepath.Join("/snap/bin", name)) != ""
 	}
-	for _, base := range append([]string{data}, filepath.SplitList(dataDirs)...) {
+	for _, base := range append([]string{dataHome}, filepath.SplitList(dataDirs)...) {
 		if !filepath.IsAbs(base) {
 			continue
 		}
-		for _, name := range browser.desktop {
-			if installedFile(filepath.Join(base, "applications", name)) != "" {
-				switch {
-				case strings.HasPrefix(base, "/var/lib/snapd/"), strings.Contains(base, "/flatpak/exports/"):
-					confined = true
-				default:
-					native = true
-				}
+		for _, name := range browser.desktopFiles {
+			if installedFile(filepath.Join(base, "applications", name)) == "" {
+				continue
+			}
+			switch {
+			case strings.HasPrefix(base, "/var/lib/snapd/"), strings.Contains(base, "/flatpak/exports/"):
+				confined = true
+			default:
+				native = true
 			}
 		}
 	}
 	confined = confined || installedFile(
-		filepath.Join(data, "flatpak", "exports", "share", "applications", browser.flatpak+".desktop"),
-		filepath.Join("/var/lib/flatpak/exports/share/applications", browser.flatpak+".desktop"),
+		filepath.Join(dataHome, "flatpak", "exports", "share", "applications", browser.flatpakID+".desktop"),
+		filepath.Join("/var/lib/flatpak/exports/share/applications", browser.flatpakID+".desktop"),
 	) != ""
 	if confined {
 		i.result(browser.name, "Snap or Flatpak package outside current installer scope", nil)

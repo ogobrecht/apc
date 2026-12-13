@@ -22,26 +22,36 @@ func newCertsCommand(loadProject func(*cobra.Command) (*config.Project, error)) 
 				return err
 			}
 			changed := false
-			return service.MaintainCertificates(cmd.Context(), project, install, func(event certs.Event) {
-				changed = true
-				printCertificateEvent(cmd, event)
-			}, func() {
-				if !changed {
-					fmt.Fprintln(cmd.OutOrStdout(), "Project certificates are up to date.")
-				}
-			}, func(result certs.TrustResult) {
-				if result.Err != nil {
-					cmd.PrintErrf("Failed %s (%s): %v\n", result.Store, result.Scope, result.Err)
-				} else if result.Skip != "" {
-					fmt.Fprintf(cmd.OutOrStdout(), "Skipped %s: %s (%s)\n", result.Store, result.Skip, result.Scope)
-				} else {
-					fmt.Fprintf(cmd.OutOrStdout(), "Installed %s (%s): %s\n", result.Store, result.Scope, result.Identity)
-				}
+			return service.MaintainCertificates(cmd.Context(), project, service.CertificateOptions{
+				InstallTrust: install,
+				ReportEvent: func(event certs.Event) {
+					changed = true
+					printCertificateEvent(cmd, event)
+				},
+				OnGenerated: func() {
+					if !changed {
+						fmt.Fprintln(cmd.OutOrStdout(), "Project certificates are up to date.")
+					}
+				},
+				ReportTrust: func(result certs.TrustResult) {
+					printTrustResult(cmd, result)
+				},
 			})
 		},
 	}
 	cmd.Flags().BoolVar(&install, "install", false, "Install the project CA in current-user trust stores")
 	return cmd
+}
+
+func printTrustResult(cmd *cobra.Command, result certs.TrustResult) {
+	switch {
+	case result.Err != nil:
+		cmd.PrintErrf("Failed %s (%s): %v\n", result.Store, result.Scope, result.Err)
+	case result.Skip != "":
+		fmt.Fprintf(cmd.OutOrStdout(), "Skipped %s: %s (%s)\n", result.Store, result.Skip, result.Scope)
+	default:
+		fmt.Fprintf(cmd.OutOrStdout(), "Installed %s (%s): %s\n", result.Store, result.Scope, result.Identity)
+	}
 }
 
 func printCertificateEvent(cmd *cobra.Command, event certs.Event) {

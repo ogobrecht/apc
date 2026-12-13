@@ -95,8 +95,13 @@ fi
 		t.Fatal(err)
 	}
 	out, diagnostics, err = runCerts(t, dir, "--install")
-	if err != nil || !strings.Contains(out, "Google Chrome and Microsoft Edge NSS Shared DB") || !strings.Contains(out, "up to date") {
+	if err != nil {
 		t.Fatalf("retry after adding Edge: %v\n%s\n%s", err, out, diagnostics)
+	}
+	generated := strings.Index(out, "Project certificates are up to date.")
+	installed := strings.Index(out, "Installed Google Chrome and Microsoft Edge NSS Shared DB")
+	if generated == -1 || installed == -1 || generated >= installed {
+		t.Fatalf("expected generation status before shared NSS installation:\n%s", out)
 	}
 	imports, err = os.ReadFile(log)
 	if err != nil || string(imports) != want+want {

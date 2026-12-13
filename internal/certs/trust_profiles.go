@@ -22,9 +22,8 @@ func firefoxProfiles(dir string) ([]string, error) {
 
 	var profiles []string
 	var profileErrors error
-	var section, relative, path string
 	seen := make(map[string]bool)
-	addProfile := func() error {
+	addProfile := func(section, relative, path string) error {
 		if !strings.HasPrefix(section, "Profile") {
 			return nil
 		}
@@ -42,11 +41,13 @@ func firefoxProfiles(dir string) ([]string, error) {
 		}
 		return nil
 	}
+
+	var section, relative, path string
 	lines := bufio.NewScanner(file)
 	for lines.Scan() {
 		line := strings.TrimSpace(strings.TrimPrefix(lines.Text(), "\uFEFF"))
 		if header, ok := strings.CutPrefix(line, "["); ok && strings.HasSuffix(header, "]") {
-			if err := addProfile(); err != nil {
+			if err := addProfile(section, relative, path); err != nil {
 				profileErrors = errors.Join(profileErrors, err)
 			}
 			section, relative, path = strings.TrimSuffix(header, "]"), "", ""
@@ -63,6 +64,6 @@ func firefoxProfiles(dir string) ([]string, error) {
 	if err := lines.Err(); err != nil {
 		return profiles, errors.Join(profileErrors, fmt.Errorf("read %s: %w", file.Name(), err))
 	}
-	profileErrors = errors.Join(profileErrors, addProfile())
+	profileErrors = errors.Join(profileErrors, addProfile(section, relative, path))
 	return profiles, profileErrors
 }

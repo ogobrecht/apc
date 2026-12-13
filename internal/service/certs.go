@@ -10,8 +10,17 @@ import (
 	"github.com/ogobrecht/apc/internal/config"
 )
 
+// CertificateOptions controls trust installation and reporting during certificate maintenance.
+type CertificateOptions struct {
+	InstallTrust bool
+	ReportEvent  func(certs.Event)
+	// OnGenerated runs after successful certificate generation and before any trust installation.
+	OnGenerated func()
+	ReportTrust func(certs.TrustResult)
+}
+
 // MaintainCertificates generates project certificates and optionally installs the verified CA.
-func MaintainCertificates(ctx context.Context, project *config.Project, install bool, report func(certs.Event), generated func(), trustReport func(certs.TrustResult)) error {
+func MaintainCertificates(ctx context.Context, project *config.Project, options CertificateOptions) error {
 	leaves := make([]certs.Leaf, 0, len(project.Certificates))
 	for _, name := range slices.Sorted(maps.Keys(project.Certificates)) {
 		definition := project.Certificates[name]
@@ -22,17 +31,18 @@ func MaintainCertificates(ctx context.Context, project *config.Project, install 
 			SANs:    definition.SAN,
 		})
 	}
-	root, err := certs.Maintain(ctx, project.Directory, leaves, report)
+	root, err := certs.Maintain(ctx, project.Directory, leaves, options.ReportEvent)
 	if err != nil {
 		return fmt.Errorf("generate project certificates: %w", err)
 	}
-	if generated != nil {
-		generated()
+	if options.OnGenerated != nil {
+		options.OnGenerated()
 	}
-	if install {
-		if err := certs.InstallTrust(ctx, root, trustReport); err != nil {
-			return fmt.Errorf("install project CA: %w", err)
-		}
+	if !options.InstallTrust {
+		return nil
+	}
+	if err := certs.InstallTrust(ctx, root, options.ReportTrust); err != nil {
+		return fmt.Errorf("install project CA: %w", err)
 	}
 	return nil
 }

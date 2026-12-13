@@ -13,16 +13,16 @@ func (i *trustInstaller) install() {
 	const security = "/usr/bin/security"
 	output, err := i.run(security, "login-keychain", "-d", "user")
 	keychain := strings.Trim(strings.TrimSpace(string(output)), `"`)
-	target := "macOS login keychain (SSL)"
-	if err == nil {
-		if !filepath.IsAbs(keychain) {
-			err = errors.New("could not resolve the user's login keychain path")
-		} else {
-			target = fmt.Sprintf("%s %q", target, keychain)
-			_, err = i.run(security, "add-trusted-cert", "-r", "trustRoot", "-p", "ssl", "-k", keychain, i.rootFile)
-		}
+	store := "macOS login keychain (SSL)"
+	switch {
+	case err != nil:
+		i.result(store, "", err)
+	case !filepath.IsAbs(keychain):
+		i.result(store, "", errors.New("could not resolve the user's login keychain path"))
+	default:
+		_, err := i.run(security, "add-trusted-cert", "-r", "trustRoot", "-p", "ssl", "-k", keychain, i.rootFile)
+		i.result(fmt.Sprintf("%s %q", store, keychain), "", err)
 	}
-	i.result(target, "", err)
 
 	home, err := os.UserHomeDir()
 	if err != nil {
