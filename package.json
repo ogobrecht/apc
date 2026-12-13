@@ -1,9 +1,8 @@
 {
   "devDependencies": {
     "@ai-hero/sandcastle": "^0.15.0",
-    "@types/node": "^26.6.11"
-  },
-  "dependencies": {
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.16",
     "zod": "^4.6.7"
   },
   "scripts": {
