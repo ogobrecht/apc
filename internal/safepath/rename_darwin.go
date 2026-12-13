@@ -1,4 +1,4 @@
-package downloads
+package safepath
 
 const exclusiveRenameFlag = 0x4 // RENAME_EXCL
 

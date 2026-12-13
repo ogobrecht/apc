@@ -216,14 +216,14 @@ A rootless Linux smoke test with Podman 6.2.1 pulled a local OCI image and extra
 ## Certificates
 
 - Use one project/pod root CA and one signed leaf certificate for each service explicitly listed in `[certificates]`, with SANs for `localhost`, `127.0.0.1`, `::1`, the service name, and configured SANs. An omitted certificates section requests no leaf certificates.
-- `apc certs` creates the project CA even when no leaf certificates are configured; `apc certs --install` can install that CA.
-- If existing CA certificate and key material is incomplete, mismatched, or invalid, fail with an explanation instead of silently replacing the CA. Initial creation when no CA material exists remains allowed. An explicit recovery procedure remains an open decision.
+- `apc certs` creates the project CA even when no leaf certificates are configured. Trust installation via `apc certs --install` is planned.
+- If existing CA certificate and key material is incomplete, mismatched, or invalid, fail with an explanation. The [manual recovery procedure](#manual-ca-recovery) covers deliberate replacement.
 - Record prior CA generation in local state. If both CA files are missing but a prior CA is recorded, fail instead of creating a replacement. Generate an initial CA only when neither file exists and no prior CA is recorded.
 - Regenerate a configured leaf using the valid existing CA if its certificate or key is missing, expired, mismatched, or invalid, provided its outputs are safe to overwrite. Warn before replacing existing files. Refuse output paths that collide with the CA, another leaf, or unrelated project files.
 - Record certificate and key paths created by APC in `.apc/`. Refuse to overwrite an existing output without a matching ownership record, including default and custom leaf paths; report the path and suggest moving it aside or choosing another. If configured leaf paths change, create the leaf at the new paths subject to the same checks, leave old files untouched, and report their paths.
-- If CA files exist but local state is lost, refuse to use or replace them automatically and explain the problem. An explicit recovery workflow remains an open decision.
+- If CA files exist but local state is lost, refuse to use or replace them automatically and explain the problem.
 - For the first release, CA recovery is manual. Explain which old CA files must be moved aside before a new CA can be created; do not automatically remove or replace them or alter the trust store. Once the user has deliberately handled old material, generating and installing a new CA are explicit actions.
-- To retire or recover a lost CA, the user must move aside any remaining CA files and explicitly remove its ownership record from `.apc/` before generating a replacement. Never clear the record automatically. Document the exact state location and steps once the state format is chosen.
+- To retire or recover a lost CA, the user must move aside any remaining CA files and explicitly remove its ownership record from `.apc/state.json` before generating a replacement. Never clear the record automatically.
 - Set the root certificate validity to 9999 days and leaf certificate validity to 9998 days.
 - Keep these long validity periods to minimize local-development maintenance. Verify browser acceptance of the actual generated certificates on supported combinations; do not assume public-CA lifetime rules apply to a locally trusted CA.
 - Use ECDSA P-256 keys for CA and leaf certificates, subject to compatibility verification across supported tools and trust stores.
@@ -231,7 +231,7 @@ A rootless Linux smoke test with Podman 6.2.1 pulled a local OCI image and extra
 - A certificate definition may set `cert_path` and `key_path` to choose the leaf certificate and private-key output paths. Resolve relative paths against the config directory. When omitted, use `certificates/leaf-<service>.crt` and `certificates/leaf-<service>.key` under the config directory. Path resolution and defaults apply at runtime; `apc.json` preserves only the configured values as written.
 - Use restrictive key permissions (for example `0600`); never log or commit private keys, and never copy keys into container images.
 - Regenerate leaf certificates if desired SANs change.
-- `apc certs` first creates missing certificates and recreates leaf certificates when their configured SANs change. With `--install`, install the root CA into required system and browser trust stores only after certificate generation succeeds. If generation fails, do not attempt installation; clearly report whether generation or installation failed.
+- `apc certs` first creates missing certificates and recreates leaf certificates when their configured SANs change. The planned `--install` flag will install the root CA into required system and browser trust stores only after certificate generation succeeds. If generation fails, do not attempt installation; clearly report whether generation or installation failed.
 - Follow the mkcert design for platform trust-store integration, using Go standard-library crypto primitives where possible.
 - The first release targets warning-free HTTPS in current Safari, Chrome, Edge, and Firefox on their supported desktop platforms when the CA is installed in the relevant trust stores, the service serves the generated certificate, and the URL matches its SANs. Test trust-store installation and browser acceptance for supported combinations. Clearly report any required browser trust store that cannot be configured; do not claim its installation succeeded.
 - If a supported browser rejects the specified long-lived certificates, treat that conflict as an unresolved release blocker; do not silently shorten their lifetime.
@@ -241,7 +241,58 @@ A rootless Linux smoke test with Podman 6.2.1 pulled a local OCI image and extra
 - Configure required trust stores for browsers detected on the machine; do not fail solely because a supported browser is absent. Report configured stores, undetected browsers, and detected stores that failed. Document rerunning installation after adding a browser.
 - `--install` acts on the machine where APC runs. Installing trust on other devices is a documented manual task: copy only the CA certificate, never the CA private key, and install it in the device's relevant trust store.
 
-The whole project is intended for local development and prototyping, not production use.
+### Certificate publication and retry
+
+APC keeps the certificate ownership record at `.apc/state.json` under
+`ownership.certificates`. It binds the CA to its paths, parent directory
+identities, and certificate fingerprint. Leaf ownership records identify
+the Service, file role, output path, and parent directory. APC checks
+path spelling and rejects symlinks, non-regular files, and hard-linked
+outputs. Use the actual directory paths for custom outputs. Private keys
+use mode `0600` on Linux and macOS and a protected current-user ACL on
+Windows. Staging applies those restrictions before writing key material.
+
+APC holds the project state lock, stages both files beside their eventual
+outputs, and saves an intent under `recovery.certificates` before publishing
+either file. The record lists each output path and its `.apc-cert-*` stage
+name in the same directory. Rerun `apc certs` to finish an interrupted
+publication. APC verifies both files against the intent before resuming and
+rejects unexpected files. Move an unexpected occupant of a previously
+empty output path aside before retrying. Restore the verified files if a
+recorded stage or output has been moved. Stages left by an interruption
+before intent publication are ignored and may be moved aside once APC has
+exited and the state record confirms they are unreferenced.
+
+If a leaf path changes, APC issues a matched pair at the configured paths
+and reports retired paths. A file at a path still in use by the pair can be
+refreshed. Warnings precede replacements, and APC reports when a running
+Service may need a reload or restart. Trust installation is pending.
+
+### Manual CA recovery
+
+1. Stop other APC commands for this project. Back up `.apc/state.json` and
+   any remaining CA material privately. If the original CA files and
+   matching ownership record can be restored at their original paths and
+   parent directory, restore them and rerun `apc certs`.
+2. To generate a replacement CA, move aside both
+   `certificates/root-ca.crt` and `certificates/root-ca.key` from the directory
+   containing the selected config file, if present. Treat the old key as
+   private even after retiring the CA.
+3. If abandoning an interrupted publication, also move aside the stages
+   listed in `recovery.certificates.files`. Each `stage` is relative to the
+   parent directory of its `path`. For an interrupted leaf publication,
+   move aside any partial outputs left by that publication. Remove
+   `recovery.certificates` from the JSON only after handling those files.
+4. In `.apc/state.json`, remove only `ownership.certificates.ca` when present.
+   Preserve the project ID, leaf ownership, and all other workflow records.
+   If the state snapshot was lost, move aside any existing configured leaf
+   files as well or configure fresh leaf output paths. APC requires a
+   matching ownership record to overwrite a leaf.
+5. Run `apc certs`. APC creates a new root CA and updates configured leaves.
+   Trust the new root certificate separately where needed and retire the
+   old trust entry. Never distribute the CA private key.
+
+The whole project is intended for local development and prototyping.
 
 ## Custom commands
 
@@ -345,7 +396,7 @@ the attached CLI can exit while the Client remains running.
   and CLI tests. Check terminal behavior and cancellation on both platforms.
 - Verify the cross-platform mechanisms for configuration file alias detection and atomic JSON publication. See the [config filesystem probe results](experiments/config-filesystem.md#observations) and [remaining gaps](experiments/config-filesystem.md#remaining-gaps), including Windows replacement and behavior on shared volumes.
 - Run the [project state filesystem follow-up](experiments/config-filesystem.md#open-decisions-for-project-state) on native Windows NTFS and the actual Podman machine shares in both directions. Until a share passes, keep all APC state writers on one side of the host and guest boundary. The tested Linux QEMU VirtioFS setup and macOS `applehv` home share both allowed each side to acquire the lock while the other held it.
-- Resource ownership: define detailed container recognition checks and the exact manual CA recovery procedure once the state format is implemented.
+- Resource ownership: define detailed container recognition checks.
 - Ownership and drift inspection: use the [rootless Linux capture](experiments/podman-inspect.md) as evidence for ownership fields and observed equivalences. Verify both modes of `apc inspect` against live current Podman releases and native macOS and Windows Podman machines. Include Service membership fields and exit statuses that distinguish missing containers from backend errors. Resolve the [verification gaps](experiments/podman-inspect.md#remaining-gaps) for original image references, command defaults, environment provenance, mount paths and options, and port forms.
 - Verify Service log following against a running workload on Linux and verify snapshots, following, output streams, terminal color, and cancellation on native Windows Podman machines. The [native macOS follow-up](experiments/two-service-localhost.md#observed-runs) verified snapshots with separate redirected streams, terminal color, live following, and SIGINT. On rootless Linux Podman 4.3.1, two verified containers with seeded k8s-file logs passed snapshot and terminal-color checks. The local sandbox blocked starting those workloads. Determine whether Podman offers an exact-ID log selector across supported backends so a container named after a vanished ID cannot take over a positional log lookup. See the [positional ID lookup results](experiments/podman-mutations.md#verified-ids-and-name-reuse).
 - Verify lifecycle lock contention and release, Service startup inspection,
@@ -372,7 +423,12 @@ the attached CLI can exit while the Client remains running.
 - Verify APC whole-pod restart and removal on native macOS and Windows Podman machines, including shared launch records and forced removal preserving named volumes. On rootless Linux arm64 with Podman 6.2.1, the APC executable started a stopped pod and removed it while the Service was running. The named volume and its data remained available. [Issue #35](https://github.com/ogobrecht/apc/issues/35) is the native Windows release gate.
 - Verify download publication and recovery on native Windows NTFS and the actual Podman machine shares. Repeat the download filesystem tests with the target on each volume. Host and guest writers must also pass the project state lock verification before sharing a project across that boundary.
 - Verify extraction directory identities, no-replace renames, and backup recovery on native Windows NTFS and the actual Podman machine shares. Repeat the [extraction replacement checks](experiments/config-filesystem.md#extraction-replacement-verification) with both the stage and destination on each volume. Host and guest writers must also pass the project state lock verification before sharing a project across that boundary.
-- Certificate recovery and trust: detail the manual CA recovery procedure and safe ownership checks; verify P-256 compatibility and identify the exact trust-store mechanisms and scopes on supported platforms.
+- Verify certificate generation and interrupted publication on native macOS
+  and Windows. On Windows, verify the protected private-key ACL and same-volume
+  replacements on NTFS and supported Podman machine shares. Repeat the
+  path-alias and ownership conflict checks on each platform.
+- Verify P-256 and long-lived certificate browser compatibility and identify
+  the trust-store mechanisms and scopes on supported platforms.
 - Runtime baseline. The [machine setup and bind-mount probe](experiments/podman-machine-mounts.md) verifies config-relative directory and file binds with spaces and missing-source rejection on rootless Linux Podman 4.3.1 and 6.2.1 through local and remote CLIs. The 6.2.1 service returned the same error for hidden paths as for a missing source. Regular binds and a relative symlink worked under the alternate guest parent. An absolute symlink still pointing into the hidden parent failed.
   - On Apple Silicon macOS, the probe verified an existing running `applehv` machine using the selected rootless connection (client 6.2.1 and server 5.4.2). The connection matched the machine's SSH user and port. With `/Users` shared at the same path via virtiofs, SSH and both native and explicit guest binds returned the markers, including through relative and absolute symlinks. Both bind sets rejected the missing source.
   - Verify fresh initialization and startup, rootful mode, custom and unshared paths, macOS `libkrun`, and `applehv` on Intel. The native Windows WSL 2 and Hyper-V probes are deferred under issue #9's exception. Verify Windows drive path translation and repeat the Hyper-V share check from a fresh shell after closing the initialization console. For each run, record the provider, startup outcome, client and server versions, guest mount target and filesystem type, SSH and bind reads, and source-specific missing-path diagnostics.

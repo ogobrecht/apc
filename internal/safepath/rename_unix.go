@@ -1,6 +1,6 @@
 //go:build linux || darwin
 
-package downloads
+package safepath
 
 import (
 	"os"
@@ -8,9 +8,9 @@ import (
 	"unsafe"
 )
 
-// renameDirectory moves one checked entry without replacing any destination.
+// RenameExclusive moves an entry without replacing any destination.
 // Both names are relative to the supplied directory handles.
-func renameDirectory(from *os.Root, oldName string, to *os.Root, newName string) error {
+func RenameExclusive(from *os.Root, oldName string, to *os.Root, newName string) error {
 	oldPath, err := syscall.BytePtrFromString(oldName)
 	if err != nil {
 		return err

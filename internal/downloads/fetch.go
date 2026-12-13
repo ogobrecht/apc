@@ -15,6 +15,7 @@ import (
 
 	"github.com/ogobrecht/apc/internal/config"
 	"github.com/ogobrecht/apc/internal/projectstate"
+	"github.com/ogobrecht/apc/internal/safepath"
 )
 
 // Mode selects how an existing download target is handled.
@@ -113,7 +114,7 @@ func (f Fetcher) fetchLocked(ctx context.Context, lock *projectstate.Locked, con
 		return Result{}, err
 	}
 	targetName := filepath.Base(path)
-	dir, err := openParent(path, false)
+	dir, err := safepath.OpenParent(path, false)
 	if err != nil && (!errors.Is(err, os.ErrNotExist) || pending != nil) {
 		return Result{}, fmt.Errorf("open target parent: %w", err)
 	}
@@ -147,13 +148,13 @@ func (f Fetcher) fetchLocked(ctx context.Context, lock *projectstate.Locked, con
 		if target.links != 1 {
 			return Result{}, errors.New("unsafe target: file has hard links")
 		}
-		parentID, err = parentIdentity(dir)
+		parentID, err = safepath.ParentIdentity(dir)
 		if err != nil {
 			return Result{}, err
 		}
 		owned := owner.Name == name && owner.Parent == parentID
 		if mode != ExplicitPull || !download.FetchAlways {
-			if err := verifyParent(path, dir); err != nil {
+			if err := safepath.VerifyParent(path, dir); err != nil {
 				return Result{}, err
 			}
 			result := Result{Path: path}
@@ -191,13 +192,13 @@ func (f Fetcher) fetchLocked(ctx context.Context, lock *projectstate.Locked, con
 		}
 	}()
 	if dir == nil {
-		dir, err = openParent(path, true)
+		dir, err = safepath.OpenParent(path, true)
 		if err != nil {
 			return Result{}, fmt.Errorf("create target parent: %w", err)
 		}
 	}
 	if parentID == "" {
-		parentID, err = parentIdentity(dir)
+		parentID, err = safepath.ParentIdentity(dir)
 		if err != nil {
 			return Result{}, err
 		}

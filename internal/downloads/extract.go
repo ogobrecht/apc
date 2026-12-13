@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/ogobrecht/apc/internal/safepath"
 )
 
 type extractionPhase int
@@ -53,7 +55,7 @@ func (f Fetcher) extractLocked(ctx context.Context, x extraction, result *Result
 	if err != nil {
 		return err
 	}
-	archiveParent, err := openParent(result.Path, false)
+	archiveParent, err := safepath.OpenParent(result.Path, false)
 	if err != nil {
 		return err
 	}
@@ -66,16 +68,16 @@ func (f Fetcher) extractLocked(ctx context.Context, x extraction, result *Result
 	if archive == nil || archive.links != 1 {
 		return errors.New("archive is missing or has hard links")
 	}
-	if err := verifyParent(result.Path, archiveParent); err != nil {
+	if err := safepath.VerifyParent(result.Path, archiveParent); err != nil {
 		return err
 	}
 
-	parent, err := openParent(x.path, true)
+	parent, err := safepath.OpenParent(x.path, true)
 	if err != nil {
 		return err
 	}
 	defer parent.Close()
-	parentID, err := parentIdentity(parent)
+	parentID, err := safepath.ParentIdentity(parent)
 	if err != nil {
 		return err
 	}
@@ -101,7 +103,7 @@ func (f Fetcher) extractLocked(ctx context.Context, x extraction, result *Result
 		}
 		if owned && !result.Fetched && success.ArchivePath == result.Path &&
 			success.ArchiveGeneration == result.Generation && archive.matches(&success.Archive) {
-			return verifyParent(x.path, parent)
+			return safepath.VerifyParent(x.path, parent)
 		}
 	}
 
@@ -130,7 +132,7 @@ func (f Fetcher) extractLocked(ctx context.Context, x extraction, result *Result
 	if err := runExtractionCheckpoint(f.extractCheckpoint, extractionStaged); err != nil {
 		return err
 	}
-	if err := verifyParent(result.Path, archiveParent); err != nil {
+	if err := safepath.VerifyParent(result.Path, archiveParent); err != nil {
 		return err
 	}
 	if err := verifyContents(ctx, archiveParent, archiveName, archive); err != nil {
@@ -177,7 +179,7 @@ func (f Fetcher) extractLocked(ctx context.Context, x extraction, result *Result
 		if err := x.verify(parent, next, entries); err != nil {
 			return err
 		}
-		if err := renameDirectory(parent, destination, parent, next.backup()); err != nil {
+		if err := safepath.RenameExclusive(parent, destination, parent, next.backup()); err != nil {
 			return fmt.Errorf("back up extraction destination: %w", err)
 		}
 		entries.destination, entries.backup = nil, previous
@@ -188,7 +190,7 @@ func (f Fetcher) extractLocked(ctx context.Context, x extraction, result *Result
 	if err := x.verify(parent, next, entries); err != nil {
 		return err
 	}
-	if err := renameDirectory(parent, next.stage(), parent, destination); err != nil {
+	if err := safepath.RenameExclusive(parent, next.stage(), parent, destination); err != nil {
 		return fmt.Errorf("publish extraction: %w", err)
 	}
 	if err := runExtractionCheckpoint(f.extractCheckpoint, extractionPublished); err != nil {
@@ -202,7 +204,7 @@ func (f Fetcher) extractLocked(ctx context.Context, x extraction, result *Result
 }
 
 func stageExtraction(ctx context.Context, parent *os.Root, stageName, wrapper string, archiveParent *os.Root, archiveName string, expected *entry) (*directoryStamp, error) {
-	archive, err := archiveParent.OpenFile(archiveName, os.O_RDONLY|nonblock, 0)
+	archive, err := archiveParent.OpenFile(archiveName, os.O_RDONLY|safepath.Nonblock, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -218,11 +220,11 @@ func stageExtraction(ctx context.Context, parent *os.Root, stageName, wrapper st
 	if err := parent.Mkdir(workName, 0o700); err != nil {
 		return nil, err
 	}
-	work, err := openChild(parent, workName, false)
+	work, err := safepath.OpenChild(parent, workName, false)
 	if err != nil {
 		return nil, err
 	}
-	created, err := parentIdentity(work)
+	created, err := safepath.ParentIdentity(work)
 	if err != nil {
 		work.Close()
 		return nil, err
@@ -256,7 +258,7 @@ func stageExtraction(ctx context.Context, parent *os.Root, stageName, wrapper st
 	if payload == nil || (from == parent && payload.ID != created) {
 		return nil, errors.New("extraction work directory changed")
 	}
-	if err := renameDirectory(from, name, parent, stageName); err != nil {
+	if err := safepath.RenameExclusive(from, name, parent, stageName); err != nil {
 		return nil, err
 	}
 	current, err := inspectDirectory(parent, stageName)
@@ -290,7 +292,7 @@ func verifyTreeVolume(ctx context.Context, parent *os.Root, name string) error {
 	if err != nil {
 		return err
 	}
-	root, err := openChild(parent, name, false)
+	root, err := safepath.OpenChild(parent, name, false)
 	if err != nil {
 		return err
 	}
@@ -314,7 +316,7 @@ func verifyTreeVolume(ctx context.Context, parent *os.Root, name string) error {
 }
 
 func volumeAt(root *os.Root, path string) (string, error) {
-	file, err := root.OpenFile(path, os.O_RDONLY|nonblock, 0)
+	file, err := root.OpenFile(path, os.O_RDONLY|safepath.Nonblock, 0)
 	if err != nil {
 		return "", err
 	}

@@ -1,4 +1,4 @@
-package downloads
+package safepath
 
 import (
 	"errors"
@@ -8,9 +8,11 @@ import (
 	"syscall"
 )
 
-const nonblock = 0
+// Nonblock prevents an unexpected FIFO from blocking a file open where supported.
+const Nonblock = 0
 
-func identify(file *os.File, _ os.FileInfo) (string, uint64, error) {
+// Identify returns the filesystem identity and link count of an opened file.
+func Identify(file *os.File, _ os.FileInfo) (string, uint64, error) {
 	var info syscall.ByHandleFileInformation
 	err := syscall.GetFileInformationByHandle(syscall.Handle(file.Fd()), &info)
 	runtime.KeepAlive(file)

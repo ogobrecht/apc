@@ -1,4 +1,4 @@
-package downloads
+package safepath
 
 import (
 	"fmt"
@@ -8,7 +8,8 @@ import (
 	"syscall"
 )
 
-func renameDirectory(from *os.Root, oldName string, to *os.Root, newName string) error {
+// RenameExclusive moves an entry without replacing any destination.
+func RenameExclusive(from *os.Root, oldName string, to *os.Root, newName string) error {
 	fromGuard, err := guardRenameParent(from)
 	if err != nil {
 		return err

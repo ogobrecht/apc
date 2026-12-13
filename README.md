@@ -51,6 +51,51 @@ bind-mount sources can be created after pulling. See the [download
 workflow](docs/implementation.md#downloads-and-pull) for ownership and
 recovery details.
 
+Run `apc certs` to create the project CA and issue TLS certificates for
+Services listed in `[certificates]`. You can run it before creating the
+project pod. APC refreshes invalid or missing leaf files and reissues leaves
+when their SANs or output paths change. Rerun the command after an
+interruption. APC reports file changes and identifies affected Services that
+may need a reload or restart if running. Trust-store installation is pending.
+
+This example gives Nginx access to the leaf files in `tls/` and keeps the CA
+material in `certificates/` on the host.
+
+```toml
+version = 1
+
+[pod]
+name = "localdemo"
+
+[services.web]
+image = "docker.io/library/nginx:alpine"
+ports = ["8443:8443"]
+volumes = [
+  "./tls:/tls:ro",
+  "./nginx.conf:/etc/nginx/conf.d/default.conf:ro",
+]
+
+[certificates.web]
+san = ["web.localhost"]
+cert_path = "tls/web.crt"
+key_path = "tls/web.key"
+```
+
+Save this as `nginx.conf` beside `apc.toml`, then run `apc certs` and
+`apc start`.
+
+```nginx
+server {
+    listen 8443 ssl;
+    ssl_certificate /tls/web.crt;
+    ssl_certificate_key /tls/web.key;
+    location / { return 200 "APC HTTPS\n"; }
+}
+```
+
+Ignore `certificates/` and any custom private-key outputs in version control.
+See the [certificate requirements and CA recovery steps](docs/implementation.md#certificates).
+
 Run `apc start` to start all configured Services, or use
 `apc start web db` to select Services. APC creates the project pod and any
 missing selected containers, then starts the selected containers that are

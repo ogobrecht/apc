@@ -1,6 +1,6 @@
 //go:build linux || darwin
 
-package downloads
+package safepath
 
 import (
 	"errors"
@@ -9,9 +9,11 @@ import (
 	"syscall"
 )
 
-const nonblock = syscall.O_NONBLOCK
+// Nonblock prevents an unexpected FIFO from blocking a file open where supported.
+const Nonblock = syscall.O_NONBLOCK
 
-func identify(_ *os.File, info os.FileInfo) (string, uint64, error) {
+// Identify returns the filesystem identity and link count of an opened file.
+func Identify(_ *os.File, info os.FileInfo) (string, uint64, error) {
 	stat := info.Sys().(*syscall.Stat_t)
 	if stat.Ino == 0 {
 		return "", 0, errors.New("filesystem did not report a file identity")

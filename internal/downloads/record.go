@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ogobrecht/apc/internal/projectstate"
+	"github.com/ogobrecht/apc/internal/safepath"
 )
 
 type ownership struct {
@@ -67,7 +68,7 @@ func (e *entry) matches(f *fingerprint) bool {
 }
 
 func inspect(ctx context.Context, dir *os.Root, name string, hash bool) (*entry, error) {
-	before, err := exactEntry(dir, name)
+	before, err := safepath.ExactEntry(dir, name)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -77,7 +78,7 @@ func inspect(ctx context.Context, dir *os.Root, name string, hash bool) (*entry,
 	if !before.Mode().IsRegular() {
 		return nil, fmt.Errorf("unsafe path %q: expected a regular file", name)
 	}
-	file, err := dir.OpenFile(name, os.O_RDONLY|nonblock, 0)
+	file, err := dir.OpenFile(name, os.O_RDONLY|safepath.Nonblock, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -89,7 +90,7 @@ func inspect(ctx context.Context, dir *os.Root, name string, hash bool) (*entry,
 	if !sameEntry(before, info) {
 		return nil, fmt.Errorf("file %q changed while opening", name)
 	}
-	id, links, err := identify(file, info)
+	id, links, err := safepath.Identify(file, info)
 	if err != nil {
 		return nil, err
 	}
@@ -105,7 +106,7 @@ func inspect(ctx context.Context, dir *os.Root, name string, hash bool) (*entry,
 		}
 		e.SHA256 = hex.EncodeToString(digest.Sum(nil))
 	}
-	current, err := exactEntry(dir, name)
+	current, err := safepath.ExactEntry(dir, name)
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +114,7 @@ func inspect(ctx context.Context, dir *os.Root, name string, hash bool) (*entry,
 	if err != nil {
 		return nil, err
 	}
-	_, currentLinks, err := identify(file, after)
+	_, currentLinks, err := safepath.Identify(file, after)
 	if err != nil {
 		return nil, err
 	}
@@ -168,7 +169,7 @@ func setRecord(records *map[string]json.RawMessage, key string, value any) error
 
 func resolveIntent(ctx context.Context, lock *projectstate.Locked, records *projectstate.Records, key, path string, dir *os.Root, pending intent, requirePublished bool) error {
 	conflict := errors.New("download recovery preserved both entries because the target or staged file changed")
-	parent, err := parentIdentity(dir)
+	parent, err := safepath.ParentIdentity(dir)
 	if err != nil {
 		return err
 	}
@@ -228,7 +229,7 @@ func verifyMutation(ctx context.Context, lock *projectstate.Locked, path string,
 	if err := lock.Check(); err != nil {
 		return err
 	}
-	if err := verifyParent(path, dir); err != nil {
+	if err := safepath.VerifyParent(path, dir); err != nil {
 		return err
 	}
 	if err := verifyEntry(ctx, dir, stageName, stage); err != nil {

@@ -1,0 +1,396 @@
+package cli_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/x509"
+	"encoding/pem"
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ogobrecht/apc/internal/cli"
+)
+
+const certProject = "version = 1\n[pod]\nname = 'demo'\n[services.web]\nimage = 'example/web'\n"
+
+func TestCertsGenerateAndRefresh(t *testing.T) {
+	t.Setenv("PATH", "")
+	dir := certProjectDir(t)
+	caPath := filepath.Join(dir, "certificates", "root-ca.crt")
+	leafPath := filepath.Join(dir, "certificates", "leaf-web.crt")
+	if out, _, err := runCerts(t, dir); err != nil || !strings.Contains(out, "root-ca.key") {
+		t.Fatalf("generate CA: %v\n%s", err, out)
+	}
+	ca := readCertificate(t, caPath)
+	if !ca.IsCA || ca.CheckSignatureFrom(ca) != nil || ca.NotAfter.Sub(ca.NotBefore) != 9999*24*time.Hour {
+		t.Fatal("invalid CA")
+	}
+	assertMissingFile(t, leafPath)
+
+	writeCertConfig(t, dir, "[certificates.web]\nsan = ['WEB.localhost', '2001:db8::1']\n")
+	if out, _, err := runCerts(t, dir); err != nil || !strings.Contains(out, "may need a reload or restart") {
+		t.Fatalf("generate leaf: %v\n%s", err, out)
+	}
+	leaf := readCertificate(t, leafPath)
+	if leaf.IsCA || leaf.NotAfter.Sub(leaf.NotBefore) != 9998*24*time.Hour {
+		t.Fatal("invalid leaf validity or CA status")
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(ca)
+	for _, name := range []string{"localhost", "web", "web.localhost", "127.0.0.1", "::1", "2001:db8::1"} {
+		if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, DNSName: name}); err != nil {
+			t.Errorf("verify leaf for %q: %v", name, err)
+		}
+	}
+	for _, name := range []string{"root-ca.key", "leaf-web.key"} {
+		info, err := os.Stat(filepath.Join(dir, "certificates", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+			t.Errorf("%s has permissions %o", name, info.Mode().Perm())
+		}
+	}
+
+	writeCertConfig(t, dir, "[certificates.web]\nsan = ['2001:0db8::1', 'web.localhost', 'localhost']\n")
+	if out, warnings, err := runCerts(t, dir); err != nil || warnings != "" || !strings.Contains(out, "up to date") {
+		t.Fatalf("no-op rerun: %v\n%s\n%s", err, out, warnings)
+	}
+	if !leaf.Equal(readCertificate(t, leafPath)) {
+		t.Fatal("equivalent SANs replaced leaf")
+	}
+
+	writeCertConfig(t, dir, "[certificates.web]\nsan = ['new.localhost']\n")
+	if out, warnings, err := runCerts(t, dir); err != nil || !strings.Contains(out, "Refreshed") || !strings.Contains(warnings, "Warning") {
+		t.Fatalf("refresh: %v\n%s\n%s", err, out, warnings)
+	}
+	refreshed := readCertificate(t, leafPath)
+	if leaf.Equal(refreshed) || refreshed.VerifyHostname("new.localhost") != nil || refreshed.VerifyHostname("web.localhost") == nil || !ca.Equal(readCertificate(t, caPath)) {
+		t.Fatal("SAN refresh did not preserve the CA and replace the old leaf")
+	}
+}
+
+func certProjectDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeCertConfig(t, dir, "")
+	return dir
+}
+
+func writeCertConfig(t *testing.T, dir, extra string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, "project.toml"), []byte(certProject+extra), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func runCerts(t *testing.T, dir string, args ...string) (string, string, error) {
+	t.Helper()
+	var out, diagnostics bytes.Buffer
+	cmd := cli.NewRootCommand("test")
+	cmd.SetArgs(append([]string{"certs", "--config", filepath.Join(dir, "project.toml")}, args...))
+	cmd.SetOut(&out)
+	cmd.SetErr(&diagnostics)
+	err := cmd.Execute()
+	return out.String(), diagnostics.String(), err
+}
+
+func readCertificate(t *testing.T, path string) *x509.Certificate {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, rest := pem.Decode(data)
+	if block == nil || len(rest) != 0 || block.Type != "CERTIFICATE" {
+		t.Fatal("invalid certificate PEM")
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if key, ok := cert.PublicKey.(*ecdsa.PublicKey); !ok || key.Curve != elliptic.P256() {
+		t.Fatal("expected a P-256 certificate")
+	}
+	return cert
+}
+
+func assertMissingFile(t *testing.T, path string) {
+	t.Helper()
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Fatalf("expected %q to be absent, got %v", path, err)
+	}
+}
+
+func TestCertsCustomPathsAndConflicts(t *testing.T) {
+	dir := certProjectDir(t)
+	writeCertConfig(t, dir, "[certificates.web]\ncert_path = 'tls/web.crt'\nkey_path = 'private/web.key'\n")
+	cert := filepath.Join(dir, "tls", "web.crt")
+	key := filepath.Join(dir, "private", "web.key")
+	if err := os.Mkdir(filepath.Dir(key), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeCertFixture(t, key, []byte("unrelated file"))
+	_, _, err := runCerts(t, dir)
+	if err == nil || !strings.Contains(err.Error(), "ownership conflict") || !strings.Contains(err.Error(), "web.key") {
+		t.Fatalf("unexpected conflict result: %v", err)
+	}
+	assertMissingFile(t, cert)
+	assertMissingFile(t, filepath.Join(dir, "certificates", "root-ca.crt"))
+	if got := readCertFixture(t, key); string(got) != "unrelated file" {
+		t.Fatal("unowned key changed")
+	}
+	if err := os.Remove(key); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := runCerts(t, dir); err != nil {
+		t.Fatal(err)
+	}
+	first := readCertificate(t, cert)
+	originalKey := readCertFixture(t, key)
+
+	writeCertConfig(t, dir, "[certificates.web]\ncert_path = 'elsewhere/web.crt'\nkey_path = 'elsewhere/web.key'\n")
+	out, _, err := runCerts(t, dir)
+	if err != nil || !strings.Contains(out, "Previous output left untouched") ||
+		!strings.Contains(out, filepath.Base(key)) {
+		t.Fatalf("unexpected path move result: %v\n%s", err, out)
+	}
+	if !first.Equal(readCertificate(t, cert)) || !bytes.Equal(originalKey, readCertFixture(t, key)) {
+		t.Fatal("previous outputs changed")
+	}
+	newCert := filepath.Join(dir, "elsewhere", "web.crt")
+	newKey := filepath.Join(dir, "elsewhere", "web.key")
+	if first.Equal(readCertificate(t, newCert)) {
+		t.Fatal("new paths reused the old certificate")
+	}
+	writeCertFixture(t, newKey, []byte("invalid key"))
+	if _, warnings, err := runCerts(t, dir); err != nil || !strings.Contains(warnings, "Warning") {
+		t.Fatalf("repair invalid leaf: %v\n%s", err, warnings)
+	}
+	if err := os.Remove(newCert); err != nil {
+		t.Fatal(err)
+	}
+	if out, _, err := runCerts(t, dir); err != nil || !strings.Contains(out, "Created") {
+		t.Fatalf("repair missing leaf: %v\n%s", err, out)
+	}
+	if _, _, err := runCerts(t, dir); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCertsRefuseInvalidOrUnownedCA(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		change     func(t *testing.T, dir, cert, key string)
+		diagnostic string
+	}{
+		{"missing key", func(t *testing.T, _, _, key string) {
+			removeCertFixture(t, key)
+		}, "missing or incomplete"},
+		{"missing pair", func(t *testing.T, _, cert, key string) {
+			removeCertFixture(t, cert)
+			removeCertFixture(t, key)
+		}, "missing or incomplete"},
+		{"invalid key", func(t *testing.T, _, _, key string) {
+			writeCertFixture(t, key, []byte("invalid key"))
+		}, "invalid"},
+		{"missing state", func(t *testing.T, dir, _, _ string) {
+			removeCertFixture(t, filepath.Join(dir, ".apc", "state.json"))
+		}, "without a matching ownership record"},
+		{"different CA", func(t *testing.T, _, cert, key string) {
+			other := certProjectDir(t)
+			if _, _, err := runCerts(t, other); err != nil {
+				t.Fatal(err)
+			}
+			for _, path := range []string{cert, key} {
+				source := filepath.Join(other, "certificates", filepath.Base(path))
+				writeCertFixture(t, path, readCertFixture(t, source))
+			}
+		}, "does not match"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := certProjectDir(t)
+			if _, _, err := runCerts(t, dir); err != nil {
+				t.Fatal(err)
+			}
+			cert := filepath.Join(dir, "certificates", "root-ca.crt")
+			key := filepath.Join(dir, "certificates", "root-ca.key")
+			tc.change(t, dir, cert, key)
+			writeCertConfig(t, dir, "[certificates.web]\n")
+			wantCert, certErr := os.ReadFile(cert)
+			wantKey, keyErr := os.ReadFile(key)
+			if _, _, err := runCerts(t, dir); err == nil || !strings.Contains(err.Error(), tc.diagnostic) ||
+				!strings.Contains(err.Error(), "manual CA recovery") {
+				t.Fatalf("unexpected CA failure: %v", err)
+			}
+			for i, path := range []string{cert, key} {
+				if []error{certErr, keyErr}[i] != nil {
+					assertMissingFile(t, path)
+				} else if !bytes.Equal(readCertFixture(t, path), [][]byte{wantCert, wantKey}[i]) {
+					t.Fatalf("CA failure changed %q", path)
+				}
+			}
+			assertMissingFile(t, filepath.Join(dir, "certificates", "leaf-web.crt"))
+		})
+	}
+}
+
+func TestCertsRecoverInterruptedPublication(t *testing.T) {
+	for _, target := range []string{"root-ca", "leaf-web"} {
+		t.Run(target, func(t *testing.T) {
+			dir := certProjectDir(t)
+			if target == "leaf-web" {
+				if _, _, err := runCerts(t, dir); err != nil {
+					t.Fatal(err)
+				}
+				writeCertConfig(t, dir, "[certificates.web]\n")
+			}
+			cert := filepath.Join(dir, "certificates", target+".crt")
+			key := filepath.Join(dir, "certificates", target+".key")
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			out := &certificateOutput{afterWrite: func(line string) {
+				if strings.HasPrefix(line, "Created ") && strings.Contains(line, target+".crt") {
+					cancel()
+				}
+			}}
+			cmd := cli.NewRootCommand("test")
+			cmd.SetArgs([]string{"certs", "--config", filepath.Join(dir, "project.toml")})
+			cmd.SetOut(out)
+			cmd.SetErr(&bytes.Buffer{})
+			if err := cmd.ExecuteContext(ctx); !errors.Is(err, context.Canceled) {
+				t.Fatalf("expected interruption, got %v\n%s", err, out)
+			}
+			first := readCertificate(t, cert)
+			assertMissingFile(t, key)
+
+			// A file introduced after interruption must survive recovery.
+			writeCertFixture(t, key, []byte("unrelated file"))
+			if _, _, err := runCerts(t, dir); err == nil || !strings.Contains(err.Error(), "conflicts with the recorded publication") {
+				t.Fatalf("unexpected recovery conflict: %v", err)
+			}
+			if got := readCertFixture(t, key); string(got) != "unrelated file" {
+				t.Fatal("recovery overwrote an unrelated file")
+			}
+			removeCertFixture(t, key)
+			if out, _, err := runCerts(t, dir); err != nil || !strings.Contains(out, target+".key") {
+				t.Fatalf("resume publication: %v\n%s", err, out)
+			}
+			if !first.Equal(readCertificate(t, cert)) {
+				t.Fatal("recovery replaced the already published certificate")
+			}
+			if out, _, err := runCerts(t, dir); err != nil || !strings.Contains(out, "up to date") {
+				t.Fatalf("no-op after recovery: %v\n%s", err, out)
+			}
+		})
+	}
+}
+
+func TestCertsRejectUnsafeOutput(t *testing.T) {
+	dir := certProjectDir(t)
+	writeCertConfig(t, dir, "[certificates.web]\n")
+	if _, _, err := runCerts(t, dir); err != nil {
+		t.Fatal(err)
+	}
+	key := filepath.Join(dir, "certificates", "leaf-web.key")
+	other := filepath.Join(dir, "other")
+	removeCertFixture(t, key)
+	writeCertFixture(t, other, []byte("unrelated file"))
+	if err := os.Link(other, key); err != nil {
+		t.Skipf("hard links unavailable: %v", err)
+	}
+	if _, _, err := runCerts(t, dir); err == nil || !strings.Contains(err.Error(), "exactly one link") {
+		t.Fatalf("unexpected unsafe output result: %v", err)
+	}
+	if got := readCertFixture(t, other); string(got) != "unrelated file" {
+		t.Fatal("hard-linked file changed")
+	}
+	removeCertFixture(t, key)
+	if err := os.Symlink(other, key); err != nil {
+		t.Skipf("symbolic links unavailable: %v", err)
+	}
+	if _, _, err := runCerts(t, dir); err == nil || !strings.Contains(err.Error(), "regular file") {
+		t.Fatalf("unexpected unsafe output result: %v", err)
+	}
+}
+
+type certificateOutput struct {
+	bytes.Buffer
+	afterWrite func(string)
+}
+
+func (out *certificateOutput) Write(p []byte) (int, error) {
+	n, err := out.Buffer.Write(p)
+	out.afterWrite(string(p))
+	return n, err
+}
+
+func readCertFixture(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func writeCertFixture(t *testing.T, path string, data []byte) {
+	t.Helper()
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func removeCertFixture(t *testing.T, path string) {
+	t.Helper()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCertsResumeInterruptedRefresh(t *testing.T) {
+	dir := certProjectDir(t)
+	writeCertConfig(t, dir, "[certificates.web]\n")
+	if _, _, err := runCerts(t, dir); err != nil {
+		t.Fatal(err)
+	}
+	key := filepath.Join(dir, "certificates", "leaf-web.key")
+	oldKey := readCertFixture(t, key)
+	writeCertConfig(t, dir, "[certificates.web]\nsan = ['refresh.localhost']\n")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	out := &certificateOutput{afterWrite: func(line string) {
+		if strings.HasPrefix(line, "Refreshed ") && strings.Contains(line, "leaf-web.crt") {
+			cancel()
+		}
+	}}
+	cmd := cli.NewRootCommand("test")
+	cmd.SetArgs([]string{"certs", "--config", filepath.Join(dir, "project.toml")})
+	cmd.SetOut(out)
+	cmd.SetErr(&bytes.Buffer{})
+	if err := cmd.ExecuteContext(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected interruption, got %v\n%s", err, out)
+	}
+	cert := filepath.Join(dir, "certificates", "leaf-web.crt")
+	refreshed := readCertificate(t, cert)
+	if refreshed.VerifyHostname("refresh.localhost") != nil || !bytes.Equal(oldKey, readCertFixture(t, key)) {
+		t.Fatal("expected a refreshed certificate and the original key at the interruption")
+	}
+	if out, warnings, err := runCerts(t, dir); err != nil ||
+		!strings.Contains(out, "leaf-web.key") || !strings.Contains(warnings, "Warning") {
+		t.Fatalf("resume refresh: %v\n%s\n%s", err, out, warnings)
+	}
+	if !refreshed.Equal(readCertificate(t, cert)) || bytes.Equal(oldKey, readCertFixture(t, key)) {
+		t.Fatal("recovery did not complete the original refresh")
+	}
+}

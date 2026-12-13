@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ogobrecht/apc/internal/projectstate"
+	"github.com/ogobrecht/apc/internal/safepath"
 )
 
 type directoryStamp struct {
@@ -96,7 +97,7 @@ func (x extraction) read() (projectstate.Snapshot, extractionSuccess, *extractio
 }
 
 func inspectDirectory(parent *os.Root, name string) (*directoryStamp, error) {
-	root, err := openChild(parent, name, false)
+	root, err := safepath.OpenChild(parent, name, false)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -113,11 +114,11 @@ func inspectDirectory(parent *os.Root, name string) (*directoryStamp, error) {
 	if err != nil {
 		return nil, err
 	}
-	id, _, err := identify(file, info)
+	id, _, err := safepath.Identify(file, info)
 	if err != nil {
 		return nil, err
 	}
-	current, err := exactEntry(parent, name)
+	current, err := safepath.ExactEntry(parent, name)
 	if err != nil {
 		return nil, err
 	}
@@ -128,7 +129,7 @@ func inspectDirectory(parent *os.Root, name string) (*directoryStamp, error) {
 }
 
 func directoryEmpty(parent *os.Root, name string) (bool, error) {
-	dir, err := openChild(parent, name, false)
+	dir, err := safepath.OpenChild(parent, name, false)
 	if err != nil {
 		return false, err
 	}
@@ -153,7 +154,7 @@ func (x extraction) recover(ctx context.Context) error {
 	if pending.Success.Owner.Name != x.name {
 		return fmt.Errorf("restore download name %q to recover its pending extraction", pending.Success.Owner.Name)
 	}
-	parent, err := openParent(x.path, false)
+	parent, err := safepath.OpenParent(x.path, false)
 	if err != nil {
 		return fmt.Errorf("open recorded extraction parent: %w", err)
 	}
@@ -195,10 +196,10 @@ func (x extraction) verify(parent *os.Root, p extractionIntent, expected replace
 	if err := x.lock.Check(); err != nil {
 		return err
 	}
-	if err := verifyParent(x.path, parent); err != nil {
+	if err := safepath.VerifyParent(x.path, parent); err != nil {
 		return err
 	}
-	id, err := parentIdentity(parent)
+	id, err := safepath.ParentIdentity(parent)
 	if err != nil {
 		return err
 	}
@@ -287,7 +288,7 @@ func (x extraction) rollback(ctx context.Context, parent *os.Root, p extractionI
 	if err := x.verify(parent, p, *entries); err != nil {
 		return errors.Join(errExtractionConflict, err)
 	}
-	if err := renameDirectory(parent, p.backup(), parent, filepath.Base(x.path)); err != nil {
+	if err := safepath.RenameExclusive(parent, p.backup(), parent, filepath.Base(x.path)); err != nil {
 		return fmt.Errorf("restore extraction backup: %w", err)
 	}
 	entries.destination, entries.backup = entries.backup, nil

@@ -11,6 +11,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/ogobrecht/apc/internal/safepath"
 )
 
 const fetchTimeout = 30 * time.Minute
@@ -61,7 +63,7 @@ func (f Fetcher) openSource(ctx context.Context, path string) (source, error) {
 	if !entry.Mode().IsRegular() {
 		return source{}, errors.New("expected a regular local source file")
 	}
-	file, err := os.OpenFile(path, os.O_RDONLY|nonblock, 0)
+	file, err := os.OpenFile(path, os.O_RDONLY|safepath.Nonblock, 0)
 	if err != nil {
 		return source{}, err
 	}

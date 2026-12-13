@@ -1,4 +1,5 @@
-package downloads
+// Package safepath checks filesystem entries before managed output publication.
+package safepath
 
 import (
 	"errors"
@@ -11,18 +12,18 @@ import (
 	"strings"
 )
 
-// openParent walks from the volume root, rejecting aliases and symlinks in
+// OpenParent walks from the volume root, rejecting aliases and symlinks in
 // every component. Mutations use the returned directory handle.
-func openParent(path string, create bool) (*os.Root, error) {
+func OpenParent(path string, create bool) (*os.Root, error) {
 	volume := filepath.VolumeName(path)
 	anchor := volume + string(filepath.Separator)
 	if runtime.GOOS == "windows" {
 		if strings.HasPrefix(volume, `\\?\`) || strings.HasPrefix(volume, `\\.\`) {
-			return nil, errors.New("unsafe download path: Windows device namespace")
+			return nil, errors.New("unsafe path: Windows device namespace")
 		}
 		for component := range strings.SplitSeq(strings.TrimPrefix(path, anchor), string(filepath.Separator)) {
 			if strings.Contains(component, ":") || strings.TrimRight(component, ". ") != component {
-				return nil, fmt.Errorf("unsafe download path component %q", component)
+				return nil, fmt.Errorf("unsafe path component %q", component)
 			}
 		}
 	}
@@ -35,7 +36,7 @@ func openParent(path string, create bool) (*os.Root, error) {
 		if component == "" {
 			continue
 		}
-		child, err := openChild(root, component, create)
+		child, err := OpenChild(root, component, create)
 		root.Close()
 		if err != nil {
 			return nil, err
@@ -45,15 +46,15 @@ func openParent(path string, create bool) (*os.Root, error) {
 	return root, nil
 }
 
-// openChild checks the directory entry before opening it and verifies that the
+// OpenChild checks the directory entry before opening it and verifies that the
 // opened handle and the current entry still identify the checked directory.
-func openChild(root *os.Root, name string, create bool) (*os.Root, error) {
-	before, err := exactEntry(root, name)
+func OpenChild(root *os.Root, name string, create bool) (*os.Root, error) {
+	before, err := ExactEntry(root, name)
 	if errors.Is(err, os.ErrNotExist) && create {
 		if err := root.Mkdir(name, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
 			return nil, err
 		}
-		before, err = exactEntry(root, name)
+		before, err = ExactEntry(root, name)
 	}
 	if err != nil {
 		return nil, err
@@ -70,7 +71,7 @@ func openChild(root *os.Root, name string, create bool) (*os.Root, error) {
 		child.Close()
 		return nil, err
 	}
-	current, err := exactEntry(root, name)
+	current, err := ExactEntry(root, name)
 	if err != nil {
 		child.Close()
 		return nil, err
@@ -82,7 +83,8 @@ func openChild(root *os.Root, name string, create bool) (*os.Root, error) {
 	return child, nil
 }
 
-func exactEntry(dir *os.Root, name string) (os.FileInfo, error) {
+// ExactEntry inspects an entry without following symlinks or accepting aliases.
+func ExactEntry(dir *os.Root, name string) (os.FileInfo, error) {
 	info, err := dir.Lstat(name)
 	if err != nil {
 		return nil, err
@@ -108,7 +110,8 @@ func exactEntry(dir *os.Root, name string) (os.FileInfo, error) {
 	}
 }
 
-func parentIdentity(dir *os.Root) (string, error) {
+// ParentIdentity returns the filesystem identity of an opened directory.
+func ParentIdentity(dir *os.Root) (string, error) {
 	file, err := dir.Open(".")
 	if err != nil {
 		return "", err
@@ -118,12 +121,13 @@ func parentIdentity(dir *os.Root) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	id, _, err := identify(file, info)
+	id, _, err := Identify(file, info)
 	return id, err
 }
 
-func verifyParent(path string, dir *os.Root) error {
-	current, err := openParent(path, false)
+// VerifyParent checks that the current path still leads to the opened parent.
+func VerifyParent(path string, dir *os.Root) error {
+	current, err := OpenParent(path, false)
 	if err != nil {
 		return fmt.Errorf("recheck target parent: %w", err)
 	}

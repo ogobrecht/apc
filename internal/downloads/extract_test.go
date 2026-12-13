@@ -14,6 +14,7 @@ import (
 
 	"github.com/ogobrecht/apc/internal/config"
 	"github.com/ogobrecht/apc/internal/projectstate"
+	"github.com/ogobrecht/apc/internal/safepath"
 )
 
 func extractionProject(dir string, refresh bool) *config.Project {
@@ -513,7 +514,7 @@ func TestExtractionRenameDoesNotReplaceEmptyOccupant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := renameDirectory(parent, "stage", parent, "occupied"); err == nil {
+	if err := safepath.RenameExclusive(parent, "stage", parent, "occupied"); err == nil {
 		t.Fatal("rename clobbered an empty directory")
 	}
 	after, err := parent.Stat("occupied")
