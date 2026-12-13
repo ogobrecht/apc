@@ -111,7 +111,7 @@ func (p verifiedPod) hasServiceMember(container podman.ContainerInspection) bool
 
 func serviceNames(project *config.Project, names []string) ([]string, error) {
 	if len(names) == 0 {
-		return slices.Sorted(maps.Keys(project.Services)), nil
+		return sortedServiceNames(project), nil
 	}
 	var unknown []string
 	for _, name := range names {
@@ -123,4 +123,8 @@ func serviceNames(project *config.Project, names []string) ([]string, error) {
 		return nil, fmt.Errorf("unknown services: %q", unknown)
 	}
 	return names, nil
+}
+
+func sortedServiceNames(project *config.Project) []string {
+	return slices.Sorted(maps.Keys(project.Services))
 }

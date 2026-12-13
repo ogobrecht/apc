@@ -36,9 +36,8 @@ func NewDashboard(adapter ServiceInspector, project *config.Project) Dashboard {
 
 // Configured returns the configured pod and sorted Services before runtime inspection.
 func (d Dashboard) Configured() DashboardSnapshot {
-	names, _ := serviceNames(d.project, nil)
 	snapshot := DashboardSnapshot{PodName: d.project.Pod.Name, PodStatus: "unknown"}
-	for _, name := range names {
+	for _, name := range sortedServiceNames(d.project) {
 		snapshot.Services = append(snapshot.Services, DashboardService{Name: name, Status: "unknown"})
 	}
 	return snapshot
@@ -65,25 +64,27 @@ func (d Dashboard) Refresh(ctx context.Context) (DashboardSnapshot, error) {
 	}
 
 	var failures []error
-	for i, entry := range snapshot.Services {
+	for i := range snapshot.Services {
 		if err := ctx.Err(); err != nil {
 			failures = append(failures, err)
 			break
 		}
+		entry := &snapshot.Services[i]
 		container, err := pod.inspectService(ctx, d.adapter, entry.Name)
 		switch {
 		case errors.Is(err, podman.ErrContainerMissing):
-			snapshot.Services[i].Status = "missing"
+			entry.Status = "missing"
+			continue
 		case err != nil:
 			failures = append(failures, err)
-		default:
-			status, err := container.Status()
-			if err != nil {
-				failures = append(failures, fmt.Errorf("service %q: %w", entry.Name, err))
-			} else {
-				snapshot.Services[i].Status = status
-			}
+			continue
 		}
+		status, err := container.Status()
+		if err != nil {
+			failures = append(failures, fmt.Errorf("service %q: %w", entry.Name, err))
+			continue
+		}
+		entry.Status = status
 	}
 	return snapshot, errors.Join(failures...)
 }
@@ -94,5 +95,6 @@ func (d Dashboard) Inspect(ctx context.Context, name string) (json.RawMessage, e
 	if err != nil {
 		return nil, err
 	}
+	// A successful explicit selection returns one object per requested Service.
 	return objects[0], nil
 }

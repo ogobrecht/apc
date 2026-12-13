@@ -34,17 +34,17 @@ type dashboardQuery interface {
 }
 
 type dashboard struct {
-	ctx      context.Context
-	query    dashboardQuery
-	snapshot service.DashboardSnapshot
-	verified bool
-	loading  bool
-	loadErr  error
-	selected int
-	help     bool
-	width    int
-	height   int
-	detail   *inspection
+	ctx                  context.Context
+	query                dashboardQuery
+	snapshot             service.DashboardSnapshot
+	hasSuccessfulRefresh bool
+	refreshing           bool
+	refreshErr           error
+	selected             int
+	help                 bool
+	width                int
+	height               int
+	detail               *inspection
 }
 
 type inspection struct {
@@ -70,24 +70,24 @@ type inspectionResult struct {
 func newDashboard(ctx context.Context, query dashboardQuery) *dashboard {
 	return &dashboard{
 		ctx: ctx, query: query, snapshot: query.Configured(),
-		loading: true, width: 80, height: 24,
+		refreshing: true, width: 80, height: 24,
 	}
 }
 
 func (m *dashboard) Init() tea.Cmd {
-	return m.refresh()
+	return m.startRefresh()
 }
 
-func (m *dashboard) refresh() tea.Cmd {
-	m.loading = true
+func (m *dashboard) startRefresh() tea.Cmd {
+	m.refreshing = true
 	ctx, query := m.ctx, m.query
 	return func() tea.Msg {
 		snapshot, err := query.Refresh(ctx)
-		return refreshResult{snapshot, err}
+		return refreshResult{snapshot: snapshot, err: err}
 	}
 }
 
-func (m *dashboard) inspect() tea.Cmd {
+func (m *dashboard) startInspection() tea.Cmd {
 	target := m.detail
 	if target == nil || target.loading {
 		return nil
@@ -114,19 +114,23 @@ func (m *dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.width, m.height = msg.Width, msg.Height
 		}
 	case refreshResult:
-		m.loading, m.loadErr = false, msg.err
-		if msg.err == nil || !m.verified {
+		m.refreshing, m.refreshErr = false, msg.err
+		// Partial observations are useful until the first successful refresh.
+		if msg.err == nil || !m.hasSuccessfulRefresh {
 			m.snapshot = msg.snapshot
-			m.verified = msg.err == nil
+			m.hasSuccessfulRefresh = msg.err == nil
 		}
 	case inspectionResult:
-		if m.detail == msg.target {
-			m.detail.loading, m.detail.err = false, msg.err
-			if msg.err == nil {
-				m.detail.loaded = true
-				m.detail.body.SetContent(msg.text)
-				m.detail.body.GotoTop()
-			}
+		// A canceled inspection may still finish after its view closes.
+		if m.detail != msg.target {
+			break
+		}
+		detail := m.detail
+		detail.loading, detail.err = false, msg.err
+		if msg.err == nil {
+			detail.loaded = true
+			detail.body.SetContent(msg.text)
+			detail.body.GotoTop()
 		}
 	case tea.KeyPressMsg:
 		return m, m.handleKey(msg)
@@ -135,7 +139,8 @@ func (m *dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *dashboard) handleKey(msg tea.KeyPressMsg) tea.Cmd {
-	switch msg.String() {
+	key := msg.String()
+	switch key {
 	case "q", "ctrl+c":
 		return tea.Quit
 	case "?":
@@ -143,10 +148,10 @@ func (m *dashboard) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	case "r":
 		var refresh tea.Cmd
-		if !m.loading {
-			refresh = m.refresh()
+		if !m.refreshing {
+			refresh = m.startRefresh()
 		}
-		return tea.Batch(refresh, m.inspect())
+		return tea.Batch(refresh, m.startInspection())
 	case "esc":
 		if m.detail != nil {
 			m.detail.cancel()
@@ -157,8 +162,7 @@ func (m *dashboard) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	}
 
 	if detail := m.detail; detail != nil {
-		detail.body.SetWidth(m.width)
-		detail.body.SetHeight(m.detailHeight(detail))
+		m.sizeInspectionViewport(&detail.body, m.detailHeader(detail), m.footer())
 		var cmd tea.Cmd
 		detail.body, cmd = detail.body.Update(msg)
 		return cmd
@@ -166,7 +170,7 @@ func (m *dashboard) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	if len(m.snapshot.Services) == 0 {
 		return nil
 	}
-	switch msg.String() {
+	switch key {
 	case "up", "k":
 		m.selected = max(0, m.selected-1)
 	case "down", "j":
@@ -175,7 +179,7 @@ func (m *dashboard) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		body := viewport.New()
 		body.SoftWrap = true
 		m.detail = &inspection{name: m.snapshot.Services[m.selected].Name, body: body}
-		return m.inspect()
+		return m.startInspection()
 	}
 	return nil
 }
@@ -186,10 +190,10 @@ func (m *dashboard) View() tea.View {
 		content = m.servicesView()
 	} else {
 		detail := m.detail
+		header, footer := m.detailHeader(detail), m.footer()
 		body := detail.body
-		body.SetWidth(m.width)
-		body.SetHeight(m.detailHeight(detail))
-		content = m.detailHeader(detail) + "\n" + body.View() + "\n" + m.footer()
+		m.sizeInspectionViewport(&body, header, footer)
+		content = header + "\n" + body.View() + "\n" + footer
 	}
 	view := tea.NewView(lipgloss.NewStyle().MaxWidth(m.width).MaxHeight(m.height).Render(content))
 	view.AltScreen = true
@@ -199,15 +203,16 @@ func (m *dashboard) View() tea.View {
 func (m *dashboard) servicesView() string {
 	title := lipgloss.NewStyle().Bold(true)
 	header := title.Render("Pod "+m.snapshot.PodName) + "  " + terminalText(m.snapshot.PodStatus)
-	if status := requestStatus(m.loading, m.verified, m.loadErr); status != "" {
+	if status := requestStatus(m.refreshing, m.hasSuccessfulRefresh, m.refreshErr); status != "" {
 		header += "\n" + status
 	}
 	header += "\n\n" + title.Render("Services") + "\n"
+	footer := m.footer()
 	if len(m.snapshot.Services) == 0 {
-		return header + "No configured Services\n\n" + m.footer()
+		return header + "No configured Services\n\n" + footer
 	}
 
-	height := max(1, m.height-lipgloss.Height(header)-lipgloss.Height(m.footer())-1)
+	height := max(1, m.height-lipgloss.Height(header)-lipgloss.Height(footer)-1)
 	start := min(max(0, m.selected-height+1), max(0, len(m.snapshot.Services)-height))
 	var rows strings.Builder
 	for i := start; i < min(len(m.snapshot.Services), start+height); i++ {
@@ -219,7 +224,7 @@ func (m *dashboard) servicesView() string {
 			rows.WriteString("  " + row + "\n")
 		}
 	}
-	return header + rows.String() + "\n" + m.footer()
+	return header + rows.String() + "\n" + footer
 }
 
 func (m *dashboard) detailHeader(detail *inspection) string {
@@ -230,8 +235,9 @@ func (m *dashboard) detailHeader(detail *inspection) string {
 	return header
 }
 
-func (m *dashboard) detailHeight(detail *inspection) int {
-	return max(1, m.height-lipgloss.Height(m.detailHeader(detail))-lipgloss.Height(m.footer()))
+func (m *dashboard) sizeInspectionViewport(body *viewport.Model, header, footer string) {
+	body.SetWidth(m.width)
+	body.SetHeight(max(1, m.height-lipgloss.Height(header)-lipgloss.Height(footer)))
 }
 
 func (m *dashboard) footer() string {
