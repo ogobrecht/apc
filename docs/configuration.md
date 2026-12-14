@@ -62,12 +62,13 @@ name = "apex-playground"
 ports = [ "1521:1521" ]
 environment = [ "ORACLE_PWD=oracle" ]
 volumes = [
-    "oracle-free-data:/opt/oracle/oradata",
+    "apex-playground-db-data:/opt/oracle/oradata",
     "..:/workdir",
-    "./scripts/db/startup:/opt/oracle/scripts/startup" ]
+    "./services/db/startup:/opt/oracle/scripts/startup" ]
 image = "container-registry.oracle.com/database/free:latest"
 
 # Oracle REST Data Services (ORDS): https://www.oracle.com/database/technologies/appdev/rest.html
+# https://localhost:8080
 [services.ords]
 ports = [ "8080:8080", "8443:8443" ]
 environment = [
@@ -75,30 +76,36 @@ environment = [
     "DBPORT=1521",
     "DBSERVICENAME=freepdb1",
     "ORACLE_PWD=oracle",
+    "ORACLE_USER_PWD=oracle",
     "APEX_PWD=apex",
     "DEBUG=false",
     "FORCE_SECURE=true" ]
 volumes = [
-    "./config/ords:/etc/ords/config",
-    "./apex:/opt/oracle/apex" ]
+    "./services/ords:/etc/ords/config",
+    "./apex-latest/apex:/opt/oracle/apex" ]
 image = "container-registry.oracle.com/database/ords:latest"
 
 # MailDev: https://github.com/maildev/maildev
+# http://localhost:1080
 [services.maildev]
 ports = [ "1080:1080", "1025:1025" ]
 image = "docker.io/maildev/maildev:latest"
 
 # GLAuth: https://github.com/glauth/glauth
+# http://localhost:1081
 [services.glauth]
-ports = [ "8389:8389", "8636:8636" ]
+ports = [ "1081:1081", "1389:1389" ]
+volumes = [ "./services/glauth:/app/config" ]
 image = "docker.io/glauth/glauth:latest"
 
 # Dex: https://github.com/dexidp/dex
+# https://localhost:1082/dex
+# https://localhost:1082/dex/.well-known/openid-configuration
 [services.dex]
-ports = [ "5556:5556" ]
-volumes = [ "./config/dex/config.yaml:/etc/dex/config.yaml:Z" ]
+ports = [ "1082:1082" ]
+volumes = [ "./services/dex:/dex" ]
 image = "ghcr.io/dexidp/dex:latest"
-command = [ "dex", "serve", "/etc/dex/config.yaml" ]
+command = [ "dex", "serve", "/dex/config.yaml" ]
 
 # Oracle SQLcl: https://www.oracle.com/database/sqldeveloper/technologies/sqlcl/
 [clients.sqlcl]
@@ -109,12 +116,22 @@ image = "container-registry.oracle.com/database/sqlcl:latest"
 [downloads.apex]
 source = "https://download.oracle.com/otn_software/apex/apex-latest.zip"
 target = "downloads/apex-latest.zip"
-extract_to = "apex"
+extract_to = "apex-latest"
+
+# Root certificates in Mozilla’s root store with the websites (TLS/SSL) trust bit enabled. Common CA Database: https://www.ccadb.org/resources[downloads.roots]
+[downloads.roots]
+source = "https://ccadb.my.salesforce-sites.com/mozilla/IncludedRootsPEMTxt?TrustBitsInclude=Websites"
+target = "certificates/trusted-root-certificates.txt"
 
 [certificates.ords]
 san = [ "localhost", "ords.localhost" ]
-cert_path = "config/ords/ssl/cert.crt"
-key_path = "config/ords/ssl/key.key"
+cert_path = "services/ords/ssl/cert.crt"
+key_path = "services/ords/ssl/key.key"
+
+[certificates.dex]
+san = [ "localhost", "dex.localhost" ]
+cert_path = "services/dex/tls.crt"
+key_path = "services/dex/tls.key"
 
 [commands.sql]
 command = ["sql", "-S"]
