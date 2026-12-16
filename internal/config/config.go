@@ -63,11 +63,15 @@ type Download struct {
 	FetchAlways bool    `toml:"fetch_always"`
 }
 
+// CertificateKeyRSA selects an RSA leaf key.
+const CertificateKeyRSA = "rsa"
+
 // Certificate defines leaf certificate settings for a service.
 type Certificate struct {
-	SAN      []string `toml:"san"`
-	CertPath *string  `toml:"cert_path"`
-	KeyPath  *string  `toml:"key_path"`
+	SAN          []string `toml:"san"`
+	CertPath     *string  `toml:"cert_path"`
+	KeyPath      *string  `toml:"key_path"`
+	KeyAlgorithm *string  `toml:"key_algorithm"`
 }
 
 // Command defines a custom command and its optional container target.

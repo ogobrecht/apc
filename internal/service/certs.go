@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"crypto/x509"
 	"fmt"
 	"maps"
 	"slices"
@@ -24,11 +25,16 @@ func MaintainCertificates(ctx context.Context, project *config.Project, options 
 	leaves := make([]certs.Leaf, 0, len(project.Certificates))
 	for _, name := range slices.Sorted(maps.Keys(project.Certificates)) {
 		definition := project.Certificates[name]
+		algorithm := x509.ECDSA
+		if definition.KeyAlgorithm != nil && *definition.KeyAlgorithm == config.CertificateKeyRSA {
+			algorithm = x509.RSA
+		}
 		leaves = append(leaves, certs.Leaf{
-			Service: name,
-			Cert:    *definition.CertPath,
-			Key:     *definition.KeyPath,
-			SANs:    definition.SAN,
+			Service:      name,
+			Cert:         *definition.CertPath,
+			Key:          *definition.KeyPath,
+			SANs:         definition.SAN,
+			KeyAlgorithm: algorithm,
 		})
 	}
 	root, err := certs.Maintain(ctx, project.Directory, leaves, options.ReportEvent)

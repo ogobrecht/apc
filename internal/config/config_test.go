@@ -87,6 +87,8 @@ command = []
 environment = ["SECRET=sample", "FROM_HOST"]
 volumes = ["./missing:/mnt:ro", "cache:/var/cache", "/scratch"]
 ports = ["[::1]:8090-8091:80-81/tcp", "127.0.0.1::80", "80"]
+[services.ords]
+image = "example/ords"
 [downloads.archive]
 source = "./missing.zip"
 target = "downloads/archive.zip"
@@ -96,6 +98,8 @@ source = 'C:\downloads\file.zip'
 target = "downloads/windows.zip"
 [certificates.web]
 san = ["localhost", "ords.localhost", "127.0.0.1", "::1"]
+[certificates.ords]
+key_algorithm = "rsa"
 [commands]
 `)
 	export := filepath.Join(dir, "apc.json")
@@ -114,12 +118,12 @@ san = ["localhost", "ords.localhost", "127.0.0.1", "::1"]
 	    "environment": ["SECRET=sample", "FROM_HOST"],
 	    "volumes": ["./missing:/mnt:ro", "cache:/var/cache", "/scratch"],
 	    "ports": ["[::1]:8090-8091:80-81/tcp", "127.0.0.1::80", "80"]
-	  }},
+	  }, "ords": {"image": "example/ords"}},
 	  "downloads": {
 	    "archive": {"source": "./missing.zip", "target": "downloads/archive.zip", "extract_to": "./unpacked"},
 	    "windows": {"source": "C:\\downloads\\file.zip", "target": "downloads/windows.zip"}
 	  },
-	  "certificates": {"web": {"san": ["localhost", "ords.localhost", "127.0.0.1", "::1"]}},
+	  "certificates": {"web": {"san": ["localhost", "ords.localhost", "127.0.0.1", "::1"]}, "ords": {"key_algorithm": "rsa"}},
 	  "commands": {}
 	}`
 	var gotJSON, wantJSON any
@@ -189,6 +193,8 @@ func TestValidationPreservesExport(t *testing.T) {
 		{"missing URL host", minimal + "[downloads.x]\nsource = 'https:///DO_NOT_PRINT'\ntarget = 'file'\n", []string{"downloads.x.source"}},
 		{"unused certificate", minimal + "[certificates.db]\n", []string{"certificates.db"}},
 		{"bad SAN", minimal + "[certificates.web]\nsan = ['DO_NOT_PRINT.local']\n", []string{"certificates.web.san[0]"}},
+		{"unknown leaf key algorithm", minimal + "[certificates.web]\nkey_algorithm = 'DO_NOT_PRINT'\n", []string{"certificates.web.key_algorithm"}},
+		{"empty leaf key algorithm", minimal + "[certificates.web]\nkey_algorithm = ''\n", []string{"certificates.web.key_algorithm"}},
 		{"mutually exclusive targets", minimal + "[commands.x]\ncommand = ['echo']\nservice = 'web'\nclient = 'DO_NOT_PRINT'\n", []string{"commands.x", "at most one"}},
 		{"unknown service target", minimal + "[commands.x]\ncommand = ['echo']\nservice = 'DO_NOT_PRINT'\n", []string{"commands.x.service"}},
 		{"unknown client target", minimal + "[commands.x]\ncommand = ['echo']\nclient = 'DO_NOT_PRINT'\n", []string{"commands.x.client"}},

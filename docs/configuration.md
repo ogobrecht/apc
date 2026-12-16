@@ -38,6 +38,7 @@ This table is the v1 field inventory. Named entries use TOML tables keyed by the
 | `certificates.<service-name>.san` | Array of strings | No; default includes `localhost`, `127.0.0.1`, `::1`, and service name | Additional subject alternative names. Use plain DNS hostnames or bare IPv4 or IPv6 addresses. |
 | `certificates.<service-name>.cert_path` | String | No; defaults to `certificates/leaf-<service-name>.crt` | Leaf certificate output path, relative to the config directory when not absolute. |
 | `certificates.<service-name>.key_path` | String | No; defaults to `certificates/leaf-<service-name>.key` | Leaf private-key output path, relative to the config directory when not absolute. |
+| `certificates.<service-name>.key_algorithm` | String | No; default `ecdsa` | Either `ecdsa` (P-256) or `rsa` (3072 bits). Changing the algorithm reissues the leaf on the next `apc certs` run. |
 | `[commands.<name>]` | Table | Optional | User-defined top-level `apc` command; `<name>` must match `^[a-z0-9_-]+$` and must not be a [reserved command name](cli-contract.md#reserved-command-names). |
 | `commands.<name>.command` | Array of strings | Yes | Executable and arguments. |
 | `commands.<name>.service` | String | No | Run inside this configured service. Mutually exclusive with `client`. |
@@ -127,6 +128,7 @@ target = "certificates/trusted-root-certificates.txt"
 san = [ "localhost", "ords.localhost" ]
 cert_path = "services/ords/ssl/cert.crt"
 key_path = "services/ords/ssl/key.key"
+key_algorithm = "rsa"
 
 [certificates.dex]
 san = [ "localhost", "dex.localhost" ]
@@ -142,6 +144,27 @@ command = ["sqlplus", "-S"]
 service = "db"
 ```
 
+## ORDS standalone HTTPS
+
+The example selects `key_algorithm = "rsa"` because ORDS 26.3.2 rejects
+ECDSA leaf keys with `The provided key is not RSA or PKCS8 encoded`. Run
+`apc certs` to issue the RSA leaf and its unencrypted PKCS#8 PEM key using
+the project CA. ORDS 26.3.2 served HTTPS with these APC-generated files.
+
+With the example's `./services/ords:/etc/ords/config` mount, set these entries
+in `services/ords/global/settings.xml` inside the existing `<properties>`
+element. [ORDS standalone settings](https://docs.oracle.com/en/database/oracle/oracle-rest-data-services/26.3/ordig/deploying-and-monitoring-oracle-rest-data-services.html)
+
+```xml
+<entry key="standalone.https.cert">/etc/ords/config/ssl/cert.crt</entry>
+<entry key="standalone.https.cert.key">/etc/ords/config/ssl/key.key</entry>
+<entry key="standalone.https.port">8443</entry>
+```
+
+Ensure the ORDS process can read the certificate and key while keeping the
+key private and out of version control. Restart the Service with
+`apc restart ords` after updating its settings or refreshing its leaf.
+
 ## Validation and invariants
 
 - Validate TOML and schema before any Podman call. Reject unknown keys/fields with precise errors, including line information where available.
@@ -152,6 +175,7 @@ service = "db"
 - Reject user-supplied `pod.labels.managed_by`, `pod.labels."apc.project_id"`, `pod.labels."apc.role"`, and `pod.labels."apc.name"`; APC manages these ownership labels.
 - Validate custom command targets; at most one target may be selected. A service target must exist in services; a client target must exist in clients. Reject custom command names matching any APC top-level command or Cobra's `help` and `completion`; see the [reserved command names](cli-contract.md#reserved-command-names).
 - Each certificate entry must reference an existing service.
+- Accept only the exact values `ecdsa` and `rsa` for `key_algorithm`.
 - Validate port mappings and volume path syntax before execution.
 - For service and client images, require a string. For environment entries, require an array of strings. Pass the strings through as configured and let Podman interpret them.
 - Accept HTTP and HTTPS URLs with a hostname or IP address and local paths, including Windows drive paths such as `C:\downloads\file.zip`. Reject unsupported URL schemes rather than treating them as local paths. Check local source existence and readability only when a fetch is needed. Report remote access errors during the fetch.
