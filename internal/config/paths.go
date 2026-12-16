@@ -53,6 +53,9 @@ func (p *Project) validateResources() error {
 		if _, exists := p.Services[name]; !exists {
 			return fmt.Errorf("%s: must reference a configured service", field)
 		}
+		if cert.KeyAlgorithm != nil && *cert.KeyAlgorithm != "ecdsa" && *cert.KeyAlgorithm != CertificateKeyRSA {
+			return fmt.Errorf("%s.key_algorithm: expected ecdsa or rsa", field)
+		}
 		for i, san := range cert.SAN {
 			if !validSAN(san) {
 				return fmt.Errorf("%s.san[%d]: expected a DNS hostname or bare IP address", field, i)

@@ -6,6 +6,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
@@ -79,6 +80,64 @@ func TestCertsGenerateAndRefresh(t *testing.T) {
 	refreshed := readCertificate(t, leafPath)
 	if leaf.Equal(refreshed) || refreshed.VerifyHostname("new.localhost") != nil || refreshed.VerifyHostname("web.localhost") == nil || !ca.Equal(readCertificate(t, caPath)) {
 		t.Fatal("SAN refresh did not preserve the CA and replace the old leaf")
+	}
+}
+
+func TestCertsSwitchLeafKeyAlgorithm(t *testing.T) {
+	dir := certProjectDir(t)
+	writeCertConfig(t, dir, "[certificates.web]\nkey_algorithm = 'ecdsa'\n")
+	if _, _, err := runCerts(t, dir); err != nil {
+		t.Fatal(err)
+	}
+	certDir := filepath.Join(dir, "certificates")
+	caPath := filepath.Join(certDir, "root-ca.crt")
+	caKeyPath := filepath.Join(certDir, "root-ca.key")
+	ca := readCertificate(t, caPath)
+	caKey := readCertFixture(t, caKeyPath)
+	certPath, keyPath := filepath.Join(certDir, "leaf-web.crt"), filepath.Join(certDir, "leaf-web.key")
+	initial := readCertificate(t, certPath)
+	initialKey := readCertFixture(t, keyPath)
+
+	writeCertConfig(t, dir, "[certificates.web]\nkey_algorithm = 'rsa'\n")
+	interruptCertsAfter(t, dir, "Refreshed ", "leaf-web.crt")
+	rsaLeaf := parseCertificateFixture(t, certPath)
+	if rsaLeaf.Equal(initial) || rsaLeaf.PublicKeyAlgorithm != x509.RSA || !bytes.Equal(initialKey, readCertFixture(t, keyPath)) {
+		t.Fatal("expected the RSA certificate and original ECDSA key at the interruption")
+	}
+	if out, warnings, err := runCerts(t, dir); err != nil ||
+		!strings.Contains(out, "may need a reload or restart") || !strings.Contains(warnings, "Warning") {
+		t.Fatalf("resume RSA refresh: %v\n%s\n%s", err, out, warnings)
+	}
+	if !rsaLeaf.Equal(parseCertificateFixture(t, certPath)) || rsaLeaf.CheckSignatureFrom(ca) != nil {
+		t.Fatal("recovery did not complete the original RSA refresh under the existing CA")
+	}
+	block, rest := pem.Decode(readCertFixture(t, keyPath))
+	if block == nil || block.Type != "PRIVATE KEY" || len(rest) != 0 {
+		t.Fatal("expected a single unencrypted PKCS#8 PEM block")
+	}
+	pair, err := tls.LoadX509KeyPair(certPath, keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rsaKey, ok := pair.PrivateKey.(*rsa.PrivateKey)
+	if !ok || rsaKey.N.BitLen() != 3072 {
+		t.Fatal("expected a matching RSA-3072 key")
+	}
+	if out, warnings, err := runCerts(t, dir); err != nil || warnings != "" || !strings.Contains(out, "up to date") {
+		t.Fatalf("reuse RSA leaf: %v\n%s\n%s", err, out, warnings)
+	}
+
+	writeCertConfig(t, dir, "[certificates.web]\n")
+	if out, warnings, err := runCerts(t, dir); err != nil ||
+		!strings.Contains(out, "may need a reload or restart") || !strings.Contains(warnings, "Warning") {
+		t.Fatalf("refresh back to ECDSA: %v\n%s\n%s", err, out, warnings)
+	}
+	block, _ = pem.Decode(readCertFixture(t, keyPath))
+	ecdsaLeaf := readCertificate(t, certPath)
+	if block == nil || block.Type != "EC PRIVATE KEY" || ecdsaLeaf.PublicKeyAlgorithm != x509.ECDSA ||
+		ecdsaLeaf.CheckSignatureFrom(ca) != nil || !ca.Equal(readCertificate(t, caPath)) ||
+		!bytes.Equal(caKey, readCertFixture(t, caKeyPath)) {
+		t.Fatal("expected a new ECDSA pair and the original CA material")
 	}
 }
 
@@ -218,6 +277,15 @@ func runCerts(t *testing.T, dir string, args ...string) (string, string, error) 
 
 func readCertificate(t *testing.T, path string) *x509.Certificate {
 	t.Helper()
+	cert := parseCertificateFixture(t, path)
+	if key, ok := cert.PublicKey.(*ecdsa.PublicKey); !ok || key.Curve != elliptic.P256() {
+		t.Fatal("expected a P-256 certificate")
+	}
+	return cert
+}
+
+func parseCertificateFixture(t *testing.T, path string) *x509.Certificate {
+	t.Helper()
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -229,9 +297,6 @@ func readCertificate(t *testing.T, path string) *x509.Certificate {
 	cert, err := x509.ParseCertificate(block.Bytes)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if key, ok := cert.PublicKey.(*ecdsa.PublicKey); !ok || key.Curve != elliptic.P256() {
-		t.Fatal("expected a P-256 certificate")
 	}
 	return cert
 }

@@ -13,12 +13,13 @@ import (
 	"github.com/ogobrecht/apc/internal/projectstate"
 )
 
-// Leaf defines one Service's desired certificate outputs and additional SANs.
+// Leaf defines one Service's desired certificate settings.
 type Leaf struct {
-	Service string
-	Cert    string
-	Key     string
-	SANs    []string
+	Service      string
+	Cert         string
+	Key          string
+	SANs         []string
+	KeyAlgorithm x509.PublicKeyAlgorithm
 }
 
 // EventKind identifies a certificate workflow result.
@@ -148,7 +149,7 @@ func (w *workflow) maintain(dir string, leaves []Leaf) (*x509.Certificate, error
 			return nil, err
 		}
 		w.records = snapshot.Records
-		data, err := issue(w.now, "APC project CA", nil, nil, material{})
+		data, err := issue(w.now, "APC project CA", nil, nil, x509.ECDSA, material{})
 		if err != nil {
 			return nil, caError(err)
 		}
@@ -160,10 +161,10 @@ func (w *workflow) maintain(dir string, leaves []Leaf) (*x509.Certificate, error
 	for i, leaf := range leaves {
 		dns, ips := desiredSANs(leaf.Service, leaf.SANs)
 		p := plans[i]
-		if w.owners.Leaves[leaf.Service] == p.paths && reusableLeaf(p.pair(), ca, dns, ips, w.now) {
+		if w.owners.Leaves[leaf.Service] == p.paths && reusableLeaf(p.pair(), ca, dns, ips, leaf.KeyAlgorithm, w.now) {
 			continue
 		}
-		data, err := issue(w.now, leaf.Service, dns, ips, ca)
+		data, err := issue(w.now, leaf.Service, dns, ips, leaf.KeyAlgorithm, ca)
 		if err != nil {
 			return nil, fmt.Errorf("issue certificate for Service %q: %w", leaf.Service, err)
 		}

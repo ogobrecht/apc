@@ -1,6 +1,6 @@
 # If you prefer the allow list template instead of the deny list, see community template:
 # https://github.com/github/gitignore/blob/main/community/Golang/Go.AllowList.gitignore
-#
+
 # Binaries for programs and plugins
 *.exe
 *.exe~
@@ -32,14 +32,14 @@ go.work.sum
 .idea/
 .vscode/
 
+# APC test pod folder
+.pod/
+
+# OS files
+.DS_Store
+
 # Node modules
 node_modules
 
 # Local workdir for arbitrary stuff
 workdir
-
-# APC test folder
-.apc/
-
-# Local development certificates
-certificates/

@@ -2,12 +2,15 @@ package certs
 
 import (
 	"bytes"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"fmt"
 	"net"
 	"net/netip"
 	"slices"
@@ -19,11 +22,12 @@ const (
 	caLifetime        = 9999 * 24 * time.Hour
 	leafLifetime      = 90 * 24 * time.Hour
 	leafRenewalWindow = 30 * 24 * time.Hour
+	rsaKeyBits        = 3072
 )
 
 type material struct {
 	cert *x509.Certificate
-	key  *ecdsa.PrivateKey
+	key  crypto.Signer
 }
 
 func parsePair(certPEM, keyPEM []byte) material {
@@ -32,32 +36,41 @@ func parsePair(certPEM, keyPEM []byte) material {
 		return material{}
 	}
 	keyBlock, rest := pem.Decode(keyPEM)
-	if keyBlock == nil || keyBlock.Type != "EC PRIVATE KEY" || len(bytes.TrimSpace(rest)) != 0 {
+	if keyBlock == nil || len(bytes.TrimSpace(rest)) != 0 {
 		return material{}
 	}
 	cert, err := x509.ParseCertificate(certBlock.Bytes)
 	if err != nil {
 		return material{}
 	}
-	key, err := x509.ParseECPrivateKey(keyBlock.Bytes)
-	if err != nil || key.Curve != elliptic.P256() || !key.PublicKey.Equal(cert.PublicKey) {
-		return material{}
+	switch keyBlock.Type {
+	case "EC PRIVATE KEY":
+		key, err := x509.ParseECPrivateKey(keyBlock.Bytes)
+		if err == nil && key.Curve == elliptic.P256() && key.PublicKey.Equal(cert.PublicKey) {
+			return material{cert, key}
+		}
+	case "PRIVATE KEY":
+		parsed, err := x509.ParsePKCS8PrivateKey(keyBlock.Bytes)
+		key, ok := parsed.(*rsa.PrivateKey)
+		if err == nil && ok && key.N.BitLen() == rsaKeyBits && key.PublicKey.Equal(cert.PublicKey) {
+			return material{cert, key}
+		}
 	}
-	return material{cert, key}
+	return material{}
 }
 
 func validCA(pair material, now time.Time) bool {
 	cert := pair.cert
-	return cert != nil && cert.IsCA && cert.BasicConstraintsValid &&
+	return cert != nil && cert.PublicKeyAlgorithm == x509.ECDSA && cert.IsCA && cert.BasicConstraintsValid &&
 		cert.KeyUsage&x509.KeyUsageCertSign != 0 && len(cert.UnhandledCriticalExtensions) == 0 &&
 		bytes.Equal(cert.RawIssuer, cert.RawSubject) && cert.CheckSignatureFrom(cert) == nil &&
 		cert.NotAfter.Sub(cert.NotBefore) == caLifetime &&
 		!now.Before(cert.NotBefore) && now.Before(cert.NotAfter)
 }
 
-func reusableLeaf(pair, ca material, dns []string, ips []net.IP, now time.Time) bool {
+func reusableLeaf(pair, ca material, dns []string, ips []net.IP, algorithm x509.PublicKeyAlgorithm, now time.Time) bool {
 	cert := pair.cert
-	if cert == nil || cert.IsCA || cert.KeyUsage&x509.KeyUsageDigitalSignature == 0 ||
+	if cert == nil || cert.PublicKeyAlgorithm != algorithm || cert.IsCA || cert.KeyUsage&x509.KeyUsageDigitalSignature == 0 ||
 		cert.NotAfter.Sub(cert.NotBefore) != leafLifetime || cert.NotAfter.Sub(now) <= leafRenewalWindow ||
 		len(cert.EmailAddresses) != 0 || len(cert.URIs) != 0 {
 		return false
@@ -100,9 +113,9 @@ func desiredSANs(service string, extra []string) ([]string, []net.IP) {
 	return dnsSet(dns), ipSet(ips)
 }
 
-func issue(now time.Time, name string, dns []string, ips []net.IP, ca material) ([2][]byte, error) {
+func issue(now time.Time, name string, dns []string, ips []net.IP, algorithm x509.PublicKeyAlgorithm, ca material) ([2][]byte, error) {
 	var result [2][]byte
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, keyBlock, err := generateKey(algorithm)
 	if err != nil {
 		return result, err
 	}
@@ -124,15 +137,38 @@ func issue(now time.Time, name string, dns []string, ips []net.IP, ca material) 
 		template.NotAfter = now.Add(caLifetime)
 		ca = material{template, key}
 	}
-	certDER, err := x509.CreateCertificate(rand.Reader, template, ca.cert, &key.PublicKey, ca.key)
-	if err != nil {
-		return result, err
-	}
-	keyDER, err := x509.MarshalECPrivateKey(key)
+	certDER, err := x509.CreateCertificate(rand.Reader, template, ca.cert, key.Public(), ca.key)
 	if err != nil {
 		return result, err
 	}
 	result[certRole] = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER})
-	result[keyRole] = pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
+	result[keyRole] = pem.EncodeToMemory(&keyBlock)
 	return result, nil
+}
+
+func generateKey(algorithm x509.PublicKeyAlgorithm) (crypto.Signer, pem.Block, error) {
+	switch algorithm {
+	case x509.ECDSA:
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			return nil, pem.Block{}, fmt.Errorf("generate ECDSA key: %w", err)
+		}
+		der, err := x509.MarshalECPrivateKey(key)
+		if err != nil {
+			return nil, pem.Block{}, fmt.Errorf("encode ECDSA key: %w", err)
+		}
+		return key, pem.Block{Type: "EC PRIVATE KEY", Bytes: der}, nil
+	case x509.RSA:
+		key, err := rsa.GenerateKey(rand.Reader, rsaKeyBits)
+		if err != nil {
+			return nil, pem.Block{}, fmt.Errorf("generate RSA key: %w", err)
+		}
+		der, err := x509.MarshalPKCS8PrivateKey(key)
+		if err != nil {
+			return nil, pem.Block{}, fmt.Errorf("encode RSA key: %w", err)
+		}
+		return key, pem.Block{Type: "PRIVATE KEY", Bytes: der}, nil
+	default:
+		return nil, pem.Block{}, fmt.Errorf("unsupported key algorithm %v", algorithm)
+	}
 }

@@ -38,6 +38,7 @@ This table is the v1 field inventory. Named entries use TOML tables keyed by the
 | `certificates.<service-name>.san` | Array of strings | No; default includes `localhost`, `127.0.0.1`, `::1`, and service name | Additional subject alternative names. Use plain DNS hostnames or bare IPv4 or IPv6 addresses. |
 | `certificates.<service-name>.cert_path` | String | No; defaults to `certificates/leaf-<service-name>.crt` | Leaf certificate output path, relative to the config directory when not absolute. |
 | `certificates.<service-name>.key_path` | String | No; defaults to `certificates/leaf-<service-name>.key` | Leaf private-key output path, relative to the config directory when not absolute. |
+| `certificates.<service-name>.key_algorithm` | String | No; default `ecdsa` | Either `ecdsa` (P-256) or `rsa` (3072 bits). Changing the algorithm reissues the leaf on the next `apc certs` run. |
 | `[commands.<name>]` | Table | Optional | User-defined top-level `apc` command; `<name>` must match `^[a-z0-9_-]+$` and must not be a [reserved command name](cli-contract.md#reserved-command-names). |
 | `commands.<name>.command` | Array of strings | Yes | Executable and arguments. |
 | `commands.<name>.service` | String | No | Run inside this configured service. Mutually exclusive with `client`. |
@@ -62,12 +63,13 @@ name = "apex-playground"
 ports = [ "1521:1521" ]
 environment = [ "ORACLE_PWD=oracle" ]
 volumes = [
-    "oracle-free-data:/opt/oracle/oradata",
+    "apex-playground-db-data:/opt/oracle/oradata",
     "..:/workdir",
-    "./scripts/db/startup:/opt/oracle/scripts/startup" ]
+    "./services/db/startup:/opt/oracle/scripts/startup" ]
 image = "container-registry.oracle.com/database/free:latest"
 
 # Oracle REST Data Services (ORDS): https://www.oracle.com/database/technologies/appdev/rest.html
+# https://localhost:8080
 [services.ords]
 ports = [ "8080:8080", "8443:8443" ]
 environment = [
@@ -75,30 +77,36 @@ environment = [
     "DBPORT=1521",
     "DBSERVICENAME=freepdb1",
     "ORACLE_PWD=oracle",
+    "ORACLE_USER_PWD=oracle",
     "APEX_PWD=apex",
     "DEBUG=false",
     "FORCE_SECURE=true" ]
 volumes = [
-    "./config/ords:/etc/ords/config",
-    "./apex:/opt/oracle/apex" ]
+    "./services/ords:/etc/ords/config",
+    "./apex-latest/apex:/opt/oracle/apex" ]
 image = "container-registry.oracle.com/database/ords:latest"
 
 # MailDev: https://github.com/maildev/maildev
+# http://localhost:1080
 [services.maildev]
 ports = [ "1080:1080", "1025:1025" ]
 image = "docker.io/maildev/maildev:latest"
 
 # GLAuth: https://github.com/glauth/glauth
+# http://localhost:1081
 [services.glauth]
-ports = [ "8389:8389", "8636:8636" ]
+ports = [ "1081:1081", "1389:1389" ]
+volumes = [ "./services/glauth:/app/config" ]
 image = "docker.io/glauth/glauth:latest"
 
 # Dex: https://github.com/dexidp/dex
+# https://localhost:1082/dex
+# https://localhost:1082/dex/.well-known/openid-configuration
 [services.dex]
-ports = [ "5556:5556" ]
-volumes = [ "./config/dex/config.yaml:/etc/dex/config.yaml:Z" ]
+ports = [ "1082:1082" ]
+volumes = [ "./services/dex:/dex" ]
 image = "ghcr.io/dexidp/dex:latest"
-command = [ "dex", "serve", "/etc/dex/config.yaml" ]
+command = [ "dex", "serve", "/dex/config.yaml" ]
 
 # Oracle SQLcl: https://www.oracle.com/database/sqldeveloper/technologies/sqlcl/
 [clients.sqlcl]
@@ -109,12 +117,23 @@ image = "container-registry.oracle.com/database/sqlcl:latest"
 [downloads.apex]
 source = "https://download.oracle.com/otn_software/apex/apex-latest.zip"
 target = "downloads/apex-latest.zip"
-extract_to = "apex"
+extract_to = "apex-latest"
+
+# Root certificates in Mozilla’s root store with the websites (TLS/SSL) trust bit enabled. Common CA Database: https://www.ccadb.org/resources[downloads.roots]
+[downloads.roots]
+source = "https://ccadb.my.salesforce-sites.com/mozilla/IncludedRootsPEMTxt?TrustBitsInclude=Websites"
+target = "certificates/trusted-root-certificates.txt"
 
 [certificates.ords]
 san = [ "localhost", "ords.localhost" ]
-cert_path = "config/ords/ssl/cert.crt"
-key_path = "config/ords/ssl/key.key"
+cert_path = "services/ords/ssl/cert.crt"
+key_path = "services/ords/ssl/key.key"
+key_algorithm = "rsa"
+
+[certificates.dex]
+san = [ "localhost", "dex.localhost" ]
+cert_path = "services/dex/tls.crt"
+key_path = "services/dex/tls.key"
 
 [commands.sql]
 command = ["sql", "-S"]
@@ -124,6 +143,27 @@ client = "sqlcl"
 command = ["sqlplus", "-S"]
 service = "db"
 ```
+
+## ORDS standalone HTTPS
+
+The example selects `key_algorithm = "rsa"` because ORDS 26.3.2 rejects
+ECDSA leaf keys with `The provided key is not RSA or PKCS8 encoded`. Run
+`apc certs` to issue the RSA leaf and its unencrypted PKCS#8 PEM key using
+the project CA. ORDS 26.3.2 served HTTPS with these APC-generated files.
+
+With the example's `./services/ords:/etc/ords/config` mount, set these entries
+in `services/ords/global/settings.xml` inside the existing `<properties>`
+element. [ORDS standalone settings](https://docs.oracle.com/en/database/oracle/oracle-rest-data-services/26.3/ordig/deploying-and-monitoring-oracle-rest-data-services.html)
+
+```xml
+<entry key="standalone.https.cert">/etc/ords/config/ssl/cert.crt</entry>
+<entry key="standalone.https.cert.key">/etc/ords/config/ssl/key.key</entry>
+<entry key="standalone.https.port">8443</entry>
+```
+
+Ensure the ORDS process can read the certificate and key while keeping the
+key private and out of version control. Restart the Service with
+`apc restart ords` after updating its settings or refreshing its leaf.
 
 ## Validation and invariants
 
@@ -135,6 +175,7 @@ service = "db"
 - Reject user-supplied `pod.labels.managed_by`, `pod.labels."apc.project_id"`, `pod.labels."apc.role"`, and `pod.labels."apc.name"`; APC manages these ownership labels.
 - Validate custom command targets; at most one target may be selected. A service target must exist in services; a client target must exist in clients. Reject custom command names matching any APC top-level command or Cobra's `help` and `completion`; see the [reserved command names](cli-contract.md#reserved-command-names).
 - Each certificate entry must reference an existing service.
+- Accept only the exact values `ecdsa` and `rsa` for `key_algorithm`.
 - Validate port mappings and volume path syntax before execution.
 - For service and client images, require a string. For environment entries, require an array of strings. Pass the strings through as configured and let Podman interpret them.
 - Accept HTTP and HTTPS URLs with a hostname or IP address and local paths, including Windows drive paths such as `C:\downloads\file.zip`. Reject unsupported URL schemes rather than treating them as local paths. Check local source existence and readability only when a fetch is needed. Report remote access errors during the fetch.

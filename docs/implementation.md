@@ -225,12 +225,17 @@ A rootless Linux smoke test with Podman 6.2.1 pulled a local OCI image and extra
 - For the first release, CA recovery is manual. Explain which old CA files must be moved aside before a new CA can be created; do not automatically remove or replace them or alter the trust store. Once the user has deliberately handled old material, generating and installing a new CA are explicit actions.
 - To retire or recover a lost CA, the user must move aside any remaining CA files and explicitly remove its ownership record from `.apc/state.json` before generating a replacement. Never clear the record automatically.
 - Set the root certificate validity to 9999 days and leaf certificate validity to 90 days. The [Safari login-keychain probe](experiments/https-trust.md#safari-with-ssl-trust-in-the-login-keychain) accepted a 90-day leaf signed by the 9999-day CA and rejected the previous 9998-day leaf. Verify browser acceptance of the actual generated certificates on supported combinations.
-- Use ECDSA P-256 keys for CA and leaf certificates, subject to compatibility verification across supported tools and trust stores.
+- Use an ECDSA P-256 key for the project CA. A Service leaf uses ECDSA P-256
+  by default, with the key in SEC 1 PEM. With `key_algorithm = "rsa"`, issue
+  an RSA-3072 leaf signed by the same project CA and write the private key
+  as unencrypted PKCS#8 PEM.
 - Store project-managed CA material in the `certificates/` directory under the config directory, ignored by git. Name the root certificate `certificates/root-ca.crt` and its private key `certificates/root-ca.key`. The CA is for local development only, never production.
 - A certificate definition may set `cert_path` and `key_path` to choose the leaf certificate and private-key output paths. Resolve relative paths against the config directory. When omitted, use `certificates/leaf-<service>.crt` and `certificates/leaf-<service>.key` under the config directory. Path resolution and defaults apply at runtime; `apc.json` preserves only the configured values as written.
 - Use restrictive key permissions (for example `0600`); never log or commit private keys, and never copy keys into container images.
-- Regenerate leaf certificates if desired SANs change.
-- `apc certs` first creates missing certificates and recreates leaf certificates when their configured SANs change. The `--install` flag installs the verified public root CA into supported current-user trust stores only after certificate generation succeeds. If generation fails, do not attempt installation; clearly report whether generation or installation failed.
+- Regenerate leaf certificates if desired SANs or the selected leaf key
+  algorithm change. Recover interrupted publications using the recorded pair
+  before applying the current configuration.
+- The `--install` flag installs the verified public root CA into supported current-user trust stores only after certificate generation succeeds. If generation fails, do not attempt installation; clearly report whether generation or installation failed.
 - Follow the mkcert design for platform trust-store integration, using Go standard-library crypto primitives where possible.
 - The first release targets warning-free HTTPS in current Safari, Chrome, Edge, and Firefox on their supported desktop platforms when the CA is installed in the relevant trust stores, the service serves the generated certificate, and the URL matches its SANs. Test trust-store installation and browser acceptance for supported combinations. Clearly report any required browser trust store that cannot be configured; do not claim its installation succeeded.
 - If a supported browser rejects the specified certificate lifetimes, track it as a release blocker.
