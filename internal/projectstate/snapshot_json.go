@@ -24,10 +24,10 @@ func encodeSnapshot(snapshot Snapshot) ([]byte, error) {
 	if err := validateRecordKeys("recovery", snapshot.Recovery); err != nil {
 		return nil, err
 	}
-	data, err := json.Marshal(struct {
+	data, err := json.MarshalIndent(struct {
 		Version int `json:"version"`
 		Snapshot
-	}{Version: stateVersion, Snapshot: snapshot})
+	}{Version: stateVersion, Snapshot: snapshot}, "", "  ")
 	// RawMessage payloads can marshal individually but exceed the decoder's
 	// nesting limit once embedded in the snapshot.
 	if err != nil || !utf8.Valid(data) || !json.Valid(data) {

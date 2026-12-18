@@ -183,7 +183,7 @@ func TestWaitingWriterKeepsRecoveryAfterOwnerExit(t *testing.T) {
 	if string(before.Ownership["earlier-writer"]) != fmt.Sprintf("%q", before.ID) {
 		t.Fatalf("earlier ownership record is missing: %+v", before.Ownership)
 	}
-	if string(before.Recovery["downloads"]) != pendingRecord {
+	if !equalRecord(before.Recovery["downloads"], json.RawMessage(pendingRecord)) {
 		t.Fatalf("holder's pending recovery record is missing: %+v", before.Recovery)
 	}
 	waitForWriterAfterOwnerExit(t, dir, alias, owner)
@@ -950,8 +950,8 @@ func TestInterruptedStatePublication(t *testing.T) {
 				if err != nil {
 					t.Fatalf("staged snapshot is incomplete: %v", err)
 				}
-				if staged.ID != first.ID || string(staged.Recovery["downloads"]) != pendingRecord ||
-					string(staged.Recovery["certificates"]) != nextRecord ||
+				if staged.ID != first.ID || !equalRecord(staged.Recovery["downloads"], json.RawMessage(pendingRecord)) ||
+					!equalRecord(staged.Recovery["certificates"], json.RawMessage(nextRecord)) ||
 					string(staged.Ownership["original"]) != fmt.Sprintf("%q", first.ID) {
 					t.Fatalf("staged update lost the project ID or earlier records: %+v", staged)
 				}
@@ -1218,8 +1218,8 @@ func assertRecovery(t *testing.T, dir, id, want string) Snapshot {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.ID != id || string(got.Recovery["downloads"]) != pendingRecord ||
-		string(got.Recovery["certificates"]) != want {
+	if got.ID != id || !equalRecord(got.Recovery["downloads"], json.RawMessage(pendingRecord)) ||
+		!equalRecord(got.Recovery["certificates"], json.RawMessage(want)) {
 		t.Fatalf("unexpected recovery snapshot: %+v", got)
 	}
 	return got

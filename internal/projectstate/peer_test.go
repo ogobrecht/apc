@@ -306,12 +306,6 @@ func probeReadAcrossPublication(dir, key string, pause func() error) error {
 func checkProbeRecords(before, after Records, addedOwnership string) error {
 	ownership := maps.Clone(after.Ownership)
 	delete(ownership, addedOwnership)
-	equalRecord := func(a, b json.RawMessage) bool {
-		// Publication compacts and HTML-escapes RawMessage payloads.
-		before, beforeErr := json.Marshal(a)
-		after, afterErr := json.Marshal(b)
-		return beforeErr == nil && afterErr == nil && bytes.Equal(before, after)
-	}
 	if !maps.EqualFunc(before.Ownership, ownership, equalRecord) {
 		return errors.New("publication changed an existing ownership record")
 	}
@@ -319,4 +313,14 @@ func checkProbeRecords(before, after Records, addedOwnership string) error {
 		return errors.New("publication changed an existing recovery record")
 	}
 	return nil
+}
+
+func equalRecord(a, b json.RawMessage) bool {
+	if len(a) == 0 || len(b) == 0 {
+		return len(a) == len(b)
+	}
+	// Compare records after normalizing JSON whitespace and HTML escaping.
+	before, beforeErr := json.Marshal(a)
+	after, afterErr := json.Marshal(b)
+	return beforeErr == nil && afterErr == nil && bytes.Equal(before, after)
 }

@@ -53,7 +53,7 @@ func TestIdentityPersistsAcrossMove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.ID != first.ID || string(got.Recovery["downloads"]) != pendingRecord {
+	if got.ID != first.ID || !equalRecord(got.Recovery["downloads"], json.RawMessage(pendingRecord)) {
 		t.Fatalf("moved project lost its identity or pending recovery record: %+v", got)
 	}
 	for _, key := range []string{"before-move", "after-move"} {
@@ -95,6 +95,43 @@ func writeFile(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPublishIndentsState(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, stateDir, stateFile)
+	if err := os.Mkdir(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, path, `{"version":1,"project_id":"0123456789abcdef0123456789abcdef","recovery":{"downloads":{"phase":"pending"}}}`)
+
+	if err := WithLock(t.Context(), dir, func(locked *Locked) error {
+		snapshot, err := locked.Read()
+		if err != nil {
+			return err
+		}
+		return locked.Publish(snapshot.Records)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	const want = `{
+  "version": 1,
+  "project_id": "0123456789abcdef0123456789abcdef",
+  "recovery": {
+    "downloads": {
+      "phase": "pending"
+    }
+  }
+}
+`
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != want {
+		t.Fatalf("published state = %s\nwant:\n%s", data, want)
 	}
 }
 
@@ -614,7 +651,7 @@ func TestPublishAdvancesBaselineUnderSameLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	snapshot, err := Read(dir)
-	if err != nil || string(snapshot.Recovery["downloads"]) != pendingRecord || string(snapshot.Ownership["downloads"]) != "true" {
+	if err != nil || !equalRecord(snapshot.Recovery["downloads"], json.RawMessage(pendingRecord)) || string(snapshot.Ownership["downloads"]) != "true" {
 		t.Fatalf("read after repeated publication = %+v, %v", snapshot, err)
 	}
 }
@@ -674,7 +711,7 @@ func TestInitializeRejectsSnapshotAppearingUnderSameLock(t *testing.T) {
 	if got, err := os.ReadFile(path); err != nil || string(got) != replacement {
 		t.Fatalf("unexpected snapshot was changed: %q, %v", got, err)
 	}
-	if got := initialize(t, dir); got.ID != other.ID || string(got.Recovery["downloads"]) != pendingRecord {
+	if got := initialize(t, dir); got.ID != other.ID || !equalRecord(got.Recovery["downloads"], json.RawMessage(pendingRecord)) {
 		t.Fatalf("new lock session did not retain the published snapshot: %+v", got)
 	}
 }
@@ -719,7 +756,7 @@ func TestPublicationPreservesSameSizeEditWithRestoredModTime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	replacement := strings.Replace(string(data), `"version":1`, `"version":2`, 1)
+	replacement := strings.Replace(string(data), `"version": 1`, `"version": 2`, 1)
 	if replacement == string(data) {
 		t.Fatal("fixture is missing version 1")
 	}
@@ -807,13 +844,16 @@ func TestPublicationRejectsChangedStagedSnapshot(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				changed := strings.Replace(string(original), `"version":1`, `"version":2`, 1)
 				if change == "replacement" {
 					writeFile(t, stagedPath+".replacement", string(original))
 					if err := locked.dir.Rename(staged+".replacement", staged); err != nil {
 						return err
 					}
 				} else {
+					changed := strings.Replace(string(original), `"version": 1`, `"version": 2`, 1)
+					if changed == string(original) {
+						t.Fatal("fixture is missing version 1")
+					}
 					writeFile(t, stagedPath, changed)
 					if err := os.Chtimes(stagedPath, info.ModTime(), info.ModTime()); err != nil {
 						return err
