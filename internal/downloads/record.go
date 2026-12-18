@@ -141,9 +141,6 @@ func readRecords(records projectstate.Records, key string) (ownership, *intent, 
 		if err := json.Unmarshal(raw, &pending); err != nil || pending == nil || !pending.valid() {
 			return ownership{}, nil, errors.New("invalid download recovery record")
 		}
-		if pending.Previous != nil && (owner.Name != pending.Owner.Name || owner.Parent != pending.Owner.Parent) {
-			return ownership{}, nil, errors.New("download recovery record does not match the previous owner")
-		}
 	}
 	return owner, pending, nil
 }

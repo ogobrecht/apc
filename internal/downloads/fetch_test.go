@@ -12,7 +12,7 @@ import (
 	"github.com/ogobrecht/apc/internal/projectstate"
 )
 
-func TestFetchOwnership(t *testing.T) {
+func TestFetchRefresh(t *testing.T) {
 	dir := physicalTempDir(t)
 	project := &config.Project{Directory: dir, Downloads: map[string]config.Download{
 		"archive": {Source: "input", Target: "nested/output"},
@@ -40,10 +40,12 @@ func TestFetchOwnership(t *testing.T) {
 	}
 	checkFile(t, result.Path, "refresh")
 	project.Downloads["renamed"] = download
-	if _, err := fetcher.Fetch(context.Background(), project, "renamed", ExplicitPull); err == nil {
-		t.Fatal("renamed download refreshed a target it did not own")
+	delete(project.Downloads, "archive")
+	writeFile(t, filepath.Join(dir, "input"), "renamed refresh")
+	if _, err := fetcher.Fetch(context.Background(), project, "renamed", ExplicitPull); err != nil {
+		t.Fatal(err)
 	}
-	checkFile(t, result.Path, "refresh")
+	checkFile(t, result.Path, "renamed refresh")
 }
 
 func TestSkipDoesNotClaimExistingTarget(t *testing.T) {

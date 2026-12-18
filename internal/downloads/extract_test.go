@@ -52,10 +52,6 @@ func TestExtractionFromExistingArchive(t *testing.T) {
 	dir := physicalTempDir(t)
 	project := extractionProject(dir, false)
 	writeZIP(t, filepath.Join(dir, "output"), "tree/nested/file", "first")
-	if err := os.Mkdir(filepath.Join(dir, "tree"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-
 	result, err := (Fetcher{}).Fetch(t.Context(), project, "archive", ExplicitPull)
 	if err != nil || result.Fetched || !result.Extracted {
 		t.Fatalf("fetch using existing archive = %+v, %v", result, err)
@@ -77,6 +73,82 @@ func TestExtractionFromExistingArchive(t *testing.T) {
 		t.Fatalf("recreate missing extraction = %+v, %v", recreated, err)
 	}
 	checkFile(t, filepath.Join(dir, "tree", "nested", "file"), "first")
+}
+
+func TestExistingExtractionSkipsMissingArchiveUnlessPulledWithRefresh(t *testing.T) {
+	dir := physicalTempDir(t)
+	project := extractionProject(dir, false)
+	dest := filepath.Join(dir, "tree")
+	if err := os.Mkdir(dest, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dest, "file")
+	writeFile(t, file, "local edit")
+	archive := filepath.Join(dir, "output")
+	warnings := 0
+	fetcher := Fetcher{WarnMissingArchive: func(gotArchive, gotDestination string) {
+		warnings++
+		if gotArchive != archive || gotDestination != dest {
+			t.Fatalf("warning paths = %q, %q", gotArchive, gotDestination)
+		}
+	}}
+	for _, mode := range []Mode{Startup, ExplicitPull} {
+		result, err := fetcher.Fetch(t.Context(), project, "archive", mode)
+		if err != nil || result.Fetched || result.Extracted || !result.ArchiveMissing {
+			t.Fatalf("reused extraction = %+v, %v", result, err)
+		}
+	}
+	download := project.Downloads["archive"]
+	download.FetchAlways = true
+	project.Downloads["archive"] = download
+	result, err := fetcher.Fetch(t.Context(), project, "archive", Startup)
+	if err != nil || !result.ArchiveMissing || warnings != 3 {
+		t.Fatalf("startup with fetch_always = %+v, %v, %d warnings", result, err, warnings)
+	}
+	checkMissing(t, archive)
+	checkFile(t, file, "local edit")
+	if _, err := projectstate.Read(dir); !errors.Is(err, projectstate.ErrMissing) {
+		t.Fatalf("reusing the destination initialized state: %v", err)
+	}
+
+	writeZIP(t, filepath.Join(dir, "input"), "tree/refreshed", "new archive")
+	result, err = fetcher.Fetch(t.Context(), project, "archive", ExplicitPull)
+	if err != nil || !result.Fetched || !result.Extracted || result.ArchiveMissing || warnings != 3 {
+		t.Fatalf("refresh with missing archive = %+v, %v, %d warnings", result, err, warnings)
+	}
+	checkMissing(t, file)
+	checkFile(t, filepath.Join(dest, "refreshed"), "new archive")
+}
+
+func TestExplicitRefreshReplacesExistingUnrecordedOutputs(t *testing.T) {
+	dir := physicalTempDir(t)
+	project := extractionProject(dir, true)
+	dest := filepath.Join(dir, "tree")
+	if err := os.Mkdir(dest, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dest, "old")
+	writeFile(t, file, "local edit")
+	archive := filepath.Join(dir, "output")
+	writeFile(t, archive, "invalid old archive")
+	writeZIP(t, filepath.Join(dir, "input"), "tree/new", "fresh")
+	var replaced []string
+	fetcher := Fetcher{Warn: func(path string) { replaced = append(replaced, path) }}
+	result, err := fetcher.Fetch(t.Context(), project, "archive", Startup)
+	if err != nil || result.Fetched || result.Extracted || result.ArchiveMissing {
+		t.Fatalf("startup = %+v, %v", result, err)
+	}
+	checkFile(t, archive, "invalid old archive")
+	checkFile(t, file, "local edit")
+	result, err = fetcher.Fetch(t.Context(), project, "archive", ExplicitPull)
+	if err != nil || !result.Fetched || !result.Extracted {
+		t.Fatalf("refresh = %+v, %v", result, err)
+	}
+	if len(replaced) != 2 || replaced[0] != archive || replaced[1] != dest {
+		t.Fatalf("replacement warnings = %v", replaced)
+	}
+	checkMissing(t, file)
+	checkFile(t, filepath.Join(dest, "new"), "fresh")
 }
 
 func writeTarGzip(t *testing.T, path string, headers ...tar.Header) {
@@ -174,8 +246,8 @@ func TestExtractionRejectsUnsafeArchivesAndRetries(t *testing.T) {
 			checkMissing(t, filepath.Join(dir, "escaped"))
 			checkExtractionSiblings(t, dir, 0)
 			writeZIP(t, source, "tree/file", "explicit retry")
-			if _, err := fetcher.Fetch(t.Context(), project, "archive", Startup); err == nil {
-				t.Fatal("startup refreshed the broken archive")
+			if result, err := fetcher.Fetch(t.Context(), project, "archive", Startup); err != nil || result.Fetched || result.Extracted {
+				t.Fatalf("startup with existing extraction = %+v, %v", result, err)
 			}
 			checkFile(t, file, "original")
 			result, err := fetcher.Fetch(t.Context(), project, "archive", ExplicitPull)
@@ -183,7 +255,10 @@ func TestExtractionRejectsUnsafeArchivesAndRetries(t *testing.T) {
 				t.Fatalf("explicit retry = %+v, %v", result, err)
 			}
 			checkFile(t, file, "explicit retry")
-			// A developer can also fix an existing archive in place.
+			// Removing the destination lets startup extract the repaired archive.
+			if err := os.RemoveAll(filepath.Dir(file)); err != nil {
+				t.Fatal(err)
+			}
 			writeZIP(t, target, "tree/file", "startup retry")
 			result, err = fetcher.Fetch(t.Context(), project, "archive", Startup)
 			if err != nil || result.Fetched || !result.Extracted {
@@ -218,58 +293,40 @@ func TestExtractionRefreshGenerationForIdenticalArchive(t *testing.T) {
 	checkFile(t, file, "source")
 }
 
-func TestExtractionRefusesDestinationWithoutVerifiedOwnership(t *testing.T) {
-	for _, scenario := range []string{"nonempty", "renamed", "substituted", "symlink", "parent symlink"} {
+func TestExtractionRejectsUnsafeDestination(t *testing.T) {
+	for _, scenario := range []string{"file", "symlink", "parent symlink"} {
 		t.Run(scenario, func(t *testing.T) {
 			dir := physicalTempDir(t)
-			project := extractionProject(dir, false)
-			source := filepath.Join(dir, "input")
+			project := extractionProject(dir, true)
+			writeZIP(t, filepath.Join(dir, "input"), "tree/file", "archive")
 			dest := filepath.Join(dir, "tree")
-			name := "archive"
-			writeZIP(t, source, "tree/file", "archive")
-			switch scenario {
-			case "nonempty":
-				if err := os.Mkdir(dest, 0o700); err != nil {
-					t.Fatal(err)
-				}
-				writeFile(t, filepath.Join(dest, "file"), "unexpected")
-			case "symlink", "parent symlink":
+			original := dest
+			if scenario == "file" {
+				writeFile(t, dest, "unexpected")
+			} else {
 				outside := filepath.Join(dir, "outside")
 				if err := os.Mkdir(outside, 0o700); err != nil {
 					t.Fatal(err)
 				}
-				writeFile(t, filepath.Join(outside, "file"), "unexpected")
+				original = filepath.Join(outside, "file")
+				writeFile(t, original, "unexpected")
 				if err := os.Symlink(outside, dest); err != nil {
 					t.Skipf("symlink unavailable: %v", err)
 				}
 				if scenario == "parent symlink" {
-					download := project.Downloads[name]
+					download := project.Downloads["archive"]
 					path := "tree/nested"
 					download.ExtractTo = &path
-					project.Downloads[name] = download
+					project.Downloads["archive"] = download
 				}
-			default:
-				if _, err := (Fetcher{}).Fetch(t.Context(), project, name, Startup); err != nil {
-					t.Fatal(err)
-				}
-				if scenario == "renamed" {
-					project.Downloads["other"] = project.Downloads[name]
-					delete(project.Downloads, name)
-					name = "other"
-				} else {
-					if err := os.Rename(dest, dest+".displaced"); err != nil {
-						t.Fatal(err)
-					}
-					if err := os.Mkdir(dest, 0o700); err != nil {
-						t.Fatal(err)
-					}
-				}
-				writeFile(t, filepath.Join(dest, "file"), "unexpected")
 			}
-			if _, err := (Fetcher{}).Fetch(t.Context(), project, name, Startup); err == nil || !strings.Contains(err.Error(), "extraction destination") {
-				t.Fatalf("destination conflict = %v", err)
+			for _, mode := range []Mode{Startup, ExplicitPull} {
+				if _, err := (Fetcher{}).Fetch(t.Context(), project, "archive", mode); err == nil || !strings.Contains(err.Error(), "extraction destination") {
+					t.Fatalf("unsafe destination error = %v", err)
+				}
 			}
-			checkFile(t, filepath.Join(dest, "file"), "unexpected")
+			checkFile(t, original, "unexpected")
+			checkMissing(t, filepath.Join(dir, "output"))
 			checkExtractionSiblings(t, dir, 0)
 		})
 	}
@@ -312,21 +369,19 @@ func TestExtractionRecoveryAfterProcessExit(t *testing.T) {
 				}
 			}
 
-			// Make retry staging fail so the test observes rollback itself,
-			// including restoration when the original is only at the backup.
+			// Startup recovers a pending publication, then reuses the destination.
 			if phase < extractionPublished {
 				writeFile(t, archive, "broken archive")
-				if _, err := fetcher.Fetch(t.Context(), project, "archive", Startup); err == nil {
-					t.Fatal("retry accepted a broken archive")
-				}
-				checkFile(t, file, "original")
-				writeZIP(t, archive, "tree/file", "refresh")
 			}
 			result, err := fetcher.Fetch(t.Context(), project, "archive", Startup)
-			if err != nil || result.Fetched || result.Extracted != (phase < extractionPublished) {
+			if err != nil || result.Fetched || result.Extracted {
 				t.Fatalf("recovery = %+v, %v", result, err)
 			}
-			checkFile(t, file, "refresh")
+			if phase < extractionPublished {
+				checkFile(t, file, "original")
+			} else {
+				checkFile(t, file, "refresh")
+			}
 			remaining := 0
 			if phase == extractionStaged {
 				remaining = 1 // The exit happened before the stage was recorded.
@@ -526,7 +581,7 @@ func TestExtractionRenameDoesNotReplaceEmptyOccupant(t *testing.T) {
 	}
 }
 
-func TestExtractionUsesRecoveredArchiveGeneration(t *testing.T) {
+func TestStartupReusesExtractionAfterArchiveRecovery(t *testing.T) {
 	for _, published := range []bool{false, true} {
 		t.Run(strconv.FormatBool(published), func(t *testing.T) {
 			dir := physicalTempDir(t)
@@ -552,14 +607,10 @@ func TestExtractionUsesRecoveredArchiveGeneration(t *testing.T) {
 			checkFile(t, file, "original")
 			writeFile(t, source, "startup must use the existing archive")
 			next, err := (Fetcher{}).Fetch(t.Context(), project, "archive", Startup)
-			if err != nil || next.Fetched || next.Extracted != published || (next.Generation != first.Generation) != published {
+			if err != nil || next.Fetched || next.Extracted || (next.Generation != first.Generation) != published {
 				t.Fatalf("startup after interrupted archive refresh = %+v, %v", next, err)
 			}
-			want := "original"
-			if published {
-				want = "refresh"
-			}
-			checkFile(t, file, want)
+			checkFile(t, file, "original")
 		})
 	}
 }

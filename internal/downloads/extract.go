@@ -50,8 +50,24 @@ func containsPath(dir, path string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-func (f Fetcher) extractLocked(ctx context.Context, x extraction, result *Result) error {
-	snapshot, success, _, err := x.read()
+func extractionExists(path string) (bool, error) {
+	parent, err := safepath.OpenParent(path, false)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer parent.Close()
+	directory, err := inspectDirectory(parent, filepath.Base(path))
+	if err != nil || directory == nil {
+		return false, err
+	}
+	return true, safepath.VerifyParent(path, parent)
+}
+
+func (f Fetcher) extractLocked(ctx context.Context, x extraction, result *Result, replace bool) error {
+	snapshot, _, _, err := x.read()
 	if err != nil {
 		return err
 	}
@@ -86,24 +102,17 @@ func (f Fetcher) extractLocked(ctx context.Context, x extraction, result *Result
 	if err != nil {
 		return err
 	}
-	unownedEmpty := false
+	previousEmpty := false
 	if previous != nil {
-		if success.Owner.Name == "" {
-			unownedEmpty, err = directoryEmpty(parent, destination)
-			if err != nil {
-				return err
-			}
-		}
-		owned := success.Owner.Name == x.name && success.Owner.Parent == parentID && success.Directory == previous.ID
-		if !owned && !unownedEmpty {
-			return errors.New("move the existing destination aside or select a different extract_to path because its ownership cannot be verified")
+		if !replace {
+			return errors.New("directory appeared during preparation")
 		}
 		if err := verifyTreeVolume(ctx, parent, destination); err != nil {
 			return err
 		}
-		if owned && !result.Fetched && success.ArchivePath == result.Path &&
-			success.ArchiveGeneration == result.Generation && archive.matches(&success.Archive) {
-			return safepath.VerifyParent(x.path, parent)
+		previousEmpty, err = directoryEmpty(parent, destination)
+		if err != nil {
+			return err
 		}
 	}
 
@@ -115,7 +124,7 @@ func (f Fetcher) extractLocked(ctx context.Context, x extraction, result *Result
 			Archive:           archive.fingerprint,
 		},
 		Previous:      previous,
-		PreviousEmpty: unownedEmpty,
+		PreviousEmpty: previousEmpty,
 	}
 	staged, err := stageExtraction(ctx, parent, next.stage(), destination, archiveParent, archiveName, archive)
 	if err != nil {
@@ -164,13 +173,13 @@ func (f Fetcher) extractLocked(ctx context.Context, x extraction, result *Result
 		if f.Warn != nil {
 			f.Warn(x.path)
 		}
-		if unownedEmpty {
+		if previousEmpty {
 			empty, err := directoryEmpty(parent, destination)
 			if err != nil {
 				return err
 			}
 			if !empty {
-				return errors.New("unowned extraction destination is no longer empty")
+				return errors.New("extraction destination is no longer empty")
 			}
 		}
 		if err := verifyTreeVolume(ctx, parent, destination); err != nil {

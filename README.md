@@ -42,13 +42,13 @@ a file explicitly. APC asks Podman to refresh each distinct image reference
 on every run. Recreate existing containers when you want them to use the
 updated images.
 
-APC fetches missing download targets and refreshes existing targets marked
-`fetch_always = true` when it can verify ownership and replace them safely.
-It also processes configured archive extractions, including retrying a
-failed or missing extraction. APC reports each image and download result,
-continues after individual failures, and exits nonzero if any fail. Service
-bind-mount sources can be created after pulling. See the [download
-workflow](docs/implementation.md#downloads-and-pull) for ownership and
+APC reuses existing download targets and extraction directories. If an
+extraction directory already exists and its archive is missing, APC warns
+and skips fetching the archive. With `fetch_always = true`, `apc pull`
+fetches the source and replaces both the target file and any configured
+extraction directory. APC reports each image and download result, continues
+after individual failures, and exits nonzero if any fail. See the [download
+workflow](docs/implementation.md#downloads-and-pull) for path safety and
 recovery details.
 
 Run `apc certs` to create the project CA and issue TLS certificates for
