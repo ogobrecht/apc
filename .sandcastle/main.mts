@@ -34,7 +34,7 @@ const findOpenPullRequest = async (sandbox: sandcastle.Sandbox): Promise<string>
 };
 
 // Maximum number of plan, implement, review, and publish cycles.
-const MAX_ITERATIONS = 1;
+const MAX_ITERATIONS = 10;
 
 // Install dependencies only in ticket worktrees. The planner bind-mounts
 // the host checkout, so installing there would modify the host node_modules.
