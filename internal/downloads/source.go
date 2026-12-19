@@ -28,7 +28,7 @@ type source struct {
 }
 
 func (f Fetcher) openSource(ctx context.Context, path string) (source, error) {
-	if remoteSource(path) {
+	if isHTTPSource(path) {
 		request, err := http.NewRequestWithContext(ctx, http.MethodGet, path, nil)
 		if err != nil {
 			return source{}, errors.New("invalid HTTP request")
@@ -79,7 +79,7 @@ func (f Fetcher) openSource(ctx context.Context, path string) (source, error) {
 	return source{file, info.Size()}, nil
 }
 
-func remoteSource(path string) bool {
+func isHTTPSource(path string) bool {
 	scheme, _, _ := strings.Cut(path, ":")
 	return strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https")
 }
@@ -90,7 +90,7 @@ func protectLocalSources(project *config.Project, destination string, directory 
 		if err != nil {
 			return fmt.Errorf("download %q source: %w", name, err)
 		}
-		if remoteSource(path) {
+		if isHTTPSource(path) {
 			continue
 		}
 		usesDirectory, err := sourceUsesDirectory(path, directory)
@@ -148,13 +148,13 @@ func sourceUsesDirectory(path string, directory os.FileInfo) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		volume := filepath.VolumeName(target)
+		targetVolume := filepath.VolumeName(target)
 		if filepath.IsAbs(target) {
-			parent = volume + string(filepath.Separator)
+			parent = targetVolume + string(filepath.Separator)
 		} else if len(target) > 0 && os.IsPathSeparator(target[0]) {
 			parent = filepath.VolumeName(parent) + string(filepath.Separator)
 		}
-		components = append(sourceComponents(target[len(volume):]), components...)
+		components = append(sourceComponents(target[len(targetVolume):]), components...)
 	}
 	return false, nil
 }

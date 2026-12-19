@@ -138,19 +138,16 @@ func readBackupLeaf(ctx context.Context, parent *os.Root, name string) (backupEn
 }
 
 func (entry backupEntry) matchesLeaf(other backupEntry) bool {
-	if entry.Mode != other.Mode || !entry.Modified.Equal(other.Modified) || entry.Link != other.Link {
-		return false
-	}
-	if entry.File == nil || other.File == nil {
-		return entry.File == other.File
-	}
-	a, b := entry.File, other.File
-	return a.ID == b.ID && a.Size == b.Size && a.Modified.Equal(b.Modified) && a.SHA256 == b.SHA256
+	return entry.Mode == other.Mode && entry.Modified.Equal(other.Modified) &&
+		entry.Link == other.Link && entry.File.matches(other.File)
 }
 
-func (tree *backupTree) verify(current *backupTree, path string, partial bool) error {
-	if tree == nil || current.Stamp.ID != tree.Stamp.ID || current.Mode != tree.Mode ||
-		(!partial && (!current.Stamp.matches(&tree.Stamp) || len(current.Children) != len(tree.Children))) {
+func (tree *backupTree) verify(current *backupTree, path string, allowPartial bool) error {
+	if tree == nil || current.Stamp.ID != tree.Stamp.ID || current.Mode != tree.Mode {
+		return fmt.Errorf("extraction tree %q changed", path)
+	}
+	// Deletions during cleanup can change directory mtimes and child counts.
+	if !allowPartial && (!current.Stamp.Modified.Equal(tree.Stamp.Modified) || len(current.Children) != len(tree.Children)) {
 		return fmt.Errorf("extraction tree %q changed", path)
 	}
 	for name, child := range current.Children {
@@ -160,7 +157,7 @@ func (tree *backupTree) verify(current *backupTree, path string, partial bool) e
 			return fmt.Errorf("unexpected extraction entry %q", childPath)
 		}
 		if child.Directory != nil {
-			if err := expected.Directory.verify(child.Directory, childPath, partial); err != nil {
+			if err := expected.Directory.verify(child.Directory, childPath, allowPartial); err != nil {
 				return err
 			}
 		} else if !expected.matchesLeaf(child) {
@@ -170,15 +167,15 @@ func (tree *backupTree) verify(current *backupTree, path string, partial bool) e
 	return nil
 }
 
-func verifyBackup(ctx context.Context, parent *os.Root, name string, expected *backupTree, partial bool) error {
+func verifyBackup(ctx context.Context, parent *os.Root, name string, expected *backupTree) error {
 	current, err := snapshotBackup(ctx, parent, name)
 	if err != nil {
 		return err
 	}
-	return expected.verify(current, name, partial)
+	return expected.verify(current, name, false)
 }
 
-func cleanBackup(ctx context.Context, parent *os.Root, name string, intent extractionIntent, partial bool) error {
+func cleanBackup(ctx context.Context, parent *os.Root, name string, intent extractionIntent, allowPartial bool) error {
 	if intent.PreviousTree == nil {
 		// Earlier versions recorded only the directory root. An originally
 		// empty backup can be removed with a single, nonrecursive operation.
@@ -194,7 +191,7 @@ func cleanBackup(ctx context.Context, parent *os.Root, name string, intent extra
 	if err != nil {
 		return err
 	}
-	if err := intent.PreviousTree.verify(current, name, partial); err != nil {
+	if err := intent.PreviousTree.verify(current, name, allowPartial); err != nil {
 		return err
 	}
 	return removeBackupEntries(ctx, parent, name, current)

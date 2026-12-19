@@ -97,27 +97,20 @@ func (f Fetcher) Fetch(ctx context.Context, project *config.Project, name string
 			defer parent.Close()
 			x.parent, x.previous = parent, previous
 			reuseExtraction = previous != nil && !refresh
+			if !reuseExtraction {
+				if err := x.prepareReplacement(ctx, project); err != nil {
+					return extractionError(name, destination, err)
+				}
+			}
 		}
 		checkExtraction := func() error {
 			if x.parent == nil || reuseExtraction {
 				return nil
 			}
-			if err := x.checkReplacement(project); err != nil {
+			if err := x.verifyReplacement(project); err != nil {
 				return extractionError(name, destination, err)
 			}
 			return nil
-		}
-		if err := checkExtraction(); err != nil {
-			return err
-		}
-		if !reuseExtraction && x.previous != nil {
-			x.previousTree, err = snapshotBackup(ctx, x.parent, filepath.Base(x.path))
-			if err != nil {
-				return extractionError(name, destination, err)
-			}
-			if !x.previousTree.Stamp.matches(x.previous) {
-				return extractionError(name, destination, errors.New("extraction destination changed during preparation"))
-			}
 		}
 		fetched, err := f.fetchLocked(ctx, lock, project.Directory, name, path, download, refresh, reuseExtraction, checkExtraction)
 		if err != nil {

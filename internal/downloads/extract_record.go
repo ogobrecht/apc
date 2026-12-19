@@ -270,7 +270,7 @@ func (x extraction) rollback(ctx context.Context, parent *os.Root, p extractionI
 		return errExtractionConflict
 	}
 	if p.PreviousTree != nil {
-		if err := verifyBackup(ctx, parent, p.backup(), p.PreviousTree, false); err != nil {
+		if err := verifyBackup(ctx, parent, p.backup(), p.PreviousTree); err != nil {
 			return errors.Join(errExtractionConflict, err)
 		}
 	} else if err := verifyTreeVolume(ctx, parent, p.backup()); err != nil {
@@ -290,6 +290,7 @@ func (x extraction) cleanup(ctx context.Context, records *projectstate.Records, 
 	if err := x.verify(parent, p, entries); err != nil {
 		return errors.Join(errExtractionConflict, err)
 	}
+	// Only a previously journaled cleanup may have removed backup entries.
 	allowPartial := p.Cleaning
 	if !p.Cleaning && (entries.backup != nil || entries.stage != nil) {
 		p.Cleaning = true

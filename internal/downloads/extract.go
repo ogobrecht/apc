@@ -88,13 +88,31 @@ func (x extraction) verifyBaseline() error {
 	return nil
 }
 
-func (x extraction) checkReplacement(project *config.Project) error {
+func (x extraction) verifyReplacement(project *config.Project) error {
 	if x.previous != nil {
 		if err := protectLocalSources(project, x.path, x.previous.info); err != nil {
 			return err
 		}
 	}
 	return x.verifyBaseline()
+}
+
+func (x *extraction) prepareReplacement(ctx context.Context, project *config.Project) error {
+	if err := x.verifyReplacement(project); err != nil {
+		return err
+	}
+	if x.previous == nil {
+		return nil
+	}
+	tree, err := snapshotBackup(ctx, x.parent, filepath.Base(x.path))
+	if err != nil {
+		return err
+	}
+	if !tree.Stamp.matches(x.previous) {
+		return errors.New("extraction destination changed during preparation")
+	}
+	x.previousTree = tree
+	return nil
 }
 
 func (f Fetcher) extractLocked(ctx context.Context, x extraction, result *Result, project *config.Project) error {
@@ -188,10 +206,10 @@ func (f Fetcher) extractLocked(ctx context.Context, x extraction, result *Result
 		if f.Warn != nil {
 			f.Warn(x.path)
 		}
-		if err := x.checkReplacement(project); err != nil {
+		if err := x.verifyReplacement(project); err != nil {
 			return err
 		}
-		if err := verifyBackup(ctx, parent, destination, x.previousTree, false); err != nil {
+		if err := verifyBackup(ctx, parent, destination, x.previousTree); err != nil {
 			return err
 		}
 		if err := x.verify(parent, next, entries); err != nil {
