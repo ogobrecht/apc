@@ -2,8 +2,10 @@ package cli
 
 import (
 	"fmt"
+	"os"
 	"strings"
 
+	"github.com/charmbracelet/x/term"
 	"github.com/ogobrecht/apc/internal/config"
 	"github.com/ogobrecht/apc/internal/downloads"
 	"github.com/ogobrecht/apc/internal/service"
@@ -83,7 +85,14 @@ func downloadFetcher(cmd *cobra.Command) downloads.Fetcher {
 		Progress: func(name string) downloads.TransferProgress {
 			out := cmd.ErrOrStderr()
 			terminal, restore := terminalColor(out)
-			progress := startDownloadProgress(out, name, terminal)
+			var columns func() int
+			if file, ok := out.(*os.File); terminal && ok {
+				columns = func() int {
+					width, _, _ := term.GetSize(file.Fd())
+					return width
+				}
+			}
+			progress := startDownloadProgress(out, name, columns)
 			return downloads.TransferProgress{
 				Update: progress.update,
 				Finish: func(err error) {

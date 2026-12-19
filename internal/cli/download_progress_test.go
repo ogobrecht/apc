@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 func TestDownloadProgress(t *testing.T) {
@@ -26,10 +28,14 @@ func TestDownloadProgress(t *testing.T) {
 		{name: "cancellation", total: -1, chunks: []int64{5}, updates: []string{"5 bytes"}, err: fmt.Errorf("read: %w", context.Canceled), outcome: "transfer canceled"},
 	}
 	for _, tt := range tests {
-		for _, terminal := range []bool{true, false} {
-			t.Run(fmt.Sprintf("%s/terminal=%t", tt.name, terminal), func(t *testing.T) {
+		for _, width := range []int{80, 0, -1} {
+			t.Run(fmt.Sprintf("%s/width=%d", tt.name, width), func(t *testing.T) {
 				var output bytes.Buffer
-				p := startDownloadProgress(&output, "my\narchive\x1b", terminal)
+				var columns func() int
+				if width >= 0 {
+					columns = func() int { return width }
+				}
+				p := startDownloadProgress(&output, "my\narchive\x1b", columns)
 				for _, count := range tt.chunks {
 					p.lastRedraw = time.Time{}
 					p.update(count, tt.total)
@@ -40,7 +46,7 @@ func TestDownloadProgress(t *testing.T) {
 
 				const name = `Download "my\narchive\x1b": `
 				want := name + "starting\n" + name + tt.outcome + "\n"
-				if terminal {
+				if width > 0 {
 					const clear = "\r\x1b[2K"
 					frames := append([]string{"starting"}, tt.updates...)
 					frames = append(frames, tt.outcome)
@@ -52,5 +58,47 @@ func TestDownloadProgress(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestDownloadProgressFitsTerminal(t *testing.T) {
+	const redraw = "\r\x1b[2K"
+	for _, tt := range []struct {
+		name, prefix string
+	}{
+		{name: "download-with-a-configured-name-longer-than-the-terminal-width", prefix: "do"},
+		{name: strings.Repeat("資料", 10), prefix: "資"},
+	} {
+		t.Run(tt.prefix, func(t *testing.T) {
+			var output bytes.Buffer
+			columns := 40
+			p := startDownloadProgress(&output, tt.name, func() int { return columns })
+			p.update(1, 4)
+			columns = 12
+			p.finish(nil)
+			fmt.Fprintln(&output, "next")
+
+			frames := strings.Split(output.String(), redraw)
+			if len(frames) != 4 || frames[0] != "" {
+				t.Fatalf("unexpected redraws: %q", output.String())
+			}
+			for i, want := range []struct {
+				columns int
+				suffix  string
+			}{
+				{40, "starting"},
+				{40, "25%"},
+				{12, "100%\nnext\n"},
+			} {
+				frame := frames[i+1]
+				line, _, _ := strings.Cut(frame, "\n")
+				if width := ansi.StringWidth(line); width >= want.columns {
+					t.Errorf("frame %q occupies %d of %d columns", line, width, want.columns)
+				}
+				if !strings.HasPrefix(frame, tt.prefix) || !strings.HasSuffix(frame, want.suffix) {
+					t.Errorf("frame %q must start with %q and end with %q", frame, tt.prefix, want.suffix)
+				}
+			}
+		})
 	}
 }
