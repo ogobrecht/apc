@@ -78,6 +78,27 @@ func TestPullProjectImages(t *testing.T) {
 	}
 }
 
+func TestPullProjectEscapesImageAnnouncement(t *testing.T) {
+	const reference = "example.org/tool:1\n\x1b[2J\r\u202e"
+	var stderr strings.Builder
+	adapter := &fakeImages{}
+	project := &config.Project{
+		Clients: map[string]config.Container{"tool": {Image: reference}},
+	}
+
+	if err := service.PullProject(t.Context(), adapter, project, service.PullOptions{Stderr: &stderr}); err != nil {
+		t.Fatal(err)
+	}
+	want := `Pulling example.org/tool:1\n\x1b[2J\r\u202e…` + "\n"
+	if got := stderr.String(); got != want {
+		t.Errorf("announcement = %q, want %q", got, want)
+	}
+	wantCalls := []imageCall{{"pull", reference, podman.PullAlways}}
+	if !slices.Equal(adapter.calls, wantCalls) {
+		t.Errorf("Podman calls = %q, want %q", adapter.calls, wantCalls)
+	}
+}
+
 func TestPrepareServiceImages(t *testing.T) {
 	const local = "example.org/local:latest"
 	const missing = "example.org/missing:latest"

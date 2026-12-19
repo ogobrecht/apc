@@ -7,6 +7,7 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"strconv"
 
 	"github.com/ogobrecht/apc/internal/config"
 	"github.com/ogobrecht/apc/internal/podman"
@@ -106,7 +107,8 @@ func prepareImage(ctx context.Context, adapter ImagePodman, reference string, st
 
 func pullImageWithAnnouncement(ctx context.Context, adapter ImagePodman, reference string, policy podman.PullPolicy, stderr io.Writer) error {
 	if stderr != nil {
-		fmt.Fprintf(stderr, "Pulling %s…\n", reference)
+		quoted := strconv.Quote(reference)
+		fmt.Fprintf(stderr, "Pulling %s…\n", quoted[1:len(quoted)-1])
 	}
 	return adapter.PullImage(ctx, reference, policy)
 }
