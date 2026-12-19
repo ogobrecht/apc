@@ -2,10 +2,8 @@ package cli
 
 import (
 	"fmt"
-	"os"
 	"strings"
 
-	"github.com/charmbracelet/x/term"
 	"github.com/ogobrecht/apc/internal/config"
 	"github.com/ogobrecht/apc/internal/downloads"
 	"github.com/ogobrecht/apc/internal/service"
@@ -83,23 +81,7 @@ func downloadFetcher(cmd *cobra.Command) downloads.Fetcher {
 			cmd.PrintErrf("Warning: skipping missing archive %q because extraction destination %q already exists\n", archive, destination)
 		},
 		Progress: func(name string) downloads.TransferProgress {
-			out := cmd.ErrOrStderr()
-			terminal, restore := terminalColor(out)
-			var columns func() int
-			if file, ok := out.(*os.File); terminal && ok {
-				columns = func() int {
-					width, _, _ := term.GetSize(file.Fd())
-					return width
-				}
-			}
-			progress := startDownloadProgress(out, name, columns)
-			return downloads.TransferProgress{
-				Update: progress.update,
-				Finish: func(err error) {
-					defer restore()
-					progress.finish(err)
-				},
-			}
+			return reportDownloadProgress(cmd.ErrOrStderr(), name)
 		},
 	}
 }

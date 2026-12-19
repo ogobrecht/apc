@@ -102,3 +102,18 @@ func TestDownloadProgressFitsTerminal(t *testing.T) {
 		})
 	}
 }
+
+func TestDownloadProgressKeepsLastTerminalWidth(t *testing.T) {
+	var output bytes.Buffer
+	columns := 10
+	p := startDownloadProgress(&output, "資料", func() int { return columns })
+	columns = 0
+	p.finish(errors.New("open source"))
+
+	// Nine columns fit the compact outcome and separator with one column
+	// left for the two-column first character of the name.
+	const want = "\r\x1b[2Kstarting\r\x1b[2Kfailed\n"
+	if got := output.String(); got != want {
+		t.Errorf("stderr = %q, want %q", got, want)
+	}
+}
