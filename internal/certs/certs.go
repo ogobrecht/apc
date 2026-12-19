@@ -87,7 +87,7 @@ func (w *workflow) emit(kind EventKind, service, path string) {
 }
 
 // Maintain creates or refreshes certificates under the project state lock and returns the verified public root.
-// The pod name is used in the Common Name when issuing a new root.
+// It uses the validated pod name for the Common Name of a newly issued root.
 func Maintain(ctx context.Context, dir, podName string, leaves []Leaf, report func(Event)) (*x509.Certificate, error) {
 	root := paths{
 		filepath.Join(dir, "certificates", "root-ca.crt"),
@@ -150,11 +150,7 @@ func (w *workflow) maintain(dir, podName string, leaves []Leaf) (*x509.Certifica
 			return nil, err
 		}
 		w.records = snapshot.Records
-		const prefix, suffix = "APC project CA (", ")"
-		// RFC 5280 limits the Common Name to 64 characters. Validated pod names are ASCII.
-		const maxPodNameLength = 64 - len(prefix) - len(suffix)
-		commonName := prefix + podName[:min(len(podName), maxPodNameLength)] + suffix
-		data, err := issue(w.now, commonName, nil, nil, x509.ECDSA, material{})
+		data, err := issueRoot(w.now, podName)
 		if err != nil {
 			return nil, caError(err)
 		}

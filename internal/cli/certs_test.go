@@ -102,6 +102,7 @@ func TestCertsGenerateAndRefresh(t *testing.T) {
 func TestCertsRootCommonNameLength(t *testing.T) {
 	const leafConfig = "[certificates.web]\n"
 	maxPodName := strings.Repeat("a", 46) + "b"
+	wantCommonName := "APC project CA (" + maxPodName + ")"
 	for _, tt := range []struct {
 		name    string
 		podName string
@@ -112,16 +113,16 @@ func TestCertsRootCommonNameLength(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := certProjectDir(t)
 			writeCertConfigWithPodName(t, dir, tt.podName, leafConfig)
-			if _, _, err := runCerts(t, dir); err != nil {
-				t.Fatal(err)
+			if out, warnings, err := runCerts(t, dir); err != nil {
+				t.Fatalf("generate certificates: %v\n%s\n%s", err, out, warnings)
 			}
 			certDir := filepath.Join(dir, "certificates")
 			rootPath := filepath.Join(certDir, "root-ca.crt")
 			leafPath := filepath.Join(certDir, "leaf-web.crt")
 			root := readCertificate(t, rootPath)
 			leaf := readCertificate(t, leafPath)
-			if got, want := root.Subject.CommonName, "APC project CA ("+maxPodName+")"; got != want {
-				t.Fatalf("CA Common Name = %q, want %q", got, want)
+			if got := root.Subject.CommonName; got != wantCommonName {
+				t.Fatalf("CA Common Name = %q, want %q", got, wantCommonName)
 			}
 			roots := x509.NewCertPool()
 			roots.AddCert(root)
@@ -130,8 +131,8 @@ func TestCertsRootCommonNameLength(t *testing.T) {
 			}
 
 			writeCertConfig(t, dir, leafConfig)
-			if _, _, err := runCerts(t, dir); err != nil {
-				t.Fatalf("rerun after pod rename: %v", err)
+			if out, warnings, err := runCerts(t, dir); err != nil {
+				t.Fatalf("rerun after pod rename: %v\n%s\n%s", err, out, warnings)
 			}
 			if !root.Equal(readCertificate(t, rootPath)) {
 				t.Error("pod rename replaced the CA")

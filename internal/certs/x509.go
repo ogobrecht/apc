@@ -113,6 +113,20 @@ func desiredSANs(service string, extra []string) ([]string, []net.IP) {
 	return dnsSet(dns), ipSet(ips)
 }
 
+func issueRoot(now time.Time, podName string) ([2][]byte, error) {
+	const (
+		maxCommonNameLength = 64 // RFC 5280, Appendix A.1
+		prefix              = "APC project CA ("
+		suffix              = ")"
+		maxPodNameLength    = maxCommonNameLength - len(prefix) - len(suffix)
+	)
+	// Validated pod names are ASCII, so byte slicing preserves whole characters.
+	if len(podName) > maxPodNameLength {
+		podName = podName[:maxPodNameLength]
+	}
+	return issue(now, prefix+podName+suffix, nil, nil, x509.ECDSA, material{})
+}
+
 func issue(now time.Time, name string, dns []string, ips []net.IP, algorithm x509.PublicKeyAlgorithm, ca material) ([2][]byte, error) {
 	var result [2][]byte
 	key, keyBlock, err := generateKey(algorithm)
