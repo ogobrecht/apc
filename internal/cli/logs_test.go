@@ -35,6 +35,10 @@ const logsPodman = `if [ "$1:$2" = container:logs ]; then
             ;;
         db-id)
             printf 'database ready\n'
+            printf 'database stderr\n' >&2
+            ;;
+        worker-id)
+            printf 'worker ready\n'
             ;;
         *) exit 125 ;;
     esac
@@ -55,9 +59,24 @@ func TestLogsSelection(t *testing.T) {
 	}{
 		{
 			name: "default skips missing services", services: []string{"web", "missing"},
-			wantOut:   "web: ready\nweb: \nweb: final fragment\n",
-			wantErr:   []string{`Skipping service "missing": container is missing`, "web: workload stderr\n"},
+			wantOut:   "[web] | ready\n[web] | \n[web] | final fragment\n",
+			wantErr:   []string{`Skipping service "missing": container is missing`, "[web] | workload stderr\n"},
 			wantCalls: []string{"logs read web-id"},
+		},
+		{
+			name:      "mixed lengths align across streams",
+			services:  []string{"web", "db", "worker"},
+			wantOut:   "    [db] | database ready\n   [web] | \n   [web] | final fragment\n   [web] | ready\n[worker] | worker ready\n",
+			wantErr:   []string{"    [db] | database stderr\n", "   [web] | workload stderr\n"},
+			wantCalls: []string{"logs read db-id", "logs read web-id", "logs read worker-id"},
+		},
+		{
+			name:      "filtered selection sets its own width",
+			services:  []string{"web", "db", "worker"},
+			args:      []string{"web", "db"},
+			wantOut:   " [db] | database ready\n[web] | \n[web] | final fragment\n[web] | ready\n",
+			wantErr:   []string{" [db] | database stderr\n", "[web] | workload stderr\n"},
+			wantCalls: []string{"logs read db-id", "logs read web-id"},
 		},
 		{
 			name:     "explicit missing services prevent all output",
@@ -78,12 +97,12 @@ func TestLogsSelection(t *testing.T) {
 		},
 		{
 			name: "short follow flag", services: []string{"web", "db"}, args: []string{"db", "-f"},
-			wantOut: "db: database ready\n", wantCalls: []string{"logs follow db-id"},
+			wantOut: "[db] | database ready\n", wantErr: []string{"[db] | database stderr\n"}, wantCalls: []string{"logs follow db-id"},
 		},
 		{
 			name: "long follow flag and failure after streaming", services: []string{"db"}, args: []string{"--follow", "db"},
-			exitCode: "125", wantFail: true, wantOut: "db: database ready\n",
-			wantErr: []string{`logs for service "db"`, "exit status 125"}, wantCalls: []string{"logs follow db-id"},
+			exitCode: "125", wantFail: true, wantOut: "[db] | database ready\n",
+			wantErr: []string{"[db] | database stderr\n", `logs for service "db"`, "exit status 125"}, wantCalls: []string{"logs follow db-id"},
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -99,7 +118,13 @@ func TestLogsSelection(t *testing.T) {
 			if (err != nil) != tt.wantFail {
 				t.Errorf("error = %v, want failure = %v", err, tt.wantFail)
 			}
-			if stdout.String() != tt.wantOut {
+			gotOut := stdout.String()
+			if len(tt.wantCalls) > 1 {
+				lines := strings.Split(gotOut, "\n")
+				slices.Sort(lines[0 : len(lines)-1])
+				gotOut = strings.Join(lines, "\n")
+			}
+			if gotOut != tt.wantOut {
 				t.Errorf("stdout = %q, want %q", &stdout, tt.wantOut)
 			}
 			for _, diagnostic := range tt.wantErr {
@@ -123,6 +148,7 @@ func TestLogsSelection(t *testing.T) {
 					logCalls = append(logCalls, line)
 				}
 			}
+			slices.Sort(logCalls)
 			if !slices.Equal(logCalls, tt.wantCalls) {
 				t.Errorf("Podman log calls = %q, want %q", logCalls, tt.wantCalls)
 			}
@@ -159,7 +185,7 @@ fi
 		t.Fatalf("error = %v, want cancellation after both Services streamed", err)
 	}
 	slices.Sort(lines)
-	if want := []string{"db: streaming db-id\n", "web: streaming web-id\n"}; !slices.Equal(lines, want) {
+	if want := []string{" [db] | streaming db-id\n", "[web] | streaming web-id\n"}; !slices.Equal(lines, want) {
 		t.Errorf("output = %q, want %q", lines, want)
 	}
 	for _, name := range []string{"db", "web"} {
@@ -218,7 +244,7 @@ fi
 	if err := cmd.ExecuteContext(ctx); err == nil || ctx.Err() != nil {
 		t.Fatalf("error = %v, context error = %v, want prompt backend failure", err, ctx.Err())
 	}
-	if !strings.Contains(stderr.String(), "web: lost backend\n") ||
+	if !strings.Contains(stderr.String(), "[web] | lost backend\n") ||
 		!strings.Contains(stderr.String(), `logs for service "web"`) ||
 		strings.Contains(stderr.String(), `logs for service "db"`) {
 		t.Errorf("stderr = %q, want failure diagnostic only for web", &stderr)
@@ -249,17 +275,17 @@ func setupLogsProject(t *testing.T, services []string, script string) string {
 	var members []string
 	for _, name := range services {
 		config += "[services." + name + "]\nimage = 'example/web'\n"
-		switch name {
-		case "web", "db", "unowned":
-			role := "service"
-			if name == "unowned" {
-				role = "client"
-			}
-			members = append(members, fmt.Sprintf(`{"Id":"%s-id"}`, name))
-			write(podName+"-"+name+".json", fmt.Sprintf(
-				`{"Id":"%[1]s-id","Name":"%[2]s-%[1]s","Pod":"pod-id","Config":{"Labels":{"managed_by":"apc","apc.project_id":"%[3]s","apc.role":"%[4]s","apc.name":"%[1]s"}}}`,
-				name, podName, projectID, role), 0o600)
+		if name == "missing" || name == "other" {
+			continue
 		}
+		role := "service"
+		if name == "unowned" {
+			role = "client"
+		}
+		members = append(members, fmt.Sprintf(`{"Id":"%s-id"}`, name))
+		write(podName+"-"+name+".json", fmt.Sprintf(
+			`{"Id":"%[1]s-id","Name":"%[2]s-%[1]s","Pod":"pod-id","Config":{"Labels":{"managed_by":"apc","apc.project_id":"%[3]s","apc.role":"%[4]s","apc.name":"%[1]s"}}}`,
+			name, podName, projectID, role), 0o600)
 	}
 	write("project.toml", config, 0o600)
 	write(podName+".json", fmt.Sprintf(`{"Id":"pod-id","Name":"%s","Labels":{"managed_by":"apc","apc.project_id":"%s"},"Containers":[%s]}`,

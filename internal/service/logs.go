@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 
 	"github.com/ogobrecht/apc/internal/config"
@@ -21,8 +22,9 @@ type ServiceLogger interface {
 type LogOptions struct {
 	Follow         bool
 	Stdout, Stderr io.Writer
-	Prefix         func(name string, stderr bool) string
-	Skipped        func(name string)
+	// StyleName styles the bracketed Service name using its invocation-wide index.
+	StyleName func(bracketedName string, index int, stderr bool) string
+	Skipped   func(name string)
 }
 
 // LogProjectServices verifies the full selection before starting any log streams.
@@ -35,14 +37,27 @@ func LogProjectServices(ctx context.Context, adapter ServiceLogger, project *con
 		return err
 	}
 
+	width := 0
+	for _, target := range selected {
+		width = max(width, len(target.name))
+	}
+
 	streamsCtx, stopStreams := context.WithCancel(ctx)
 	defer stopStreams()
 	var streams sync.WaitGroup
 	var outputMu sync.Mutex
 	failures := make([]error, len(selected))
+	nameIndices := make(map[string]int, len(selected))
 	for i, target := range selected {
-		stdoutPrefix := options.Prefix(target.name, false)
-		stderrPrefix := options.Prefix(target.name, true)
+		index, seen := nameIndices[target.name]
+		if !seen {
+			index = len(nameIndices)
+			nameIndices[target.name] = index
+		}
+		padding := strings.Repeat(" ", width-len(target.name))
+		bracketedName := "[" + target.name + "]"
+		stdoutPrefix := padding + options.StyleName(bracketedName, index, false) + " | "
+		stderrPrefix := padding + options.StyleName(bracketedName, index, true) + " | "
 		processCtx, stopProcess := context.WithCancel(streamsCtx)
 		stdout := logLineWriter{out: options.Stdout, mu: &outputMu, prefix: stdoutPrefix, stopProcess: stopProcess}
 		stderr := logLineWriter{out: options.Stderr, mu: &outputMu, prefix: stderrPrefix, stopProcess: stopProcess}

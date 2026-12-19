@@ -175,8 +175,9 @@ See the [HTTPS dashboard demo](docs/implementation.md#dashboard-demo).
 Run `apc logs` to read logs from all configured Service containers, or use
 `apc logs web db` to select Services. Use `apc logs -f web` or
 `apc logs --follow web` to keep streaming until the stream ends or you press
-`Ctrl+C`. Each line starts with its Service name. APC colors the prefix on
-terminal output and preserves Podman's stdout and stderr streams. Logs use
+`Ctrl+C`. Each line starts with a right-aligned `[service]` and a ` | `
+separator. APC gives each bracketed name a consistent color on terminal
+output and preserves Podman's stdout and stderr streams. Logs use
 the same container verification and missing-Service rules as inspection. If
 logging fails, APC reports the affected Service and exits unsuccessfully.
 Output already written remains available.

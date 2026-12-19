@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"fmt"
+
 	"github.com/ogobrecht/apc/internal/config"
 	"github.com/ogobrecht/apc/internal/service"
 	"github.com/spf13/cobra"
@@ -26,15 +28,16 @@ func newLogsCommand(loadProject func(*cobra.Command) (*config.Project, error), a
 				Follow: follow,
 				Stdout: stdout,
 				Stderr: stderr,
-				Prefix: func(name string, toStderr bool) string {
+				StyleName: func(bracketedName string, index int, toStderr bool) string {
 					color := colorOut
 					if toStderr {
 						color = colorErr
 					}
 					if color {
-						return "\x1b[36m" + name + ":\x1b[0m "
+						palette := [...]int{31, 32, 33, 34, 35, 36}
+						return fmt.Sprintf("\x1b[%dm%s\x1b[39m", palette[index%len(palette)], bracketedName)
 					}
-					return name + ": "
+					return bracketedName
 				},
 				Skipped: func(name string) {
 					printMissingService(cmd, name)
