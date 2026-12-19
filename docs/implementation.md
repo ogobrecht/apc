@@ -214,6 +214,7 @@ A rootless Linux smoke test with Podman 6.2.1 pulled a local OCI image and extra
 
 - Use one project/pod root CA and one signed leaf certificate for each service explicitly listed in `[certificates]`, with SANs for `localhost`, `127.0.0.1`, `::1`, the service name, and configured SANs. An omitted certificates section requests no leaf certificates.
 - `apc certs` creates the project CA even when no leaf certificates are configured.
+- Set the X.509 subject Common Name of a newly issued root to `APC project CA (<pod.name>)`. Use the first 47 characters of the configured `pod.name` when it is longer, so the Common Name fits the [64-character X.509 limit](https://www.rfc-editor.org/rfc/rfc5280.html#appendix-A.1). Reuse a valid, owned root after a pod rename or when its Common Name is the legacy `APC project CA`. Evaluate leaf reuse independently of the root's Common Name.
 - If existing CA certificate and key material is incomplete, mismatched, or invalid, fail with an explanation. The [manual recovery procedure](#manual-ca-recovery) covers deliberate replacement.
 - Record prior CA generation in local state. If both CA files are missing but a prior CA is recorded, fail instead of creating a replacement. Generate an initial CA only when neither file exists and no prior CA is recorded.
 - Regenerate a configured leaf using the valid existing CA if its certificate or key is missing, expired, mismatched, or invalid, provided its outputs are safe to overwrite. On `apc certs`, also renew a leaf with 30 days or less remaining and replace a leaf whose original validity period differs from the current 90-day policy. Warn before replacing existing files. Refuse output paths that collide with the CA, another leaf, or unrelated project files.
@@ -544,12 +545,15 @@ and [Lip Gloss release notes](https://github.com/charmbracelet/lipgloss/releases
 - Run the issue #45 download tests on native macOS and Windows. Verify local source aliases, destination and parent changes during transfer, and preservation of unexpected backup descendants on the native filesystems. On macOS, use `TMPDIR=/private/tmp` if the default temporary path passes through the `/var` symlink.
 - Run the issue #46 regression checks on native macOS and Windows. On macOS, run `TestStartReusesArchiveBeforeCheckingBindSources` and the full suite with the default temporary directory. Run `TestRefreshPreservesSourceThroughDescendantBindMount` on a Linux host that permits test bind mounts.
 - Verify certificate generation and interrupted publication on native macOS
-  and Windows. On Windows, verify the protected private-key ACL and same-volume
-  replacements on NTFS and supported Podman machine shares. Repeat the
-  path-alias and ownership conflict checks on each platform.
+  and Windows, including the root Common Name for 47- and 48-character pod
+  names and root and leaf reuse after a pod rename from issue #51. On Windows,
+  verify the protected private-key ACL and same-volume replacements on NTFS
+  and supported Podman machine shares. Repeat the path-alias and ownership
+  conflict checks on each platform.
 - Complete the [remaining native HTTPS checks](experiments/https-trust.md#remaining-native-checks).
   Verify the installer in the agreed current-user stores on native macOS
-  and Windows, and repeat the Linux Edge check with the APC-issued 90-day
+  and Windows, including leaf validation with the installed root from a
+  48-character pod name. Repeat the Linux Edge check with the APC-issued 90-day
   leaf. Treat rejection of the specified lifetimes by a supported browser
   as a release blocker.
 - Runtime baseline. The [machine setup and bind-mount probe](experiments/podman-machine-mounts.md) verifies config-relative directory and file binds with spaces and missing-source rejection on rootless Linux Podman 4.3.1 and 6.2.1 through local and remote CLIs. The 6.2.1 service returned the same error for hidden paths as for a missing source. Regular binds and a relative symlink worked under the alternate guest parent. An absolute symlink still pointing into the hidden parent failed.
