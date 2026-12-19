@@ -13,7 +13,7 @@ import (
 	"github.com/ogobrecht/apc/internal/service"
 )
 
-func TestPullImages(t *testing.T) {
+func TestPullProjectImages(t *testing.T) {
 	const shared = "example.org/shared:latest"
 	const clientOnly = "example.org/shared:stable"
 	const serviceOnly = "example.org/web:1"
@@ -33,9 +33,17 @@ func TestPullImages(t *testing.T) {
 		},
 	}
 
-	results, err := service.PullImages(t.Context(), adapter, project)
+	var results []service.ImagePullResult
+	err := service.PullProject(t.Context(), adapter, project, service.PullOptions{
+		ImageResult: func(result service.ImagePullResult) {
+			results = append(results, result)
+			if got, want := len(adapter.calls), len(results); got != want {
+				t.Errorf("reporting %q after %d Podman calls, want %d", result.Reference, got, want)
+			}
+		},
+	})
 	if !errors.Is(err, registryErr) || !errors.Is(err, accessErr) {
-		t.Fatalf("PullImages error = %v, want both pull errors", err)
+		t.Fatalf("PullProject error = %v, want both pull errors", err)
 	}
 	wantCalls := []imageCall{
 		{"pull", shared, podman.PullAlways},
@@ -70,6 +78,27 @@ func TestPullImages(t *testing.T) {
 	}
 }
 
+func TestPullProjectEscapesImageAnnouncement(t *testing.T) {
+	const reference = "example.org/tool:1\n\x1b[2J\r\u202e"
+	var stderr strings.Builder
+	adapter := &fakeImages{}
+	project := &config.Project{
+		Clients: map[string]config.Container{"tool": {Image: reference}},
+	}
+
+	if err := service.PullProject(t.Context(), adapter, project, service.PullOptions{Stderr: &stderr}); err != nil {
+		t.Fatal(err)
+	}
+	want := `Pulling example.org/tool:1\n\x1b[2J\r\u202e…` + "\n"
+	if got := stderr.String(); got != want {
+		t.Errorf("announcement = %q, want %q", got, want)
+	}
+	wantCalls := []imageCall{{"pull", reference, podman.PullAlways}}
+	if !slices.Equal(adapter.calls, wantCalls) {
+		t.Errorf("Podman calls = %q, want %q", adapter.calls, wantCalls)
+	}
+}
+
 func TestPrepareServiceImages(t *testing.T) {
 	const local = "example.org/local:latest"
 	const missing = "example.org/missing:latest"
@@ -90,7 +119,7 @@ func TestPrepareServiceImages(t *testing.T) {
 	}
 	adapter := &fakeImages{local: map[string]bool{local: true}}
 
-	if err := service.PrepareServiceImages(t.Context(), adapter, selected); err != nil {
+	if err := service.PrepareServiceImages(t.Context(), adapter, selected, nil); err != nil {
 		t.Fatal(err)
 	}
 	wantCalls := []imageCall{
@@ -125,7 +154,7 @@ func TestPrepareServiceImagesStopsOnFailure(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := service.PrepareServiceImages(t.Context(), tc.adapter, selected)
+			err := service.PrepareServiceImages(t.Context(), tc.adapter, selected, nil)
 			if !errors.Is(err, failure) || !strings.Contains(err.Error(), first) {
 				t.Fatalf("PrepareServiceImages error = %v, want %s and %v", err, first, failure)
 			}

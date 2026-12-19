@@ -14,7 +14,6 @@ import (
 	"testing"
 
 	"github.com/ogobrecht/apc/internal/config"
-	"github.com/ogobrecht/apc/internal/downloads"
 	"github.com/ogobrecht/apc/internal/podman"
 	"github.com/ogobrecht/apc/internal/projectstate"
 )
@@ -57,7 +56,7 @@ func TestStartPreflightBlocksPreparation(t *testing.T) {
 			backend.addContainer("b", "created", project.Services["b"])
 			test.change(project, backend)
 			results := selectedStartResults("a", "b")
-			err := startWithLock(t.Context(), backend, project, id, nil, results, downloads.Fetcher{})
+			err := startWithLock(t.Context(), backend, project, id, nil, results, StartOptions{})
 			if err == nil || !strings.Contains(err.Error(), test.diagnostic) || strings.Contains(err.Error(), "private-value") {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -80,7 +79,7 @@ func TestStartKeepsEarlierMutationsOnFailure(t *testing.T) {
 	backend.failID = backend.containers["project-b"].ID
 	results := selectedStartResults("a", "b", "c")
 
-	err := startWithLock(t.Context(), backend, project, id, nil, results, downloads.Fetcher{})
+	err := startWithLock(t.Context(), backend, project, id, nil, results, StartOptions{})
 	if err == nil || !strings.Contains(err.Error(), "service \"b\"") {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -123,7 +122,7 @@ func TestStartReusesArchiveBeforeCheckingBindSources(t *testing.T) {
 	project.Services["b"] = config.Container{Image: "image:b", Volumes: []string{filepath.Join(destination, "missing") + ":/missing"}}
 	backend.missingImage = "image:a"
 	results := selectedStartResults("a", "b")
-	err = startWithLock(t.Context(), backend, project, id, nil, results, downloads.Fetcher{})
+	err = startWithLock(t.Context(), backend, project, id, nil, results, StartOptions{})
 	if err == nil || !strings.Contains(err.Error(), "host bind source for volumes[0]") || strings.Contains(err.Error(), destination) {
 		t.Fatalf("unexpected bind error: %v", err)
 	}

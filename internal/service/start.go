@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"slices"
@@ -31,9 +32,10 @@ type StartResult struct {
 	Err    error
 }
 
-// StartOptions supplies the shared download workflow and optional reporting.
+// StartOptions configures downloads, image pull announcements, and result reporting.
 type StartOptions struct {
 	Fetcher downloads.Fetcher
+	Stderr  io.Writer // Optional writer for image pull announcements.
 	Report  func(StartResult)
 }
 
@@ -58,7 +60,7 @@ func StartProject(ctx context.Context, adapter StartPodman, project *config.Proj
 		if !lifecycle.HasIdentity() {
 			initialize = func() error { return lifecycle.Initialize(ctx) }
 		}
-		return startWithLock(ctx, adapter, project, lifecycle.ID, initialize, results, options.Fetcher)
+		return startWithLock(ctx, adapter, project, lifecycle.ID, initialize, results, options)
 	})
 	if options.Report != nil {
 		for _, result := range results {
@@ -68,7 +70,7 @@ func StartProject(ctx context.Context, adapter StartPodman, project *config.Proj
 	return err
 }
 
-func startWithLock(ctx context.Context, adapter StartPodman, project *config.Project, projectID string, initialize func() error, results []StartResult, fetcher downloads.Fetcher) error {
+func startWithLock(ctx context.Context, adapter StartPodman, project *config.Project, projectID string, initialize func() error, results []StartResult, options StartOptions) error {
 	ports := allPublishedPorts(project)
 	pod, err := preflightStartPod(ctx, adapter, project, projectID, initialize == nil, ports)
 	if err != nil {
@@ -83,7 +85,7 @@ func startWithLock(ctx context.Context, adapter StartPodman, project *config.Pro
 			return err
 		}
 	}
-	if err := prepareStart(ctx, adapter, project, targets, results, fetcher); err != nil {
+	if err := prepareStart(ctx, adapter, project, targets, results, options); err != nil {
 		return err
 	}
 
@@ -231,16 +233,16 @@ func inspectStartTarget(ctx context.Context, adapter StartPodman, pod verifiedPo
 	}
 }
 
-func prepareStart(ctx context.Context, adapter StartPodman, project *config.Project, targets []startTarget, results []StartResult, fetcher downloads.Fetcher) error {
+func prepareStart(ctx context.Context, adapter StartPodman, project *config.Project, targets []startTarget, results []StartResult, options StartOptions) error {
 	selected := make(map[string]config.Container, len(results))
 	for _, result := range results {
 		selected[result.Name] = project.Services[result.Name]
 	}
-	if err := PrepareServiceImages(ctx, adapter, selected); err != nil {
+	if err := PrepareServiceImages(ctx, adapter, selected, options.Stderr); err != nil {
 		return err
 	}
 	for _, name := range slices.Sorted(maps.Keys(project.Downloads)) {
-		if _, err := fetcher.Fetch(ctx, project, name, downloads.Startup); err != nil {
+		if _, err := options.Fetcher.Fetch(ctx, project, name, downloads.Startup); err != nil {
 			return err
 		}
 	}

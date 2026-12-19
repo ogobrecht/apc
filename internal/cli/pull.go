@@ -23,6 +23,7 @@ func newPullCommand(loadProject func(*cobra.Command) (*config.Project, error), a
 			}
 			return service.PullProject(cmd.Context(), adapter, project, service.PullOptions{
 				Fetcher: downloadFetcher(cmd),
+				Stderr:  cmd.ErrOrStderr(),
 				ImageResult: func(result service.ImagePullResult) {
 					printImagePullResult(cmd, result)
 				},

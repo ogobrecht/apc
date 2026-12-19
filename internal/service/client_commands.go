@@ -101,7 +101,7 @@ func (inv *clientInvocation) prepare(ctx context.Context, project *config.Projec
 		return err
 	}
 	client := project.Clients[inv.launch.Client]
-	if err := prepareImage(ctx, inv.adapter, client.Image); err != nil {
+	if err := prepareImage(ctx, inv.adapter, client.Image, streams.Stderr); err != nil {
 		return err
 	}
 	if err := checkBindSources(client.Volumes); err != nil {

@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -54,6 +55,10 @@ if [ "$#" != 4 ] || [ "$1:$2:$3" != pull:--policy=always:-- ] || [ ! -f project/
     printf 'unexpected Podman call or missing JSON export\n' >&2
     exit 125
 fi
+grep -Fqx "Pulling $4…" pull-stderr || {
+    printf 'missing announcement at pull start\n' >&2
+    exit 125
+}
 case "$4" in
     example.org/a:latest)
         if [ "${APC_PULL_FAIL:-}" = 1 ]; then
@@ -61,7 +66,14 @@ case "$4" in
             exit 125
         fi
         ;;
-    example.org/z:1) ;;
+    example.org/z:1)
+        status=pulled
+        if [ "${APC_PULL_FAIL:-}" = 1 ]; then status=failed; fi
+        grep -Fqx "Image \"example.org/a:latest\" (services: web / clients: shell): $status" pull-stdout || {
+            printf 'missing first image result at second pull start\n' >&2
+            exit 125
+        }
+        ;;
     *) exit 125 ;;
 esac
 `, 0o700)
@@ -70,13 +82,22 @@ esac
 	write("apc.toml", "[unterminated", 0o600)
 	write(selected, "version = 99\n[pod]\nname = 'demo'\n[services.web]\nimage = 'example.org/a:latest'\n", 0o600)
 	run := func() (string, string, error) {
-		var stdout, stderr bytes.Buffer
+		stdout, err := os.Create("pull-stdout")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stdout.Close()
+		stderr, err := os.Create("pull-stderr")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stderr.Close()
 		cmd := cli.NewRootCommand("dev")
 		cmd.SetArgs([]string{"pull", "--config", selected})
-		cmd.SetOut(&stdout)
-		cmd.SetErr(&stderr)
-		err := cmd.ExecuteContext(t.Context())
-		return stdout.String(), stderr.String(), err
+		cmd.SetOut(stdout)
+		cmd.SetErr(stderr)
+		err = cmd.ExecuteContext(t.Context())
+		return read("pull-stdout"), read("pull-stderr"), err
 	}
 	if _, stderr, err := run(); err == nil || !strings.Contains(stderr, "validate configuration") {
 		t.Fatalf("invalid config gave error %v and stderr %q", err, stderr)
@@ -122,6 +143,9 @@ target = './output/notes.txt'
 	stdout, stderr, err := run()
 	if err != nil {
 		t.Fatalf("initial pull failed: %v (%s)", err, stderr)
+	}
+	if want := "Pulling example.org/a:latest…\nPulling example.org/z:1…\n"; stderr != want {
+		t.Errorf("stderr = %q, want %q", stderr, want)
 	}
 	assertOutputOrder(stdout,
 		`Image "example.org/a:latest" (services: web / clients: shell): pulled`,
@@ -187,5 +211,60 @@ target = './output/notes.txt'
 	const pulls = "pull --policy=always -- example.org/a:latest\npull --policy=always -- example.org/z:1\n"
 	if got := read(calls); got != strings.Repeat(pulls, 4) {
 		t.Errorf("Podman calls = %q, want only the two distinct image pulls per invocation", got)
+	}
+}
+
+func TestStartPullAnnouncement(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Podman fixture executable requires a POSIX shell")
+	}
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	writeLifecycleFixture(t, dir, "apc.toml", `version = 1
+[pod]
+name = 'demo'
+[services.missing]
+image = 'example.org/missing:1'
+volumes = ['./missing-bind:/work']
+[services.present]
+image = 'example.org/present:1'
+`)
+	fixture := `#!/bin/sh
+case "$*" in
+    'pod inspect -- demo'|'container inspect -- demo-missing'|'container inspect -- demo-present') exit 125 ;;
+    'pod exists -- demo'|'container exists -- demo-missing'|'container exists -- demo-present') exit 1 ;;
+    'image exists -- example.org/missing:1') exit 1 ;;
+    'image exists -- example.org/present:1') exit 0 ;;
+    'pull --policy=missing -- example.org/missing:1')
+        grep -Fqx 'Pulling example.org/missing:1…' start-stderr
+        exit $? ;;
+esac
+printf 'unexpected Podman call: %s\n' "$*" >&2
+exit 125
+`
+	if err := os.WriteFile(filepath.Join(dir, "podman"), []byte(fixture), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stderr, err := os.Create("start-stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stderr.Close()
+	cmd := cli.NewRootCommand("dev")
+	cmd.SetArgs([]string{"start"})
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetErr(stderr)
+	err = cmd.ExecuteContext(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "host bind source") {
+		t.Fatalf("start error = %v, want the bind check after image preparation", err)
+	}
+	output, err := os.ReadFile("start-stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	announcements, _, _ := strings.Cut(string(output), "Error:")
+	if want := "Pulling example.org/missing:1…\n"; announcements != want {
+		t.Errorf("announcements = %q, want %q", announcements, want)
 	}
 }

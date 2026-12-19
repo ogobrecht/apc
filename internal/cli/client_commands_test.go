@@ -19,10 +19,10 @@ import (
 
 func TestClientCustomCommand(t *testing.T) {
 	for _, tt := range []struct {
-		scenario, diagnostic string
-		code                 int
-		creates, starts, rms int
-		pending              bool
+		scenario, diagnostic, announcement string
+		code                               int
+		pulls, creates, starts, rms        int
+		pending                            bool
 	}{
 		{scenario: "missing pod", diagnostic: "is missing", code: 1},
 		{scenario: "stopped", diagnostic: "project pod is not running", code: 1},
@@ -31,6 +31,7 @@ func TestClientCustomCommand(t *testing.T) {
 		{scenario: "pod stopped before create", diagnostic: "project pod is not running", code: 1},
 		{scenario: "pod replaced before create", diagnostic: "project pod changed", code: 1},
 		{scenario: "success", code: 37, creates: 1, starts: 1, rms: 1},
+		{scenario: "missing image", announcement: "Pulling example/tool…\n", code: 37, pulls: 1, creates: 1, starts: 1, rms: 1},
 		{scenario: "workload exits 125", code: 125, creates: 1, starts: 1, rms: 1},
 		{scenario: "startup fails", diagnostic: "did not report a verified workload exit", code: 1, creates: 1, starts: 1, rms: 1},
 		{scenario: "conflict", code: 37, creates: 2, starts: 1, rms: 1},
@@ -52,11 +53,17 @@ func TestClientCustomCommand(t *testing.T) {
 			if code != tt.code || !strings.Contains(stderr, tt.diagnostic) {
 				t.Fatalf("exit = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 			}
-			if (tt.code == 37 || tt.code == 125) && (stdout != "out:piped input\n" || !strings.HasPrefix(stderr, "err:child\n")) {
-				t.Errorf("stdout = %q, stderr = %q", stdout, stderr)
+			if tt.code == 37 || tt.code == 125 {
+				wantStderrPrefix := tt.announcement + "err:child\n"
+				if stdout != "out:piped input\n" || !strings.HasPrefix(stderr, wantStderrPrefix) {
+					t.Errorf("stdout = %q, stderr = %q, want piped output and stderr beginning with %q", stdout, stderr, wantStderrPrefix)
+				}
+			}
+			if got := strings.Count(stderr, "Pulling "); got != tt.pulls {
+				t.Errorf("pull announcements = %d, want %d in stderr %q", got, tt.pulls, stderr)
 			}
 			calls := readClientFixture(t, dir, "calls")
-			for route, want := range map[string]int{"create\n": tt.creates, "start\n": tt.starts, "rm\n": tt.rms} {
+			for route, want := range map[string]int{"pull\n": tt.pulls, "create\n": tt.creates, "start\n": tt.starts, "rm\n": tt.rms} {
 				if got := strings.Count(calls, route); got != want {
 					t.Errorf("%q calls = %d, want %d\n%s", route, got, want, calls)
 				}
@@ -175,16 +182,21 @@ command = ['fixed value']
 
 func runFixtureClient(t *testing.T, ctx context.Context, dir string) (int, string, string) {
 	t.Helper()
-	var stdout, stderr bytes.Buffer
+	var stdout bytes.Buffer
+	stderr, err := os.Create(filepath.Join(dir, "command-stderr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stderr.Close()
 	cmd := cli.NewRootCommand("dev")
 	cmd.SetArgs([]string{"--config", filepath.Join(dir, "project.toml"), "run-tool", "$HOME; *", "--help", "--", ""})
 	cmd.SetIn(strings.NewReader("piped input\n"))
 	cmd.SetOut(&stdout)
-	cmd.SetErr(&stderr)
+	cmd.SetErr(stderr)
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	err := cmd.ExecuteContext(ctx)
-	return cli.ExitCode(err), stdout.String(), stderr.String()
+	err = cmd.ExecuteContext(ctx)
+	return cli.ExitCode(err), stdout.String(), readClientFixture(t, dir, "command-stderr")
 }
 
 func cancelClientAtMarker(t *testing.T, dir string) context.Context {
@@ -337,7 +349,16 @@ case "$*" in
     'info --format json')
         printf '%s\n' '{"host":{"hostname":"fixture","serviceIsRemote":false,"security":{"rootless":true}},"store":{"graphRoot":"/graph","runRoot":"/run"}}'
         exit 0 ;;
-    'image exists -- example/tool') note image; touch checked-image; exit 0 ;;
+    'image exists -- example/tool')
+        note image
+        touch checked-image
+        if [ "$scenario" = 'missing image' ]; then exit 1; fi
+        exit 0 ;;
+    'pull --policy=missing -- example/tool')
+        note pull
+        [ "$scenario" = 'missing image' ] || bad "$@"
+        grep -Fqx 'Pulling example/tool…' command-stderr || bad 'missing announcement at pull start'
+        exit 0 ;;
 esac
 case "$1:$2" in
     container:inspect|container:exists)
