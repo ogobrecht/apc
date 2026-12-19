@@ -3,6 +3,8 @@ package cli_test
 import (
 	"archive/zip"
 	"bytes"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -144,7 +146,9 @@ target = './output/notes.txt'
 	if err != nil {
 		t.Fatalf("initial pull failed: %v (%s)", err, stderr)
 	}
-	if want := "Pulling example.org/a:latest…\nPulling example.org/z:1…\n"; stderr != want {
+	if want := "Pulling example.org/a:latest…\nPulling example.org/z:1…\n" +
+		"Download \"assets\": starting\nDownload \"assets\": transfer complete (100%)\n" +
+		"Download \"notes\": starting\nDownload \"notes\": transfer complete (100%)\n"; stderr != want {
 		t.Errorf("stderr = %q, want %q", stderr, want)
 	}
 	assertOutputOrder(stdout,
@@ -175,7 +179,13 @@ target = './output/notes.txt'
 		`Download "assets": failed`,
 		`Download "notes": fetched`,
 	)
-	assertOutputOrder(stderr, "fixture registry failure", `download "assets"`, "source")
+	assertOutputOrder(stderr,
+		`Download "assets": starting`+"\n",
+		`Download "assets": transfer failed`+"\n",
+		`Download "notes": starting`+"\n",
+		`Download "notes": transfer complete (100%)`+"\n",
+		"fixture registry failure", `download "assets"`, "source",
+	)
 	if _, err := os.Stat("project/assets"); !os.IsNotExist(err) {
 		t.Errorf("extraction ran after failed refresh, destination stat error = %v", err)
 	}
@@ -191,7 +201,10 @@ target = './output/notes.txt'
 		t.Fatalf("retry failed: %v (%s)", err, stderr)
 	}
 	assertOutputOrder(stdout, `Download "assets": fetched, extracted`, `Download "notes": already present`)
-	assertOutputOrder(stderr, "Warning: replacing download output", "assets.zip")
+	assertOutputOrder(stderr, `Download "assets": transfer complete (100%)`+"\n", "Warning: replacing download output", "assets.zip")
+	if strings.Contains(stderr, `Download "notes":`) {
+		t.Errorf("reused notes reported transfer progress: %q", stderr)
+	}
 	if got := read("project/output/notes.txt"); got != "notes" {
 		t.Errorf("download without fetch_always was refreshed: %q", got)
 	}
@@ -208,8 +221,32 @@ target = './output/notes.txt'
 	if _, err := os.Stat("project/output/assets.zip"); !os.IsNotExist(err) {
 		t.Fatalf("archive was fetched again: %v", err)
 	}
+	for _, path := range []string{"project/assets/item.txt", "project/assets"} {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("project/output/assets.zip", archive.String(), 0o600)
+	stdout, stderr, err = run()
+	if err != nil {
+		t.Fatalf("extract existing archive: %v (%s)", err, stderr)
+	}
+	assertOutputOrder(stdout, `Download "assets": already present, extracted`)
+	if strings.Contains(stderr, "Download ") {
+		t.Errorf("extraction-only pull reported transfer progress: %q", stderr)
+	}
+
+	write(selected, strings.Replace(read(selected), "fetch_always = false", "fetch_always = true", 1), 0o600)
+	write("project/assets.zip", "invalid archive", 0o600)
+	stdout, stderr, err = run()
+	if err == nil {
+		t.Fatal("pull with an invalid archive succeeded")
+	}
+	assertOutputOrder(stderr, `Download "assets": transfer complete (100%)`+"\n", "extraction destination", "unrecognized archive format")
+	assertOutputOrder(stdout, `Download "assets": failed`, `Download "notes": already present`)
+
 	const pulls = "pull --policy=always -- example.org/a:latest\npull --policy=always -- example.org/z:1\n"
-	if got := read(calls); got != strings.Repeat(pulls, 4) {
+	if got := read(calls); got != strings.Repeat(pulls, 6) {
 		t.Errorf("Podman calls = %q, want only the two distinct image pulls per invocation", got)
 	}
 }
@@ -221,6 +258,11 @@ func TestStartPullAnnouncement(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.(http.Flusher).Flush()
+		_, _ = w.Write([]byte("payload"))
+	}))
+	defer source.Close()
 	writeLifecycleFixture(t, dir, "apc.toml", `version = 1
 [pod]
 name = 'demo'
@@ -229,6 +271,9 @@ image = 'example.org/missing:1'
 volumes = ['./missing-bind:/work']
 [services.present]
 image = 'example.org/present:1'
+[downloads.payload]
+source = '`+source.URL+`'
+target = './payload'
 `)
 	fixture := `#!/bin/sh
 case "$*" in
@@ -264,7 +309,8 @@ exit 125
 		t.Fatal(err)
 	}
 	announcements, _, _ := strings.Cut(string(output), "Error:")
-	if want := "Pulling example.org/missing:1…\n"; announcements != want {
+	if want := "Pulling example.org/missing:1…\n" +
+		"Download \"payload\": starting\nDownload \"payload\": transfer complete (7 bytes)\n"; announcements != want {
 		t.Errorf("announcements = %q, want %q", announcements, want)
 	}
 }

@@ -165,7 +165,7 @@ func TestFetchHoldsProjectStateLockDuringTransfer(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "input"), "original")
 	project := testProject(dir, "input", true)
 	var contention error
-	fetcher := Fetcher{Progress: func(_, _ int64) {
+	fetcher := Fetcher{Progress: onTransferBytes(func(_, _ int64) {
 		if contention != nil {
 			return
 		}
@@ -174,7 +174,7 @@ func TestFetchHoldsProjectStateLockDuringTransfer(t *testing.T) {
 		contention = projectstate.WithLock(ctx, dir, func(*projectstate.Locked) error {
 			return errors.New("second writer acquired the lock during transfer")
 		})
-	}}
+	})}
 	if _, err := fetcher.Fetch(t.Context(), project, "archive", ExplicitPull); err != nil {
 		t.Fatal(err)
 	}

@@ -80,13 +80,8 @@ func downloadFetcher(cmd *cobra.Command) downloads.Fetcher {
 		WarnMissingArchive: func(archive, destination string) {
 			cmd.PrintErrf("Warning: skipping missing archive %q because extraction destination %q already exists\n", archive, destination)
 		},
-		Progress: func(received, total int64) {
-			switch {
-			case total < 0:
-				cmd.PrintErrf("Download progress: %d bytes\n", received)
-			case received < total:
-				cmd.PrintErrf("Download progress: %d/%d bytes\n", received, total)
-			}
+		Progress: func(name string) downloads.TransferProgress {
+			return reportDownloadProgress(cmd.ErrOrStderr(), name)
 		},
 	}
 }

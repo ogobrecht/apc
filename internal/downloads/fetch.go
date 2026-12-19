@@ -43,12 +43,30 @@ type Result struct {
 	Generation string
 }
 
+// TransferProgress observes one attempt to read and stage a download.
+type TransferProgress struct {
+	Update func(received, total int64) // Total is -1 when the source size is unknown.
+	Finish func(err error)             // Called before publication and extraction.
+}
+
+func (p TransferProgress) finish(ctx context.Context, err error) {
+	if p.Finish == nil {
+		return
+	}
+	if err != nil {
+		// HTTP reads can return the cancellation cause instead of ctx.Err().
+		err = errors.Join(err, ctx.Err())
+	}
+	p.Finish(err)
+}
+
 // Fetcher downloads one configured file at a time. Callbacks run synchronously
 // under the project state lock and must not reenter the fetcher.
 type Fetcher struct {
-	Client   *http.Client                // Defaults to a standard HTTP client.
-	Warn     func(path string)           // Called before replacing an existing output.
-	Progress func(received, total int64) // Total is -1 when the server omits it.
+	Client *http.Client      // Defaults to a standard HTTP client.
+	Warn   func(path string) // Called before replacing an existing output.
+	// Progress starts reporting a transfer before the source is opened.
+	Progress func(name string) TransferProgress
 	// WarnMissingArchive is called when an existing extraction makes fetching unnecessary.
 	WarnMissingArchive func(archive, destination string)
 
@@ -214,39 +232,47 @@ func (f Fetcher) fetchLocked(ctx context.Context, lock *projectstate.Locked, con
 	if err != nil {
 		return Result{}, fmt.Errorf("source: %w", err)
 	}
-	transferCtx, cancel := context.WithTimeout(ctx, fetchTimeout)
-	defer cancel()
-	input, err := f.openSource(transferCtx, sourcePath)
-	if err != nil {
-		return Result{}, fmt.Errorf("open source: %w", err)
-	}
-	defer func() {
-		if input.ReadCloser != nil {
-			input.Close()
+	var next intent
+	stageTransfer := func() (_ os.FileInfo, _ string, err error) {
+		transferCtx, cancel := context.WithTimeout(ctx, fetchTimeout)
+		defer cancel()
+		var progress TransferProgress
+		if f.Progress != nil {
+			progress = f.Progress(name)
+			defer func() { progress.finish(transferCtx, err) }()
 		}
-	}()
-	if dir == nil {
-		dir, err = safepath.OpenParent(path, true)
+		input, err := f.openSource(transferCtx, sourcePath)
 		if err != nil {
-			return Result{}, fmt.Errorf("create target parent: %w", err)
+			return nil, "", fmt.Errorf("open source: %w", err)
 		}
-	}
-	if parentID == "" {
-		parentID, err = safepath.ParentIdentity(dir)
-		if err != nil {
-			return Result{}, err
+		defer func() {
+			if input.ReadCloser != nil {
+				input.Close()
+			}
+		}()
+		if dir == nil {
+			dir, err = safepath.OpenParent(path, true)
+			if err != nil {
+				return nil, "", fmt.Errorf("create target parent: %w", err)
+			}
 		}
+		if parentID == "" {
+			parentID, err = safepath.ParentIdentity(dir)
+			if err != nil {
+				return nil, "", err
+			}
+		}
+		next = intent{Owner: ownership{Name: name, Generation: rand.Text(), Parent: parentID}}
+		if target != nil {
+			next.Previous = &target.fingerprint
+		}
+		return writeStage(transferCtx, dir, next.stage(), &input, progress.Update)
 	}
-	next := intent{Owner: ownership{Name: name, Generation: rand.Text(), Parent: parentID}}
-	if target != nil {
-		next.Previous = &target.fingerprint
-	}
-
-	stageName := next.stage()
-	created, digest, err := f.writeStage(transferCtx, dir, stageName, &input)
+	created, digest, err := stageTransfer()
 	if err != nil {
 		return Result{}, err
 	}
+	stageName := next.stage()
 	// Preserve the stage when its identity or link count cannot be verified.
 	staged, err := inspect(ctx, dir, stageName, false)
 	if err != nil {
@@ -321,7 +347,7 @@ func (f Fetcher) fetchLocked(ctx context.Context, lock *projectstate.Locked, con
 
 // writeStage closes the input after attempting the transfer. It cleans up a
 // failed transfer when the stage name still points to the file it created.
-func (f Fetcher) writeStage(ctx context.Context, dir *os.Root, name string, input *source) (os.FileInfo, string, error) {
+func writeStage(ctx context.Context, dir *os.Root, name string, input *source, report func(received, total int64)) (os.FileInfo, string, error) {
 	file, err := dir.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return nil, "", fmt.Errorf("create download stage: %w", err)
@@ -333,7 +359,7 @@ func (f Fetcher) writeStage(ctx context.Context, dir *os.Root, name string, inpu
 			removeStageIfSame(dir, name, created)
 		}
 	}()
-	digest, transferErr := f.transfer(ctx, *input, file)
+	digest, transferErr := transfer(ctx, *input, file, report)
 	closeSourceErr := input.Close()
 	input.ReadCloser = nil
 	if err := errors.Join(statErr, transferErr, closeSourceErr, file.Close()); err != nil {
@@ -363,18 +389,19 @@ func verifyContents(ctx context.Context, dir *os.Root, name string, expected *en
 	return nil
 }
 
-func (f Fetcher) transfer(ctx context.Context, input source, file *os.File) (string, error) {
-	progress := &progressWriter{report: f.Progress, total: input.size}
+func transfer(ctx context.Context, input source, file *os.File, report func(received, total int64)) (string, error) {
 	digest := sha256.New()
-	count, err := io.Copy(io.MultiWriter(file, digest, progress), contextReader{ctx, input})
+	writers := []io.Writer{file, digest}
+	if report != nil {
+		report(0, input.size)
+		writers = append(writers, &progressWriter{report: report, total: input.size})
+	}
+	count, err := io.Copy(io.MultiWriter(writers...), contextReader{ctx, input})
 	if err != nil {
 		return "", err
 	}
 	if input.size >= 0 && count != input.size {
 		return "", fmt.Errorf("source length changed: received %d bytes, expected %d", count, input.size)
-	}
-	if f.Progress != nil {
-		f.Progress(count, input.size)
 	}
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -383,4 +410,16 @@ func (f Fetcher) transfer(ctx context.Context, input source, file *os.File) (str
 		return "", err
 	}
 	return hex.EncodeToString(digest.Sum(nil)), nil
+}
+
+type progressWriter struct {
+	report   func(received, total int64)
+	total    int64
+	received int64
+}
+
+func (w *progressWriter) Write(data []byte) (int, error) {
+	w.received += int64(len(data))
+	w.report(w.received, w.total)
+	return len(data), nil
 }
