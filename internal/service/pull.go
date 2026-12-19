@@ -20,7 +20,8 @@ type PullOptions struct {
 }
 
 // PullProject refreshes images and processes every download in a validated
-// project. It reports results synchronously and joins all failures.
+// project. Both result callbacks run after their operation completes and before
+// the next operation begins. PullProject joins all failures.
 func PullProject(ctx context.Context, adapter ImagePodman, project *config.Project, options PullOptions) error {
 	imageErr := pullProjectImages(ctx, adapter, project, options.Stderr, options.ImageResult)
 	failures := []error{imageErr}

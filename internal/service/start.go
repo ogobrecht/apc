@@ -32,7 +32,7 @@ type StartResult struct {
 	Err    error
 }
 
-// StartOptions supplies the shared download workflow and optional reporting.
+// StartOptions configures downloads, image pull announcements, and result reporting.
 type StartOptions struct {
 	Fetcher downloads.Fetcher
 	Stderr  io.Writer // Optional writer for image pull announcements.

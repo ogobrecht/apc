@@ -54,7 +54,6 @@ func projectImageUsers(project *config.Project) map[string]imageUsers {
 	return usersByReference
 }
 
-// pullProjectImages reports each result before attempting the next reference.
 func pullProjectImages(ctx context.Context, adapter ImagePodman, project *config.Project, stderr io.Writer, report func(ImagePullResult)) error {
 	usersByReference := projectImageUsers(project)
 	var failures []error
@@ -108,7 +107,9 @@ func prepareImage(ctx context.Context, adapter ImagePodman, reference string, st
 func pullImageWithAnnouncement(ctx context.Context, adapter ImagePodman, reference string, policy podman.PullPolicy, stderr io.Writer) error {
 	if stderr != nil {
 		quoted := strconv.Quote(reference)
-		fmt.Fprintf(stderr, "Pulling %s…\n", quoted[1:len(quoted)-1])
+		// Strip the surrounding quotes while keeping the escapes.
+		displayReference := quoted[1 : len(quoted)-1]
+		fmt.Fprintf(stderr, "Pulling %s…\n", displayReference)
 	}
 	return adapter.PullImage(ctx, reference, policy)
 }

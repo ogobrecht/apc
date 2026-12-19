@@ -19,10 +19,10 @@ import (
 
 func TestClientCustomCommand(t *testing.T) {
 	for _, tt := range []struct {
-		scenario, diagnostic string
-		code                 int
-		creates, starts, rms int
-		pending              bool
+		scenario, diagnostic, announcement string
+		code                               int
+		pulls, creates, starts, rms        int
+		pending                            bool
 	}{
 		{scenario: "missing pod", diagnostic: "is missing", code: 1},
 		{scenario: "stopped", diagnostic: "project pod is not running", code: 1},
@@ -31,6 +31,7 @@ func TestClientCustomCommand(t *testing.T) {
 		{scenario: "pod stopped before create", diagnostic: "project pod is not running", code: 1},
 		{scenario: "pod replaced before create", diagnostic: "project pod changed", code: 1},
 		{scenario: "success", code: 37, creates: 1, starts: 1, rms: 1},
+		{scenario: "missing image", announcement: "Pulling example/tool…\n", code: 37, pulls: 1, creates: 1, starts: 1, rms: 1},
 		{scenario: "workload exits 125", code: 125, creates: 1, starts: 1, rms: 1},
 		{scenario: "startup fails", diagnostic: "did not report a verified workload exit", code: 1, creates: 1, starts: 1, rms: 1},
 		{scenario: "conflict", code: 37, creates: 2, starts: 1, rms: 1},
@@ -52,11 +53,17 @@ func TestClientCustomCommand(t *testing.T) {
 			if code != tt.code || !strings.Contains(stderr, tt.diagnostic) {
 				t.Fatalf("exit = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 			}
-			if (tt.code == 37 || tt.code == 125) && (stdout != "out:piped input\n" || !strings.HasPrefix(stderr, "err:child\n")) {
-				t.Errorf("stdout = %q, stderr = %q", stdout, stderr)
+			if tt.code == 37 || tt.code == 125 {
+				wantStderrPrefix := tt.announcement + "err:child\n"
+				if stdout != "out:piped input\n" || !strings.HasPrefix(stderr, wantStderrPrefix) {
+					t.Errorf("stdout = %q, stderr = %q, want piped output and stderr beginning with %q", stdout, stderr, wantStderrPrefix)
+				}
+			}
+			if got := strings.Count(stderr, "Pulling "); got != tt.pulls {
+				t.Errorf("pull announcements = %d, want %d in stderr %q", got, tt.pulls, stderr)
 			}
 			calls := readClientFixture(t, dir, "calls")
-			for route, want := range map[string]int{"create\n": tt.creates, "start\n": tt.starts, "rm\n": tt.rms} {
+			for route, want := range map[string]int{"pull\n": tt.pulls, "create\n": tt.creates, "start\n": tt.starts, "rm\n": tt.rms} {
 				if got := strings.Count(calls, route); got != want {
 					t.Errorf("%q calls = %d, want %d\n%s", route, got, want, calls)
 				}
@@ -66,28 +73,6 @@ func TestClientCustomCommand(t *testing.T) {
 			}
 			if pending := clientLaunchRecords(t, dir); (pending != "") != tt.pending {
 				t.Errorf("pending records = %s, expected pending = %t", pending, tt.pending)
-			}
-		})
-	}
-}
-
-func TestClientPullAnnouncement(t *testing.T) {
-	for _, tt := range []struct {
-		scenario     string
-		announcement string
-		pulls        int
-	}{
-		{scenario: "success"},
-		{scenario: "missing image", announcement: "Pulling example/tool…\n", pulls: 1},
-	} {
-		t.Run(tt.scenario, func(t *testing.T) {
-			dir := setupClientProject(t, tt.scenario)
-			code, _, stderr := runFixtureClient(t, t.Context(), dir)
-			if code != 37 || !strings.HasPrefix(stderr, tt.announcement+"err:child\n") || strings.Count(stderr, "Pulling ") != tt.pulls {
-				t.Fatalf("exit = %d, stderr = %q, want exit 37 and %q before child stderr", code, stderr, tt.announcement)
-			}
-			if got := strings.Count(readClientFixture(t, dir, "calls"), "pull\n"); got != tt.pulls {
-				t.Errorf("pull calls = %d, want %d", got, tt.pulls)
 			}
 		})
 	}

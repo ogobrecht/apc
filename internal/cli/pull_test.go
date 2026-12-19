@@ -263,7 +263,8 @@ exit 125
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.SplitN(string(output), "Error:", 2)[0]; got != "Pulling example.org/missing:1…\n" {
-		t.Errorf("announcements = %q, want one for the missing image", got)
+	announcements, _, _ := strings.Cut(string(output), "Error:")
+	if want := "Pulling example.org/missing:1…\n"; announcements != want {
+		t.Errorf("announcements = %q, want %q", announcements, want)
 	}
 }
