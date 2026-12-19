@@ -49,6 +49,17 @@ type TransferProgress struct {
 	Finish func(err error)             // Called before publication and extraction.
 }
 
+func (p TransferProgress) finish(ctx context.Context, err error) {
+	if p.Finish == nil {
+		return
+	}
+	if err != nil {
+		// HTTP reads can return the cancellation cause instead of ctx.Err().
+		err = errors.Join(err, ctx.Err())
+	}
+	p.Finish(err)
+}
+
 // Fetcher downloads one configured file at a time. Callbacks run synchronously
 // under the project state lock and must not reenter the fetcher.
 type Fetcher struct {
@@ -222,22 +233,13 @@ func (f Fetcher) fetchLocked(ctx context.Context, lock *projectstate.Locked, con
 		return Result{}, fmt.Errorf("source: %w", err)
 	}
 	var next intent
-	created, digest, err := func() (_ os.FileInfo, _ string, err error) {
+	stageTransfer := func() (_ os.FileInfo, _ string, err error) {
 		transferCtx, cancel := context.WithTimeout(ctx, fetchTimeout)
 		defer cancel()
 		var progress TransferProgress
 		if f.Progress != nil {
 			progress = f.Progress(name)
-			if progress.Finish != nil {
-				defer func() {
-					outcome := err
-					if err != nil {
-						// HTTP reads can return the cancellation cause instead of ctx.Err().
-						outcome = errors.Join(err, transferCtx.Err())
-					}
-					progress.Finish(outcome)
-				}()
-			}
+			defer func() { progress.finish(transferCtx, err) }()
 		}
 		input, err := f.openSource(transferCtx, sourcePath)
 		if err != nil {
@@ -265,7 +267,8 @@ func (f Fetcher) fetchLocked(ctx context.Context, lock *projectstate.Locked, con
 			next.Previous = &target.fingerprint
 		}
 		return writeStage(transferCtx, dir, next.stage(), &input, progress.Update)
-	}()
+	}
+	created, digest, err := stageTransfer()
 	if err != nil {
 		return Result{}, err
 	}
@@ -407,4 +410,16 @@ func transfer(ctx context.Context, input source, file *os.File, report func(rece
 		return "", err
 	}
 	return hex.EncodeToString(digest.Sum(nil)), nil
+}
+
+type progressWriter struct {
+	report   func(received, total int64)
+	total    int64
+	received int64
+}
+
+func (w *progressWriter) Write(data []byte) (int, error) {
+	w.received += int64(len(data))
+	w.report(w.received, w.total)
+	return len(data), nil
 }

@@ -9,12 +9,12 @@ import (
 )
 
 type downloadProgress struct {
-	out      io.Writer
-	prefix   string
-	terminal bool
-	last     time.Time
-	received int64
-	total    int64
+	out        io.Writer
+	prefix     string
+	terminal   bool
+	lastRedraw time.Time
+	received   int64
+	total      int64
 }
 
 func startDownloadProgress(out io.Writer, name string, terminal bool) *downloadProgress {
@@ -30,19 +30,22 @@ func startDownloadProgress(out io.Writer, name string, terminal bool) *downloadP
 
 func (p *downloadProgress) update(received, total int64) {
 	p.received, p.total = received, total
-	if !p.terminal || (total > 0 && received >= total) || time.Since(p.last) < time.Second {
+	if !p.terminal || (total > 0 && received >= total) || time.Since(p.lastRedraw) < time.Second {
 		return
 	}
-	status := fmt.Sprintf("%d bytes", received)
-	if total >= 0 {
-		percent := 0
-		if total > 0 {
-			percent = min(99, int(100*(float64(received)/float64(total))))
-		}
+	var status string
+	switch {
+	case total < 0:
+		status = fmt.Sprintf("%d bytes", received)
+	case total == 0:
+		status = "0%"
+	default:
+		// Cap rounding at 99% until staging succeeds.
+		percent := min(99, int(100*(float64(received)/float64(total))))
 		status = fmt.Sprintf("%d%%", percent)
 	}
 	p.write(status, false)
-	p.last = time.Now()
+	p.lastRedraw = time.Now()
 }
 
 func (p *downloadProgress) finish(err error) {

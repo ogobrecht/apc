@@ -31,7 +31,7 @@ func TestDownloadProgress(t *testing.T) {
 				var output bytes.Buffer
 				p := startDownloadProgress(&output, "my\narchive\x1b", terminal)
 				for _, count := range tt.chunks {
-					p.last = time.Time{}
+					p.lastRedraw = time.Time{}
 					p.update(count, tt.total)
 					p.update(count, tt.total)
 				}
