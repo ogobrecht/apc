@@ -22,8 +22,9 @@ type ServiceLogger interface {
 type LogOptions struct {
 	Follow         bool
 	Stdout, Stderr io.Writer
-	// StyleName styles the bracketed Service name using its invocation-wide index.
-	StyleName func(bracketedName string, index int, stderr bool) string
+	// StyleName styles a bracketed Service name. The index follows the order
+	// of first occurrence among verified Services and is shared by both streams.
+	StyleName func(bracketedName string, serviceIndex int, stderr bool) string
 	Skipped   func(name string)
 }
 
@@ -37,9 +38,13 @@ func LogProjectServices(ctx context.Context, adapter ServiceLogger, project *con
 		return err
 	}
 
-	width := 0
+	nameWidth := 0
+	serviceIndices := make(map[string]int, len(selected))
 	for _, target := range selected {
-		width = max(width, len(target.name))
+		nameWidth = max(nameWidth, len(target.name))
+		if _, seen := serviceIndices[target.name]; !seen {
+			serviceIndices[target.name] = len(serviceIndices)
+		}
 	}
 
 	streamsCtx, stopStreams := context.WithCancel(ctx)
@@ -47,17 +52,13 @@ func LogProjectServices(ctx context.Context, adapter ServiceLogger, project *con
 	var streams sync.WaitGroup
 	var outputMu sync.Mutex
 	failures := make([]error, len(selected))
-	nameIndices := make(map[string]int, len(selected))
+	const separator = " | "
 	for i, target := range selected {
-		index, seen := nameIndices[target.name]
-		if !seen {
-			index = len(nameIndices)
-			nameIndices[target.name] = index
-		}
-		padding := strings.Repeat(" ", width-len(target.name))
+		serviceIndex := serviceIndices[target.name]
+		padding := strings.Repeat(" ", nameWidth-len(target.name))
 		bracketedName := "[" + target.name + "]"
-		stdoutPrefix := padding + options.StyleName(bracketedName, index, false) + " | "
-		stderrPrefix := padding + options.StyleName(bracketedName, index, true) + " | "
+		stdoutPrefix := padding + options.StyleName(bracketedName, serviceIndex, false) + separator
+		stderrPrefix := padding + options.StyleName(bracketedName, serviceIndex, true) + separator
 		processCtx, stopProcess := context.WithCancel(streamsCtx)
 		stdout := logLineWriter{out: options.Stdout, mu: &outputMu, prefix: stdoutPrefix, stopProcess: stopProcess}
 		stderr := logLineWriter{out: options.Stderr, mu: &outputMu, prefix: stderrPrefix, stopProcess: stopProcess}

@@ -120,12 +120,12 @@ func TestLogsSelection(t *testing.T) {
 			}
 			gotOut := stdout.String()
 			if len(tt.wantCalls) > 1 {
-				lines := strings.Split(gotOut, "\n")
-				slices.Sort(lines[0 : len(lines)-1])
-				gotOut = strings.Join(lines, "\n")
+				lines := strings.SplitAfter(gotOut, "\n")
+				slices.Sort(lines)
+				gotOut = strings.Join(lines, "")
 			}
 			if gotOut != tt.wantOut {
-				t.Errorf("stdout = %q, want %q", &stdout, tt.wantOut)
+				t.Errorf("stdout = %q, want %q", gotOut, tt.wantOut)
 			}
 			for _, diagnostic := range tt.wantErr {
 				if !strings.Contains(stderr.String(), diagnostic) {

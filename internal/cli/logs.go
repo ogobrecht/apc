@@ -20,24 +20,24 @@ func newLogsCommand(loadProject func(*cobra.Command) (*config.Project, error), a
 				return err
 			}
 			stdout, stderr := cmd.OutOrStdout(), cmd.ErrOrStderr()
-			colorOut, restoreOut := terminalColor(stdout)
+			colorStdout, restoreOut := terminalColor(stdout)
 			defer restoreOut()
-			colorErr, restoreErr := terminalColor(stderr)
+			colorStderr, restoreErr := terminalColor(stderr)
 			defer restoreErr()
+			palette := [...]int{31, 32, 33, 34, 35, 36}
 			return service.LogProjectServices(cmd.Context(), adapter, project, args, service.LogOptions{
 				Follow: follow,
 				Stdout: stdout,
 				Stderr: stderr,
-				StyleName: func(bracketedName string, index int, toStderr bool) string {
-					color := colorOut
+				StyleName: func(bracketedName string, serviceIndex int, toStderr bool) string {
+					color := colorStdout
 					if toStderr {
-						color = colorErr
+						color = colorStderr
 					}
-					if color {
-						palette := [...]int{31, 32, 33, 34, 35, 36}
-						return fmt.Sprintf("\x1b[%dm%s\x1b[39m", palette[index%len(palette)], bracketedName)
+					if !color {
+						return bracketedName
 					}
-					return bracketedName
+					return fmt.Sprintf("\x1b[%dm%s\x1b[39m", palette[serviceIndex%len(palette)], bracketedName)
 				},
 				Skipped: func(name string) {
 					printMissingService(cmd, name)
