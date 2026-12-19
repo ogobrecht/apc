@@ -84,7 +84,7 @@ func isHTTPSource(path string) bool {
 	return strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https")
 }
 
-func protectLocalSources(project *config.Project, destination string, directory os.FileInfo) error {
+func protectLocalSources(project *config.Project, destination string, directories []os.FileInfo) error {
 	for _, name := range slices.Sorted(maps.Keys(project.Downloads)) {
 		path, err := config.ResolveDownloadSource(project.Directory, project.Downloads[name].Source)
 		if err != nil {
@@ -93,7 +93,7 @@ func protectLocalSources(project *config.Project, destination string, directory 
 		if isHTTPSource(path) {
 			continue
 		}
-		usesDirectory, err := sourceUsesDirectory(path, directory)
+		usesDirectory, err := sourceUsesDirectory(path, directories)
 		if err != nil {
 			return fmt.Errorf("check local source %q for download %q: %w", path, name, err)
 		}
@@ -104,9 +104,9 @@ func protectLocalSources(project *config.Project, destination string, directory 
 	return nil
 }
 
-// Check each traversed directory, including symlink hops. The final resolved
-// source alone can miss a link inside the extraction pointing back out of it.
-func sourceUsesDirectory(path string, directory os.FileInfo) (bool, error) {
+// Compare directory identities at each hop. A bind mount can expose a
+// descendant directly, and a symlink can point back out of the extraction.
+func sourceUsesDirectory(path string, directories []os.FileInfo) (bool, error) {
 	if !filepath.IsAbs(path) {
 		var err error
 		path, err = filepath.Abs(path)
@@ -133,7 +133,9 @@ func sourceUsesDirectory(path string, directory os.FileInfo) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if info.IsDir() && os.SameFile(info, directory) {
+		if info.IsDir() && slices.ContainsFunc(directories, func(directory os.FileInfo) bool {
+			return os.SameFile(info, directory)
+		}) {
 			return true, nil
 		}
 		if info.Mode()&os.ModeSymlink == 0 {

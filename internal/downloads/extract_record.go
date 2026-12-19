@@ -77,6 +77,7 @@ type extraction struct {
 	parent       *os.Root
 	previous     *directoryStamp
 	previousTree *backupTree
+	previousDirs []os.FileInfo
 }
 
 func (x extraction) key() string { return "download.extraction:" + x.path }
@@ -273,8 +274,8 @@ func (x extraction) rollback(ctx context.Context, parent *os.Root, p extractionI
 		if err := verifyBackup(ctx, parent, p.backup(), p.PreviousTree); err != nil {
 			return errors.Join(errExtractionConflict, err)
 		}
-	} else if err := verifyTreeVolume(ctx, parent, p.backup()); err != nil {
-		return err
+	} else if err := verifyLegacyEmptyBackup(ctx, parent, p.backup(), p); err != nil {
+		return errors.Join(errExtractionConflict, err)
 	}
 	if err := x.verify(parent, p, *entries); err != nil {
 		return errors.Join(errExtractionConflict, err)

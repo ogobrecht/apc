@@ -736,7 +736,7 @@ func TestRefreshPreservesDestinationChangesDuringTransfer(t *testing.T) {
 }
 
 func TestExtractionRecoveryPreservesUnexpectedBackupDescendants(t *testing.T) {
-	for _, scenario := range []string{"published", "cleaning", "legacy", "edited bytes"} {
+	for _, scenario := range []string{"published", "cleaning", "legacy", "legacy before publication", "edited bytes"} {
 		t.Run(scenario, func(t *testing.T) {
 			dir := physicalTempDir(t)
 			project := extractionProject(dir, true)
@@ -749,6 +749,10 @@ func TestExtractionRecoveryPreservesUnexpectedBackupDescendants(t *testing.T) {
 			stop := extractionPublished
 			if scenario == "cleaning" {
 				stop = extractionCleaning
+			}
+			mode := Startup
+			if scenario == "legacy before publication" {
+				stop, mode = extractionBackedUp, ExplicitPull
 			}
 			interrupted := errors.New("stop extraction")
 			fetcher := Fetcher{extractCheckpoint: func(phase extractionPhase) error {
@@ -763,8 +767,13 @@ func TestExtractionRecoveryPreservesUnexpectedBackupDescendants(t *testing.T) {
 			backup := extractionSibling(t, dir, "backup")
 			original := filepath.Join(backup, "nested", "original")
 			path, contents := filepath.Join(backup, "nested", "unexpected"), "keep addition"
+			archive := filepath.Join(dir, "output")
+			publishedArchive, err := os.ReadFile(archive)
+			if err != nil {
+				t.Fatal(err)
+			}
 			switch scenario {
-			case "legacy":
+			case "legacy", "legacy before publication":
 				// Strip the manifest to simulate an older journal.
 				err := projectstate.WithLock(t.Context(), dir, func(lock *projectstate.Locked) error {
 					x := extraction{lock: lock, path: filepath.Join(dir, "tree")}
@@ -785,7 +794,12 @@ func TestExtractionRecoveryPreservesUnexpectedBackupDescendants(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				path, contents = original, "original"
+				if stop == extractionBackedUp {
+					writeFile(t, path, contents)
+					writeZIP(t, source, "tree/retry", "retry")
+				} else {
+					path, contents = original, "original"
+				}
 			case "edited bytes":
 				info, err := os.Stat(original)
 				if err != nil {
@@ -799,14 +813,59 @@ func TestExtractionRecoveryPreservesUnexpectedBackupDescendants(t *testing.T) {
 			default:
 				writeFile(t, path, contents)
 			}
-			if _, err := (Fetcher{}).Fetch(t.Context(), project, "archive", Startup); !errors.Is(err, errExtractionConflict) || !strings.Contains(err.Error(), backup) {
-				t.Errorf("backup conflict = %v", err)
+			if _, err := (Fetcher{}).Fetch(t.Context(), project, "archive", mode); !errors.Is(err, errExtractionConflict) || !strings.Contains(err.Error(), backup) {
+				t.Fatalf("backup conflict = %v", err)
 			}
 			checkFile(t, path, contents)
 			if path != original {
 				checkFile(t, original, "original")
 			}
-			checkFile(t, filepath.Join(dir, "tree", "refreshed"), "refresh")
+			if stop == extractionBackedUp {
+				checkMissing(t, filepath.Join(dir, "tree"))
+				checkExtractionSiblings(t, dir, 2)
+				checkFile(t, archive, string(publishedArchive))
+				state, err := projectstate.Read(dir)
+				if err != nil || len(state.Recovery) != 1 {
+					t.Fatalf("conflicting journal = %+v, %v", state.Recovery, err)
+				}
+			} else {
+				checkFile(t, filepath.Join(dir, "tree", "refreshed"), "refresh")
+			}
 		})
+	}
+}
+
+func TestCleanLegacyEmptyBackupPreservesSubstitutedDirectory(t *testing.T) {
+	dir := physicalTempDir(t)
+	parent, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parent.Close()
+	const backup = "backup"
+	if err := parent.Mkdir(backup, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	previous, err := inspectDirectory(parent, backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := parent.Rename(backup, "displaced"); err != nil {
+		t.Fatal(err)
+	}
+	if err := parent.Mkdir(backup, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	before, err := parent.Lstat(backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent := extractionIntent{Previous: previous, PreviousEmpty: true}
+	if err := cleanBackup(t.Context(), parent, backup, intent, false); err == nil || !strings.Contains(err.Error(), backup) {
+		t.Errorf("substituted backup error = %v", err)
+	}
+	after, err := parent.Lstat(backup)
+	if err != nil || !os.SameFile(before, after) {
+		t.Fatalf("substituted backup changed: %v", err)
 	}
 }

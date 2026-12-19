@@ -90,7 +90,7 @@ func (x extraction) verifyBaseline() error {
 
 func (x extraction) verifyReplacement(project *config.Project) error {
 	if x.previous != nil {
-		if err := protectLocalSources(project, x.path, x.previous.info); err != nil {
+		if err := protectLocalSources(project, x.path, x.previousDirs); err != nil {
 			return err
 		}
 	}
@@ -98,7 +98,7 @@ func (x extraction) verifyReplacement(project *config.Project) error {
 }
 
 func (x *extraction) prepareReplacement(ctx context.Context, project *config.Project) error {
-	if err := x.verifyReplacement(project); err != nil {
+	if err := x.verifyBaseline(); err != nil {
 		return err
 	}
 	if x.previous == nil {
@@ -112,7 +112,8 @@ func (x *extraction) prepareReplacement(ctx context.Context, project *config.Pro
 		return errors.New("extraction destination changed during preparation")
 	}
 	x.previousTree = tree
-	return nil
+	x.previousDirs = tree.directories(nil)
+	return x.verifyReplacement(project)
 }
 
 func (f Fetcher) extractLocked(ctx context.Context, x extraction, result *Result, project *config.Project) error {

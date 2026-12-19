@@ -2,7 +2,9 @@ package downloads
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -26,6 +28,16 @@ type backupEntry struct {
 	Link      string       `json:"link,omitempty"`
 	Mode      fs.FileMode  `json:"mode,omitempty"`
 	Modified  time.Time    `json:"modified,omitzero"`
+}
+
+func (tree *backupTree) directories(dirs []os.FileInfo) []os.FileInfo {
+	dirs = append(dirs, tree.Stamp.info)
+	for _, entry := range tree.Children {
+		if entry.Directory != nil {
+			dirs = entry.Directory.directories(dirs)
+		}
+	}
+	return dirs
 }
 
 func snapshotBackup(ctx context.Context, parent *os.Root, name string) (*backupTree, error) {
@@ -67,7 +79,7 @@ func readBackupTree(ctx context.Context, parent *os.Root, name, volume string) (
 		return nil, fmt.Errorf("extraction directory %q crosses a filesystem mount", name)
 	}
 	tree := &backupTree{
-		Stamp: directoryStamp{ID: id, Modified: info.ModTime()},
+		Stamp: directoryStamp{ID: id, Modified: info.ModTime(), info: info},
 		Mode:  info.Mode(),
 	}
 	children, err := fs.ReadDir(root.FS(), ".")
@@ -177,12 +189,7 @@ func verifyBackup(ctx context.Context, parent *os.Root, name string, expected *b
 
 func cleanBackup(ctx context.Context, parent *os.Root, name string, intent extractionIntent, allowPartial bool) error {
 	if intent.PreviousTree == nil {
-		// Earlier versions recorded only the directory root. An originally
-		// empty backup can be removed with a single, nonrecursive operation.
-		if !intent.PreviousEmpty {
-			return fmt.Errorf("backup %q has no recorded descendant information", name)
-		}
-		if err := verifyTreeVolume(ctx, parent, name); err != nil {
+		if err := verifyLegacyEmptyBackup(ctx, parent, name, intent); err != nil {
 			return err
 		}
 		return parent.Remove(name)
@@ -195,6 +202,56 @@ func cleanBackup(ctx context.Context, parent *os.Root, name string, intent extra
 		return err
 	}
 	return removeBackupEntries(ctx, parent, name, current)
+}
+
+// Earlier journals recorded the root identity and whether it was empty.
+func verifyLegacyEmptyBackup(ctx context.Context, parent *os.Root, name string, intent extractionIntent) error {
+	if !intent.PreviousEmpty {
+		return fmt.Errorf("backup %q has no recorded descendant information", name)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	volume, err := volumeAt(parent, ".")
+	if err != nil {
+		return err
+	}
+	root, err := safepath.OpenChild(parent, name, false)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	file, err := root.Open(".")
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	mount, err := directoryVolume(file, info)
+	if err != nil {
+		return err
+	}
+	if mount != volume {
+		return fmt.Errorf("backup %q crosses a filesystem mount", name)
+	}
+	children, err := file.ReadDir(1)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	if len(children) != 0 {
+		return fmt.Errorf("recorded empty backup %q contains unexpected entries", name)
+	}
+	current, err := inspectDirectory(parent, name)
+	if err != nil {
+		return err
+	}
+	if current == nil || current.ID != intent.Previous.ID || !os.SameFile(info, current.info) {
+		return fmt.Errorf("backup directory %q changed during verification", name)
+	}
+	return nil
 }
 
 // Remove only entries that passed verification. A new entry left behind in

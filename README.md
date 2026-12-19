@@ -46,10 +46,11 @@ APC reuses existing download targets and extraction directories. If an
 extraction directory already exists and its archive is missing, APC warns
 and skips fetching the archive. With `fetch_always = true`, `apc pull`
 fetches the source and replaces both the target file and any configured
-extraction directory. APC reports each image and download result, continues
-after individual failures, and exits nonzero if any fail. See the [download
-workflow](docs/implementation.md#downloads-and-pull) for path safety and
-recovery details.
+extraction directory. APC rejects replacements that would remove a configured
+local source and preserves backups it cannot verify. APC reports each image
+and download result, continues after individual failures, and exits nonzero
+if any fail. For path safety and recovery details, see the
+[download workflow](docs/implementation.md#downloads-and-pull).
 
 Run `apc certs` to create the project CA and issue TLS certificates for
 Services listed in `[certificates]`. You can run it before creating the

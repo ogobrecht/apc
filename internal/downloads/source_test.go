@@ -137,3 +137,36 @@ func TestLocalRefreshOpensSourceBeforeReplacement(t *testing.T) {
 	}
 	checkFile(t, target, "original")
 }
+
+func TestProtectLocalSourcesMatchesDescendantIdentity(t *testing.T) {
+	dir := physicalTempDir(t)
+	parent, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parent.Close()
+	destination := filepath.Join(dir, "tree")
+	nested := filepath.Join(destination, "nested")
+	if err := os.MkdirAll(nested, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(nested, "source"), "keep source")
+	tree, err := snapshotBackup(t.Context(), parent, "tree")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Give the recorded descendant a path that skips the extraction root,
+	// as a bind mount would, without requiring permission to mount.
+	alias := filepath.Join(dir, "alias")
+	if err := os.Rename(nested, alias); err != nil {
+		t.Fatal(err)
+	}
+	configured := filepath.Join(alias, "source")
+	project := testProject(dir, configured, true)
+	err = protectLocalSources(project, destination, tree.directories(nil))
+	if err == nil || !strings.Contains(err.Error(), configured) || !strings.Contains(err.Error(), destination) {
+		t.Fatalf("descendant source conflict = %v", err)
+	}
+	checkFile(t, configured, "keep source")
+}
