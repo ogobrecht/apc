@@ -35,7 +35,12 @@ func TestPullProjectImages(t *testing.T) {
 
 	var results []service.ImagePullResult
 	err := service.PullProject(t.Context(), adapter, project, service.PullOptions{
-		ImageResult: func(result service.ImagePullResult) { results = append(results, result) },
+		ImageResult: func(result service.ImagePullResult) {
+			results = append(results, result)
+			if got, want := len(adapter.calls), len(results); got != want {
+				t.Errorf("reporting %q after %d Podman calls, want %d", result.Reference, got, want)
+			}
+		},
 	})
 	if !errors.Is(err, registryErr) || !errors.Is(err, accessErr) {
 		t.Fatalf("PullProject error = %v, want both pull errors", err)

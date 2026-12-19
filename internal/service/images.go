@@ -53,8 +53,8 @@ func projectImageUsers(project *config.Project) map[string]imageUsers {
 	return usersByReference
 }
 
-// pullImages reports each result before attempting the next reference.
-func pullImages(ctx context.Context, adapter ImagePodman, project *config.Project, options PullOptions) error {
+// pullProjectImages reports each result before attempting the next reference.
+func pullProjectImages(ctx context.Context, adapter ImagePodman, project *config.Project, stderr io.Writer, report func(ImagePullResult)) error {
 	usersByReference := projectImageUsers(project)
 	var failures []error
 	for _, reference := range slices.Sorted(maps.Keys(usersByReference)) {
@@ -64,12 +64,12 @@ func pullImages(ctx context.Context, adapter ImagePodman, project *config.Projec
 			Services:  users.services,
 			Clients:   users.clients,
 		}
-		if err := pullImage(ctx, adapter, reference, podman.PullAlways, options.Stderr); err != nil {
+		if err := pullImageWithAnnouncement(ctx, adapter, reference, podman.PullAlways, stderr); err != nil {
 			result.Err = fmt.Errorf("pull image %q: %w", reference, err)
 			failures = append(failures, result.Err)
 		}
-		if options.ImageResult != nil {
-			options.ImageResult(result)
+		if report != nil {
+			report(result)
 		}
 	}
 	return errors.Join(failures...)
@@ -95,15 +95,16 @@ func prepareImage(ctx context.Context, adapter ImagePodman, reference string, st
 	if err != nil {
 		return fmt.Errorf("check image %q: %w", reference, err)
 	}
-	if !exists {
-		if err := pullImage(ctx, adapter, reference, podman.PullMissing, stderr); err != nil {
-			return fmt.Errorf("pull missing image %q: %w", reference, err)
-		}
+	if exists {
+		return nil
+	}
+	if err := pullImageWithAnnouncement(ctx, adapter, reference, podman.PullMissing, stderr); err != nil {
+		return fmt.Errorf("pull missing image %q: %w", reference, err)
 	}
 	return nil
 }
 
-func pullImage(ctx context.Context, adapter ImagePodman, reference string, policy podman.PullPolicy, stderr io.Writer) error {
+func pullImageWithAnnouncement(ctx context.Context, adapter ImagePodman, reference string, policy podman.PullPolicy, stderr io.Writer) error {
 	if stderr != nil {
 		fmt.Fprintf(stderr, "Pulling %s…\n", reference)
 	}

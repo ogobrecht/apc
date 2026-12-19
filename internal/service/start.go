@@ -35,7 +35,7 @@ type StartResult struct {
 // StartOptions supplies the shared download workflow and optional reporting.
 type StartOptions struct {
 	Fetcher downloads.Fetcher
-	Stderr  io.Writer
+	Stderr  io.Writer // Optional writer for image pull announcements.
 	Report  func(StartResult)
 }
 
