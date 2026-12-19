@@ -47,7 +47,9 @@ extraction directory already exists and its archive is missing, APC warns
 and skips fetching the archive. With `fetch_always = true`, `apc pull`
 fetches the source and replaces both the target file and any configured
 extraction directory. APC rejects replacements that would remove a configured
-local source and preserves backups it cannot verify. APC reports each image
+local source and preserves backups it cannot verify. Both `apc pull` and
+`apc start` update one line per file transfer on terminal stderr and print
+start and outcome lines when stderr is redirected. APC reports each image
 and download result, continues after individual failures, and exits nonzero
 if any fail. For path safety and recovery details, see the
 [download workflow](docs/implementation.md#downloads-and-pull).

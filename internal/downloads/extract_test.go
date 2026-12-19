@@ -700,7 +700,7 @@ func TestRefreshPreservesDestinationChangesDuringTransfer(t *testing.T) {
 			writeFile(t, archive, "original archive")
 			writeZIP(t, filepath.Join(dir, "input"), "tree/new", "refresh")
 			changed := false
-			fetcher := Fetcher{Progress: func(_, _ int64) {
+			fetcher := Fetcher{Progress: onTransferBytes(func(_, _ int64) {
 				if changed {
 					return
 				}
@@ -721,7 +721,7 @@ func TestRefreshPreservesDestinationChangesDuringTransfer(t *testing.T) {
 					t.Fatal(err)
 				}
 				writeFile(t, filepath.Join(destination, "unexpected"), "keep occupant")
-			}}
+			})}
 			_, err := fetcher.Fetch(t.Context(), project, "archive", ExplicitPull)
 			if !changed || err == nil || !strings.Contains(err.Error(), destination) {
 				t.Fatalf("destination conflict = %v, progress called = %v", err, changed)

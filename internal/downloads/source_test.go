@@ -17,6 +17,16 @@ func (f roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) 
 	return f(request)
 }
 
+func onTransferBytes(update func(received, total int64)) func(string) TransferProgress {
+	return func(string) TransferProgress {
+		return TransferProgress{Update: func(received, total int64) {
+			if received > 0 {
+				update(received, total)
+			}
+		}}
+	}
+}
+
 func TestRemoteFetchAndSafeRetry(t *testing.T) {
 	for _, scheme := range []string{"http", "https"} {
 		t.Run(scheme, func(t *testing.T) {
@@ -44,12 +54,12 @@ func TestRemoteFetchAndSafeRetry(t *testing.T) {
 					checkFile(t, path, "original")
 					warned = true
 				},
-				Progress: func(received, expected int64) {
+				Progress: onTransferBytes(func(received, expected int64) {
 					if expected != length {
 						t.Fatalf("reported length %d, want %d", expected, length)
 					}
 					total = received
-				},
+				}),
 			}
 			if _, err := fetcher.Fetch(t.Context(), project, "archive", ExplicitPull); err != nil {
 				t.Fatal(err)
@@ -83,19 +93,39 @@ func TestRemoteFetchAndSafeRetry(t *testing.T) {
 func TestCancelTransferLeavesNoPartialTarget(t *testing.T) {
 	dir := physicalTempDir(t)
 	project := testProject(dir, "https://example.test/slow", true)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	cause := errors.New("interrupt signal received")
+	var received int64
+	var transferErr error
 	fetcher := Fetcher{
 		Client: &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
 			return &http.Response{
 				StatusCode: http.StatusOK, ContentLength: -1,
-				Body: io.NopCloser(io.MultiReader(strings.NewReader("partial"), waitForCancellation{request.Context()})),
+				Body: io.NopCloser(io.MultiReader(strings.NewReader("partial"), cancelOnRead{
+					cancel: func() { cancel(cause) },
+					ctx:    request.Context(),
+				})),
 			}, nil
 		})},
-		Progress: func(_, _ int64) { cancel() },
+		Progress: func(name string) TransferProgress {
+			if name != "archive" {
+				t.Errorf("transfer name = %q, want archive", name)
+			}
+			return TransferProgress{
+				Update: func(count, _ int64) { received = count },
+				Finish: func(err error) { transferErr = err },
+			}
+		},
 	}
-	if _, err := fetcher.Fetch(ctx, project, "archive", ExplicitPull); !errors.Is(err, context.Canceled) {
+	if _, err := fetcher.Fetch(ctx, project, "archive", ExplicitPull); !errors.Is(err, cause) {
 		t.Fatalf("cancelled fetch = %v", err)
+	}
+	if received != int64(len("partial")) {
+		t.Errorf("received %d bytes before cancellation", received)
+	}
+	if !errors.Is(transferErr, context.Canceled) {
+		t.Errorf("transfer outcome = %v, want cancellation", transferErr)
 	}
 	if _, err := os.Lstat(filepath.Join(dir, "output")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("partial target was published: %v", err)
@@ -111,11 +141,14 @@ func TestCancelTransferLeavesNoPartialTarget(t *testing.T) {
 	checkFile(t, filepath.Join(dir, "output"), "retry")
 }
 
-type waitForCancellation struct{ context.Context }
+type cancelOnRead struct {
+	cancel func()
+	ctx    context.Context
+}
 
-func (r waitForCancellation) Read([]byte) (int, error) {
-	<-r.Done()
-	return 0, r.Err()
+func (r cancelOnRead) Read([]byte) (int, error) {
+	r.cancel()
+	return 0, context.Cause(r.ctx)
 }
 
 func TestLocalRefreshOpensSourceBeforeReplacement(t *testing.T) {

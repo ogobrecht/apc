@@ -183,14 +183,10 @@ type progressWriter struct {
 	report func(received, total int64)
 	total  int64
 	count  int64
-	last   time.Time
 }
 
 func (w *progressWriter) Write(data []byte) (int, error) {
 	w.count += int64(len(data))
-	if w.report != nil && time.Since(w.last) >= time.Second {
-		w.report(w.count, w.total)
-		w.last = time.Now()
-	}
+	w.report(w.count, w.total)
 	return len(data), nil
 }
