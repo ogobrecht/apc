@@ -55,6 +55,10 @@ func printDownloadResult(cmd *cobra.Command, name string, result downloads.Resul
 		fmt.Fprintf(cmd.OutOrStdout(), "Download %q: failed\n", name)
 		return
 	}
+	if result.ArchiveMissing {
+		fmt.Fprintf(cmd.OutOrStdout(), "Download %q: extraction already present\n", name)
+		return
+	}
 	status := "already present"
 	if result.Fetched {
 		status = "fetched"
@@ -71,6 +75,9 @@ func downloadFetcher(cmd *cobra.Command) downloads.Fetcher {
 	return downloads.Fetcher{
 		Warn: func(path string) {
 			cmd.PrintErrf("Warning: replacing download output %q\n", path)
+		},
+		WarnMissingArchive: func(archive, destination string) {
+			cmd.PrintErrf("Warning: skipping missing archive %q because extraction destination %q already exists\n", archive, destination)
 		},
 		Progress: func(received, total int64) {
 			switch {

@@ -171,8 +171,21 @@ target = './output/notes.txt'
 	if got := read("project/output/notes.txt"); got != "notes" {
 		t.Errorf("download without fetch_always was refreshed: %q", got)
 	}
+	write(selected, strings.Replace(read(selected), "fetch_always = true", "fetch_always = false", 1), 0o600)
+	if err := os.Remove("project/output/assets.zip"); err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr, err = run()
+	if err != nil {
+		t.Fatalf("pull with missing archive and existing extraction: %v (%s)", err, stderr)
+	}
+	assertOutputOrder(stdout, `Download "assets": extraction already present`)
+	assertOutputOrder(stderr, "Warning: skipping missing archive", "assets.zip", "already exists")
+	if _, err := os.Stat("project/output/assets.zip"); !os.IsNotExist(err) {
+		t.Fatalf("archive was fetched again: %v", err)
+	}
 	const pulls = "pull --policy=always -- example.org/a:latest\npull --policy=always -- example.org/z:1\n"
-	if got := read(calls); got != strings.Repeat(pulls, 3) {
+	if got := read(calls); got != strings.Repeat(pulls, 4) {
 		t.Errorf("Podman calls = %q, want only the two distinct image pulls per invocation", got)
 	}
 }

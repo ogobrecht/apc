@@ -150,8 +150,12 @@ func selectedStartResults(names ...string) []StartResult {
 
 func startProjectFixture(t *testing.T) (*config.Project, *startBackend, string) {
 	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	project := &config.Project{
-		Directory: t.TempDir(),
+		Directory: dir,
 		Pod:       config.Pod{Name: "project"},
 		Services: map[string]config.Container{
 			"a": {Image: "image:a"}, "b": {Image: "image:b"}, "c": {Image: "image:c"},

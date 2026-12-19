@@ -3,6 +3,7 @@ package cli_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -206,7 +207,15 @@ func TestWholePodMigratesLegacyClientLaunch(t *testing.T) {
 		t.Errorf("migrated launch record = %q, want %q", got, record)
 	}
 	state := readClientFixture(t, dir, ".apc/state.json")
-	if !strings.Contains(state, `"directory_record":{"keep":true}`) {
+	var migrated struct {
+		Recovery struct {
+			DirectoryRecord map[string]bool `json:"directory_record"`
+		} `json:"recovery"`
+	}
+	if err := json.Unmarshal([]byte(state), &migrated); err != nil {
+		t.Fatalf("decode migrated snapshot: %v", err)
+	}
+	if record := migrated.Recovery.DirectoryRecord; len(record) != 1 || !record["keep"] {
 		t.Fatalf("directory record changed: %s", state)
 	}
 	output, err = runWholePod(t, t.Context(), copyDir, "remove")

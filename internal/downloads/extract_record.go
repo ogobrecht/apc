@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -17,6 +16,7 @@ import (
 type directoryStamp struct {
 	ID       string    `json:"id"`
 	Modified time.Time `json:"modified"`
+	info     os.FileInfo
 }
 
 func (d *directoryStamp) matches(other *directoryStamp) bool {
@@ -47,6 +47,7 @@ type extractionIntent struct {
 	Stage         directoryStamp    `json:"staged"`
 	Previous      *directoryStamp   `json:"previous,omitempty"`
 	PreviousEmpty bool              `json:"previous_empty,omitempty"`
+	PreviousTree  *backupTree       `json:"previous_tree,omitempty"`
 	Cleaning      bool              `json:"cleaning,omitempty"`
 }
 
@@ -55,9 +56,10 @@ func (i extractionIntent) valid() bool {
 		return false
 	}
 	if i.Previous == nil {
-		return !i.PreviousEmpty
+		return !i.PreviousEmpty && i.PreviousTree == nil
 	}
-	return i.Previous.valid() && i.Previous.ID != i.Stage.ID
+	return i.Previous.valid() && i.Previous.ID != i.Stage.ID &&
+		(i.PreviousTree == nil || i.PreviousTree.Stamp.matches(i.Previous))
 }
 
 func (i extractionIntent) stage() string {
@@ -69,9 +71,13 @@ func (i extractionIntent) backup() string {
 }
 
 type extraction struct {
-	lock *projectstate.Locked
-	path string
-	name string
+	lock         *projectstate.Locked
+	path         string
+	name         string
+	parent       *os.Root
+	previous     *directoryStamp
+	previousTree *backupTree
+	previousDirs []os.FileInfo
 }
 
 func (x extraction) key() string { return "download.extraction:" + x.path }
@@ -125,25 +131,7 @@ func inspectDirectory(parent *os.Root, name string) (*directoryStamp, error) {
 	if !current.IsDir() || !os.SameFile(info, current) || !info.ModTime().Equal(current.ModTime()) {
 		return nil, fmt.Errorf("directory %q changed while inspecting", name)
 	}
-	return &directoryStamp{ID: id, Modified: info.ModTime()}, nil
-}
-
-func directoryEmpty(parent *os.Root, name string) (bool, error) {
-	dir, err := safepath.OpenChild(parent, name, false)
-	if err != nil {
-		return false, err
-	}
-	defer dir.Close()
-	file, err := dir.Open(".")
-	if err != nil {
-		return false, err
-	}
-	defer file.Close()
-	names, err := file.Readdirnames(1)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return false, err
-	}
-	return len(names) == 0, nil
+	return &directoryStamp{ID: id, Modified: info.ModTime(), info: current}, nil
 }
 
 func (x extraction) recover(ctx context.Context) error {
@@ -282,8 +270,8 @@ func (x extraction) rollback(ctx context.Context, parent *os.Root, p extractionI
 		!entries.backup.matches(p.Previous) || entries.stage == nil {
 		return errExtractionConflict
 	}
-	if err := verifyTreeVolume(ctx, parent, p.backup()); err != nil {
-		return err
+	if _, err := verifyBackup(ctx, parent, p.backup(), p, false); err != nil {
+		return errors.Join(errExtractionConflict, err)
 	}
 	if err := x.verify(parent, p, *entries); err != nil {
 		return errors.Join(errExtractionConflict, err)
@@ -296,18 +284,11 @@ func (x extraction) rollback(ctx context.Context, parent *os.Root, p extractionI
 }
 
 func (x extraction) cleanup(ctx context.Context, records *projectstate.Records, parent *os.Root, p extractionIntent, entries replacementEntries, checkpoint func(extractionPhase) error) error {
-	if p.PreviousEmpty && entries.backup != nil {
-		empty, err := directoryEmpty(parent, p.backup())
-		if err != nil {
-			return err
-		}
-		if !empty {
-			return errExtractionConflict
-		}
-	}
 	if err := x.verify(parent, p, entries); err != nil {
 		return errors.Join(errExtractionConflict, err)
 	}
+	// Only a previously journaled cleanup may have removed backup entries.
+	allowPartial := p.Cleaning
 	if !p.Cleaning && (entries.backup != nil || entries.stage != nil) {
 		p.Cleaning = true
 		if err := setRecord(&records.Recovery, x.key(), p); err != nil {
@@ -324,8 +305,9 @@ func (x extraction) cleanup(ctx context.Context, records *projectstate.Records, 
 		}
 	}
 	if entries.backup != nil {
-		if err := removeExtractionTree(ctx, parent, p.backup(), entries.backup); err != nil {
-			return fmt.Errorf("clean verified extraction backup: %w", err)
+		if err := cleanBackup(ctx, parent, p.backup(), p, allowPartial); err != nil {
+			return errors.Join(errExtractionConflict, fmt.Errorf("clean extraction backup %q: %w",
+				filepath.Join(filepath.Dir(x.path), p.backup()), err))
 		}
 	}
 	if entries.stage != nil {

@@ -24,7 +24,7 @@ type Mode int
 const (
 	// Startup fetches missing files and recovers interrupted publications.
 	Startup Mode = iota
-	// ExplicitPull also refreshes existing owned targets marked fetch_always.
+	// ExplicitPull also refreshes existing outputs marked fetch_always.
 	ExplicitPull
 )
 
@@ -32,6 +32,8 @@ const (
 type Result struct {
 	Path    string
 	Fetched bool
+	// ArchiveMissing reports that an existing extraction was reused without its archive.
+	ArchiveMissing bool
 	// Extracted reports a fresh extraction. A recovered or skipped extraction
 	// can already be present when this field is false.
 	Extracted bool
@@ -47,6 +49,8 @@ type Fetcher struct {
 	Client   *http.Client                // Defaults to a standard HTTP client.
 	Warn     func(path string)           // Called before replacing an existing output.
 	Progress func(received, total int64) // Total is -1 when the server omits it.
+	// WarnMissingArchive is called when an existing extraction makes fetching unnecessary.
+	WarnMissingArchive func(archive, destination string)
 
 	checkpoint        func(published bool) error
 	extractCheckpoint func(extractionPhase) error
@@ -77,21 +81,53 @@ func (f Fetcher) Fetch(ctx context.Context, project *config.Project, name string
 			return Result{}, extractionError(name, *download.ExtractTo, err)
 		}
 	}
+	refresh := mode == ExplicitPull && download.FetchAlways
 	var result Result
 	err = projectstate.WithLock(ctx, project.Directory, func(lock *projectstate.Locked) error {
 		x := extraction{lock: lock, path: destination, name: name}
+		reuseExtraction := false
 		if destination != "" {
 			if err := x.recover(ctx); err != nil {
 				return extractionError(name, destination, err)
 			}
+			parent, previous, err := observeExtraction(destination)
+			if err != nil {
+				return extractionError(name, destination, err)
+			}
+			defer parent.Close()
+			x.parent, x.previous = parent, previous
+			reuseExtraction = previous != nil && !refresh
+			if !reuseExtraction {
+				if err := x.prepareReplacement(ctx, project); err != nil {
+					return extractionError(name, destination, err)
+				}
+			}
 		}
-		fetched, err := f.fetchLocked(ctx, lock, project.Directory, name, path, download, mode)
+		checkExtraction := func() error {
+			if x.parent == nil || reuseExtraction {
+				return nil
+			}
+			if err := x.verifyReplacement(project); err != nil {
+				return extractionError(name, destination, err)
+			}
+			return nil
+		}
+		fetched, err := f.fetchLocked(ctx, lock, project.Directory, name, path, download, refresh, reuseExtraction, checkExtraction)
 		if err != nil {
 			return fmt.Errorf("download %q target %q: %w", name, path, err)
 		}
 		result = fetched
+		if reuseExtraction {
+			if err := x.verifyBaseline(); err != nil {
+				return extractionError(name, destination, err)
+			}
+			if result.ArchiveMissing && f.WarnMissingArchive != nil {
+				f.WarnMissingArchive(path, destination)
+			}
+			return nil
+		}
 		if destination != "" {
-			if err := f.extractLocked(ctx, x, &result); err != nil {
+			if err := f.extractLocked(ctx, x, &result, project); err != nil {
 				return extractionError(name, destination, err)
 			}
 		}
@@ -103,7 +139,7 @@ func (f Fetcher) Fetch(ctx context.Context, project *config.Project, name string
 	return result, nil
 }
 
-func (f Fetcher) fetchLocked(ctx context.Context, lock *projectstate.Locked, configDir, name, path string, download config.Download, mode Mode) (Result, error) {
+func (f Fetcher) fetchLocked(ctx context.Context, lock *projectstate.Locked, configDir, name, path string, download config.Download, refresh, reuseExtraction bool, checkExtraction func() error) (Result, error) {
 	snapshot, err := lock.Read()
 	if err != nil && !errors.Is(err, projectstate.ErrMissing) {
 		return Result{}, err
@@ -152,19 +188,15 @@ func (f Fetcher) fetchLocked(ctx context.Context, lock *projectstate.Locked, con
 		if err != nil {
 			return Result{}, err
 		}
-		owned := owner.Name == name && owner.Parent == parentID
-		if mode != ExplicitPull || !download.FetchAlways {
+		if !refresh {
 			if err := safepath.VerifyParent(path, dir); err != nil {
 				return Result{}, err
 			}
 			result := Result{Path: path}
-			if owned {
+			if owner.Name == name && owner.Parent == parentID {
 				result.Generation = owner.Generation
 			}
 			return result, nil
-		}
-		if !owned {
-			return Result{}, errors.New("move or remove the existing target to fetch again because its ownership cannot be verified")
 		}
 		previous, err := inspect(ctx, dir, targetName, true)
 		if err != nil {
@@ -174,6 +206,8 @@ func (f Fetcher) fetchLocked(ctx context.Context, lock *projectstate.Locked, con
 			return Result{}, errors.New("target changed before transfer")
 		}
 		target = previous
+	} else if reuseExtraction {
+		return Result{Path: path, ArchiveMissing: true}, nil
 	}
 
 	sourcePath, err := config.ResolveDownloadSource(configDir, download.Source)
@@ -230,6 +264,9 @@ func (f Fetcher) fetchLocked(ctx context.Context, lock *projectstate.Locked, con
 		}
 	}()
 
+	if err := checkExtraction(); err != nil {
+		return Result{}, err
+	}
 	if snapshot.ID == "" {
 		snapshot, err = lock.Initialize()
 		if err != nil {
@@ -253,6 +290,9 @@ func (f Fetcher) fetchLocked(ctx context.Context, lock *projectstate.Locked, con
 		return Result{}, err
 	}
 	if err := verifyContents(ctx, dir, targetName, target); err != nil {
+		return Result{}, err
+	}
+	if err := checkExtraction(); err != nil {
 		return Result{}, err
 	}
 	if err := verifyMutation(ctx, lock, path, dir, targetName, target, stageName, staged); err != nil {
