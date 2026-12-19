@@ -24,8 +24,6 @@ import (
 	"github.com/ogobrecht/apc/internal/cli"
 )
 
-const certProject = "version = 1\n[pod]\nname = 'demo'\n[services.web]\nimage = 'example/web'\n"
-
 func TestCertsGenerateAndRefresh(t *testing.T) {
 	t.Setenv("PATH", "")
 	dir := certProjectDir(t)
@@ -79,7 +77,8 @@ func TestCertsGenerateAndRefresh(t *testing.T) {
 		t.Fatal("rerun replaced the CA")
 	}
 
-	writeCertConfig(t, dir, "[certificates.web]\nsan = ['new.localhost']\n")
+	const refreshedConfig = "[certificates.web]\nsan = ['new.localhost']\n"
+	writeCertConfig(t, dir, refreshedConfig)
 	if out, warnings, err := runCerts(t, dir); err != nil || !strings.Contains(out, "Refreshed") || !strings.Contains(warnings, "Warning") {
 		t.Fatalf("refresh: %v\n%s\n%s", err, out, warnings)
 	}
@@ -88,14 +87,15 @@ func TestCertsGenerateAndRefresh(t *testing.T) {
 		t.Fatal("SAN refresh did not preserve the CA and replace the old leaf")
 	}
 
-	configPath := filepath.Join(dir, "project.toml")
-	renamedConfig := strings.Replace(string(readCertFixture(t, configPath)), "name = 'demo'", "name = 'renamed'", 1)
-	writeCertFixture(t, configPath, []byte(renamedConfig))
+	writeCertConfigWithPodName(t, dir, "renamed", refreshedConfig)
 	if out, warnings, err := runCerts(t, dir); err != nil || warnings != "" || !strings.Contains(out, "up to date") {
 		t.Fatalf("rerun after pod rename: %v\n%s\n%s", err, out, warnings)
 	}
-	if !ca.Equal(readCertificate(t, caPath)) || !refreshed.Equal(readCertificate(t, leafPath)) {
-		t.Fatal("pod rename replaced the CA or leaf")
+	if !ca.Equal(readCertificate(t, caPath)) {
+		t.Error("pod rename replaced the CA")
+	}
+	if !refreshed.Equal(readCertificate(t, leafPath)) {
+		t.Error("pod rename replaced the leaf")
 	}
 }
 
@@ -275,9 +275,13 @@ func certProjectDir(t *testing.T) string {
 
 func writeCertConfig(t *testing.T, dir, extra string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, "project.toml"), []byte(certProject+extra), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeCertConfigWithPodName(t, dir, "demo", extra)
+}
+
+func writeCertConfigWithPodName(t *testing.T, dir, podName, extra string) {
+	t.Helper()
+	project := "version = 1\n[pod]\nname = '" + podName + "'\n[services.web]\nimage = 'example/web'\n"
+	writeCertFixture(t, filepath.Join(dir, "project.toml"), []byte(project+extra))
 }
 
 func runCerts(t *testing.T, dir string, args ...string) (string, string, error) {
