@@ -150,7 +150,10 @@ func (w *workflow) maintain(dir, podName string, leaves []Leaf) (*x509.Certifica
 			return nil, err
 		}
 		w.records = snapshot.Records
-		commonName := fmt.Sprintf("APC project CA (%s)", podName)
+		const prefix, suffix = "APC project CA (", ")"
+		// RFC 5280 limits the Common Name to 64 characters. Validated pod names are ASCII.
+		const maxPodNameLength = 64 - len(prefix) - len(suffix)
+		commonName := prefix + podName[:min(len(podName), maxPodNameLength)] + suffix
 		data, err := issue(w.now, commonName, nil, nil, x509.ECDSA, material{})
 		if err != nil {
 			return nil, caError(err)

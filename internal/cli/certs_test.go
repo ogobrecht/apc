@@ -99,6 +99,50 @@ func TestCertsGenerateAndRefresh(t *testing.T) {
 	}
 }
 
+func TestCertsRootCommonNameLength(t *testing.T) {
+	const leafConfig = "[certificates.web]\n"
+	maxPodName := strings.Repeat("a", 46) + "b"
+	for _, tt := range []struct {
+		name    string
+		podName string
+	}{
+		{"47 characters", maxPodName},
+		{"48 characters", maxPodName + "c"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := certProjectDir(t)
+			writeCertConfigWithPodName(t, dir, tt.podName, leafConfig)
+			if _, _, err := runCerts(t, dir); err != nil {
+				t.Fatal(err)
+			}
+			certDir := filepath.Join(dir, "certificates")
+			rootPath := filepath.Join(certDir, "root-ca.crt")
+			leafPath := filepath.Join(certDir, "leaf-web.crt")
+			root := readCertificate(t, rootPath)
+			leaf := readCertificate(t, leafPath)
+			if got, want := root.Subject.CommonName, "APC project CA ("+maxPodName+")"; got != want {
+				t.Fatalf("CA Common Name = %q, want %q", got, want)
+			}
+			roots := x509.NewCertPool()
+			roots.AddCert(root)
+			if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, DNSName: "localhost"}); err != nil {
+				t.Fatalf("verify leaf against root: %v", err)
+			}
+
+			writeCertConfig(t, dir, leafConfig)
+			if _, _, err := runCerts(t, dir); err != nil {
+				t.Fatalf("rerun after pod rename: %v", err)
+			}
+			if !root.Equal(readCertificate(t, rootPath)) {
+				t.Error("pod rename replaced the CA")
+			}
+			if !leaf.Equal(readCertificate(t, leafPath)) {
+				t.Error("pod rename replaced the leaf")
+			}
+		})
+	}
+}
+
 func TestCertsSwitchLeafKeyAlgorithm(t *testing.T) {
 	dir := certProjectDir(t)
 	writeCertConfig(t, dir, "[certificates.web]\nkey_algorithm = 'ecdsa'\n")
