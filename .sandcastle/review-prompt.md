@@ -52,4 +52,4 @@ If you find improvements to make:
 
 If the code is already clean and well-structured, do nothing.
 
-Once complete, output <promise>COMPLETE</promise>.
+Output <promise>COMPLETE</promise> only when the reviewed branch is ready for a pull request. Report any unresolved blockers without the completion signal.
