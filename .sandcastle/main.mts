@@ -153,7 +153,7 @@ for (let iteration = 1; iteration <= MAX_ITERATIONS; iteration++) {
                     maxIterations: 1,
                     agent: sandcastle.codex("gpt-6.2-sol", { effort: "medium" }),
                     promptFile: "./.sandcastle/review-prompt.md",
-                    promptArgs: { BRANCH: issue.branch }
+                    promptArgs: { TASK_ID: issue.id, BRANCH: issue.branch }
                 });
                 if (!review.completionSignal) {
                     throw new Error("Review did not report completion");

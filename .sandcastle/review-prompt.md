@@ -52,4 +52,8 @@ If you find improvements to make:
 
 If the code is already clean and well-structured, do nothing.
 
-Output <promise>COMPLETE</promise> only when the reviewed branch is ready for a pull request. Report any unresolved blockers without the completion signal.
+If the reviewed branch is ready for a pull request, output <promise>COMPLETE</promise>.
+
+If any PR blockers remain, check the comments on issue #{{TASK_ID}}. Reuse an existing comment if it covers the same blockers on the same commit. Otherwise, write one Markdown comment to a temporary file and post it with `gh issue comment {{TASK_ID}} --body-file "$body_file"`. Open with `## Sandcastle review blockers` and include the reviewed commit SHA, the affected code, why each finding blocks publication, and what the next implementer should verify or fix.
+
+Report the issue comment URL in your final response, or report the blockers and the posting error if GitHub rejects the comment. Withhold the completion signal whenever blockers remain.
