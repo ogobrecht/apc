@@ -37,7 +37,7 @@ func MaintainCertificates(ctx context.Context, project *config.Project, options 
 			KeyAlgorithm: algorithm,
 		})
 	}
-	root, err := certs.Maintain(ctx, project.Directory, leaves, options.ReportEvent)
+	root, err := certs.Maintain(ctx, project.Directory, project.Pod.Name, leaves, options.ReportEvent)
 	if err != nil {
 		return fmt.Errorf("generate project certificates: %w", err)
 	}

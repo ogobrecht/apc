@@ -87,7 +87,8 @@ func (w *workflow) emit(kind EventKind, service, path string) {
 }
 
 // Maintain creates or refreshes certificates under the project state lock and returns the verified public root.
-func Maintain(ctx context.Context, dir string, leaves []Leaf, report func(Event)) (*x509.Certificate, error) {
+// The pod name is used in the Common Name when issuing a new root.
+func Maintain(ctx context.Context, dir, podName string, leaves []Leaf, report func(Event)) (*x509.Certificate, error) {
 	root := paths{
 		filepath.Join(dir, "certificates", "root-ca.crt"),
 		filepath.Join(dir, "certificates", "root-ca.key"),
@@ -102,7 +103,7 @@ func Maintain(ctx context.Context, dir string, leaves []Leaf, report func(Event)
 			ctx: ctx, lock: lock, records: snapshot.Records, root: root,
 			now: time.Now().UTC().Truncate(time.Second), report: report,
 		}
-		rootCertificate, err = w.maintain(dir, leaves)
+		rootCertificate, err = w.maintain(dir, podName, leaves)
 		return err
 	})
 	if err != nil {
@@ -111,7 +112,7 @@ func Maintain(ctx context.Context, dir string, leaves []Leaf, report func(Event)
 	return rootCertificate, nil
 }
 
-func (w *workflow) maintain(dir string, leaves []Leaf) (*x509.Certificate, error) {
+func (w *workflow) maintain(dir, podName string, leaves []Leaf) (*x509.Certificate, error) {
 	pending, err := w.loadRecords()
 	if err != nil {
 		return nil, fmt.Errorf("read certificate records in %q: %w", filepath.Join(dir, ".apc", "state.json"), err)
@@ -149,7 +150,8 @@ func (w *workflow) maintain(dir string, leaves []Leaf) (*x509.Certificate, error
 			return nil, err
 		}
 		w.records = snapshot.Records
-		data, err := issue(w.now, "APC project CA", nil, nil, x509.ECDSA, material{})
+		commonName := fmt.Sprintf("APC project CA (%s)", podName)
+		data, err := issue(w.now, commonName, nil, nil, x509.ECDSA, material{})
 		if err != nil {
 			return nil, caError(err)
 		}

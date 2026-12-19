@@ -35,6 +35,9 @@ func TestCertsGenerateAndRefresh(t *testing.T) {
 		t.Fatalf("generate CA: %v\n%s", err, out)
 	}
 	ca := readCertificate(t, caPath)
+	if got, want := ca.Subject.CommonName, "APC project CA (demo)"; got != want {
+		t.Fatalf("CA Common Name = %q, want %q", got, want)
+	}
 	if !ca.IsCA || ca.CheckSignatureFrom(ca) != nil || ca.NotAfter.Sub(ca.NotBefore) != 9999*24*time.Hour {
 		t.Fatal("invalid CA")
 	}
@@ -72,6 +75,9 @@ func TestCertsGenerateAndRefresh(t *testing.T) {
 	if !leaf.Equal(readCertificate(t, leafPath)) {
 		t.Fatal("equivalent SANs replaced leaf")
 	}
+	if !ca.Equal(readCertificate(t, caPath)) {
+		t.Fatal("rerun replaced the CA")
+	}
 
 	writeCertConfig(t, dir, "[certificates.web]\nsan = ['new.localhost']\n")
 	if out, warnings, err := runCerts(t, dir); err != nil || !strings.Contains(out, "Refreshed") || !strings.Contains(warnings, "Warning") {
@@ -80,6 +86,16 @@ func TestCertsGenerateAndRefresh(t *testing.T) {
 	refreshed := readCertificate(t, leafPath)
 	if leaf.Equal(refreshed) || refreshed.VerifyHostname("new.localhost") != nil || refreshed.VerifyHostname("web.localhost") == nil || !ca.Equal(readCertificate(t, caPath)) {
 		t.Fatal("SAN refresh did not preserve the CA and replace the old leaf")
+	}
+
+	configPath := filepath.Join(dir, "project.toml")
+	renamedConfig := strings.Replace(string(readCertFixture(t, configPath)), "name = 'demo'", "name = 'renamed'", 1)
+	writeCertFixture(t, configPath, []byte(renamedConfig))
+	if out, warnings, err := runCerts(t, dir); err != nil || warnings != "" || !strings.Contains(out, "up to date") {
+		t.Fatalf("rerun after pod rename: %v\n%s\n%s", err, out, warnings)
+	}
+	if !ca.Equal(readCertificate(t, caPath)) || !refreshed.Equal(readCertificate(t, leafPath)) {
+		t.Fatal("pod rename replaced the CA or leaf")
 	}
 }
 
