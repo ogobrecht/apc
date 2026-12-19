@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 
 	"github.com/ogobrecht/apc/internal/config"
@@ -21,8 +22,10 @@ type ServiceLogger interface {
 type LogOptions struct {
 	Follow         bool
 	Stdout, Stderr io.Writer
-	Prefix         func(name string, stderr bool) string
-	Skipped        func(name string)
+	// StyleName styles a bracketed Service name. The index follows the order
+	// of first occurrence among verified Services and is shared by both streams.
+	StyleName func(bracketedName string, serviceIndex int, stderr bool) string
+	Skipped   func(name string)
 }
 
 // LogProjectServices verifies the full selection before starting any log streams.
@@ -35,14 +38,27 @@ func LogProjectServices(ctx context.Context, adapter ServiceLogger, project *con
 		return err
 	}
 
+	nameWidth := 0
+	serviceIndices := make(map[string]int, len(selected))
+	for _, target := range selected {
+		nameWidth = max(nameWidth, len(target.name))
+		if _, seen := serviceIndices[target.name]; !seen {
+			serviceIndices[target.name] = len(serviceIndices)
+		}
+	}
+
 	streamsCtx, stopStreams := context.WithCancel(ctx)
 	defer stopStreams()
 	var streams sync.WaitGroup
 	var outputMu sync.Mutex
 	failures := make([]error, len(selected))
+	const separator = " | "
 	for i, target := range selected {
-		stdoutPrefix := options.Prefix(target.name, false)
-		stderrPrefix := options.Prefix(target.name, true)
+		serviceIndex := serviceIndices[target.name]
+		padding := strings.Repeat(" ", nameWidth-len(target.name))
+		bracketedName := "[" + target.name + "]"
+		stdoutPrefix := padding + options.StyleName(bracketedName, serviceIndex, false) + separator
+		stderrPrefix := padding + options.StyleName(bracketedName, serviceIndex, true) + separator
 		processCtx, stopProcess := context.WithCancel(streamsCtx)
 		stdout := logLineWriter{out: options.Stdout, mu: &outputMu, prefix: stdoutPrefix, stopProcess: stopProcess}
 		stderr := logLineWriter{out: options.Stderr, mu: &outputMu, prefix: stderrPrefix, stopProcess: stopProcess}
