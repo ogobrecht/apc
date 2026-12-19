@@ -2,11 +2,13 @@
 
 Fix issue {{TASK_ID}}: {{ISSUE_TITLE}}
 
-Pull in the issue using `gh issue view <ID>`. If it has a parent PRD, pull that in too.
+Read the issue and its comments using `gh issue view {{TASK_ID}} --json title,body,comments`. If it has a parent PRD, pull that in too.
 
 Only work on the issue specified.
 
 Work on branch {{BRANCH}}. Make commits and run tests.
+
+Check prior review blockers against the current branch and address any that still apply before reporting completion.
 
 ## CONTEXT
 
