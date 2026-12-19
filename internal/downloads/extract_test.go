@@ -736,27 +736,31 @@ func TestRefreshPreservesDestinationChangesDuringTransfer(t *testing.T) {
 }
 
 func TestExtractionRecoveryPreservesUnexpectedBackupDescendants(t *testing.T) {
-	for _, scenario := range []string{"published", "cleaning", "legacy", "legacy before publication", "edited bytes"} {
-		t.Run(scenario, func(t *testing.T) {
+	tests := []struct {
+		name      string
+		stop      extractionPhase
+		retryMode Mode
+	}{
+		{name: "published", stop: extractionPublished, retryMode: Startup},
+		{name: "cleaning", stop: extractionCleaning, retryMode: Startup},
+		{name: "legacy", stop: extractionPublished, retryMode: Startup},
+		{name: "legacy before publication", stop: extractionBackedUp, retryMode: ExplicitPull},
+		{name: "edited bytes", stop: extractionPublished, retryMode: Startup},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			dir := physicalTempDir(t)
 			project := extractionProject(dir, true)
 			source := filepath.Join(dir, "input")
+			destination := filepath.Join(dir, "tree")
 			writeZIP(t, source, "tree/nested/original", "original")
 			if _, err := (Fetcher{}).Fetch(t.Context(), project, "archive", Startup); err != nil {
 				t.Fatal(err)
 			}
 			writeZIP(t, source, "tree/refreshed", "refresh")
-			stop := extractionPublished
-			if scenario == "cleaning" {
-				stop = extractionCleaning
-			}
-			mode := Startup
-			if scenario == "legacy before publication" {
-				stop, mode = extractionBackedUp, ExplicitPull
-			}
 			interrupted := errors.New("stop extraction")
 			fetcher := Fetcher{extractCheckpoint: func(phase extractionPhase) error {
-				if phase == stop {
+				if phase == tt.stop {
 					return interrupted
 				}
 				return nil
@@ -772,11 +776,11 @@ func TestExtractionRecoveryPreservesUnexpectedBackupDescendants(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			switch scenario {
+			switch tt.name {
 			case "legacy", "legacy before publication":
 				// Strip the manifest to simulate an older journal.
 				err := projectstate.WithLock(t.Context(), dir, func(lock *projectstate.Locked) error {
-					x := extraction{lock: lock, path: filepath.Join(dir, "tree")}
+					x := extraction{lock: lock, path: destination}
 					snapshot, err := lock.Read()
 					if err != nil {
 						return err
@@ -794,7 +798,7 @@ func TestExtractionRecoveryPreservesUnexpectedBackupDescendants(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if stop == extractionBackedUp {
+				if tt.stop == extractionBackedUp {
 					writeFile(t, path, contents)
 					writeZIP(t, source, "tree/retry", "retry")
 				} else {
@@ -813,15 +817,15 @@ func TestExtractionRecoveryPreservesUnexpectedBackupDescendants(t *testing.T) {
 			default:
 				writeFile(t, path, contents)
 			}
-			if _, err := (Fetcher{}).Fetch(t.Context(), project, "archive", mode); !errors.Is(err, errExtractionConflict) || !strings.Contains(err.Error(), backup) {
+			if _, err := (Fetcher{}).Fetch(t.Context(), project, "archive", tt.retryMode); !errors.Is(err, errExtractionConflict) || !strings.Contains(err.Error(), backup) {
 				t.Fatalf("backup conflict = %v", err)
 			}
 			checkFile(t, path, contents)
 			if path != original {
 				checkFile(t, original, "original")
 			}
-			if stop == extractionBackedUp {
-				checkMissing(t, filepath.Join(dir, "tree"))
+			if tt.stop == extractionBackedUp {
+				checkMissing(t, destination)
 				checkExtractionSiblings(t, dir, 2)
 				checkFile(t, archive, string(publishedArchive))
 				state, err := projectstate.Read(dir)
@@ -829,7 +833,7 @@ func TestExtractionRecoveryPreservesUnexpectedBackupDescendants(t *testing.T) {
 					t.Fatalf("conflicting journal = %+v, %v", state.Recovery, err)
 				}
 			} else {
-				checkFile(t, filepath.Join(dir, "tree", "refreshed"), "refresh")
+				checkFile(t, filepath.Join(destination, "refreshed"), "refresh")
 			}
 		})
 	}

@@ -93,11 +93,11 @@ func protectLocalSources(project *config.Project, destination string, directorie
 		if isHTTPSource(path) {
 			continue
 		}
-		usesDirectory, err := sourceUsesDirectory(path, directories)
+		traverses, err := sourceTraversesDirectory(path, directories)
 		if err != nil {
 			return fmt.Errorf("check local source %q for download %q: %w", path, name, err)
 		}
-		if usesDirectory {
+		if traverses {
 			return fmt.Errorf("replacing extraction destination %q would remove local source %q for download %q", destination, path, name)
 		}
 	}
@@ -106,7 +106,7 @@ func protectLocalSources(project *config.Project, destination string, directorie
 
 // Compare directory identities at each hop. A bind mount can expose a
 // descendant directly, and a symlink can point back out of the extraction.
-func sourceUsesDirectory(path string, directories []os.FileInfo) (bool, error) {
+func sourceTraversesDirectory(path string, directories []os.FileInfo) (bool, error) {
 	if !filepath.IsAbs(path) {
 		var err error
 		path, err = filepath.Abs(path)

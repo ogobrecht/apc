@@ -270,11 +270,7 @@ func (x extraction) rollback(ctx context.Context, parent *os.Root, p extractionI
 		!entries.backup.matches(p.Previous) || entries.stage == nil {
 		return errExtractionConflict
 	}
-	if p.PreviousTree != nil {
-		if err := verifyBackup(ctx, parent, p.backup(), p.PreviousTree); err != nil {
-			return errors.Join(errExtractionConflict, err)
-		}
-	} else if err := verifyLegacyEmptyBackup(ctx, parent, p.backup(), p); err != nil {
+	if _, err := verifyBackup(ctx, parent, p.backup(), p, false); err != nil {
 		return errors.Join(errExtractionConflict, err)
 	}
 	if err := x.verify(parent, p, *entries); err != nil {

@@ -112,7 +112,7 @@ func (x *extraction) prepareReplacement(ctx context.Context, project *config.Pro
 		return errors.New("extraction destination changed during preparation")
 	}
 	x.previousTree = tree
-	x.previousDirs = tree.directories(nil)
+	x.previousDirs = tree.appendDirectoryInfos(nil)
 	return x.verifyReplacement(project)
 }
 
@@ -210,7 +210,7 @@ func (f Fetcher) extractLocked(ctx context.Context, x extraction, result *Result
 		if err := x.verifyReplacement(project); err != nil {
 			return err
 		}
-		if err := verifyBackup(ctx, parent, destination, x.previousTree); err != nil {
+		if _, err := verifyBackup(ctx, parent, destination, next, false); err != nil {
 			return err
 		}
 		if err := x.verify(parent, next, entries); err != nil {

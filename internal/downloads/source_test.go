@@ -164,7 +164,7 @@ func TestProtectLocalSourcesMatchesDescendantIdentity(t *testing.T) {
 	}
 	configured := filepath.Join(alias, "source")
 	project := testProject(dir, configured, true)
-	err = protectLocalSources(project, destination, tree.directories(nil))
+	err = protectLocalSources(project, destination, tree.appendDirectoryInfos(nil))
 	if err == nil || !strings.Contains(err.Error(), configured) || !strings.Contains(err.Error(), destination) {
 		t.Fatalf("descendant source conflict = %v", err)
 	}

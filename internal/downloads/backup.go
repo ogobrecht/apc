@@ -30,11 +30,12 @@ type backupEntry struct {
 	Modified  time.Time    `json:"modified,omitzero"`
 }
 
-func (tree *backupTree) directories(dirs []os.FileInfo) []os.FileInfo {
+// appendDirectoryInfos uses the live file info retained by snapshotBackup.
+func (tree *backupTree) appendDirectoryInfos(dirs []os.FileInfo) []os.FileInfo {
 	dirs = append(dirs, tree.Stamp.info)
 	for _, entry := range tree.Children {
 		if entry.Directory != nil {
-			dirs = entry.Directory.directories(dirs)
+			dirs = entry.Directory.appendDirectoryInfos(dirs)
 		}
 	}
 	return dirs
@@ -179,27 +180,28 @@ func (tree *backupTree) verify(current *backupTree, path string, allowPartial bo
 	return nil
 }
 
-func verifyBackup(ctx context.Context, parent *os.Root, name string, expected *backupTree) error {
+// verifyBackup returns the current manifest, or nil for a verified legacy empty backup.
+func verifyBackup(ctx context.Context, parent *os.Root, name string, intent extractionIntent, allowPartial bool) (*backupTree, error) {
+	if intent.PreviousTree == nil {
+		return nil, verifyLegacyEmptyBackup(ctx, parent, name, intent)
+	}
 	current, err := snapshotBackup(ctx, parent, name)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return expected.verify(current, name, false)
+	if err := intent.PreviousTree.verify(current, name, allowPartial); err != nil {
+		return nil, err
+	}
+	return current, nil
 }
 
 func cleanBackup(ctx context.Context, parent *os.Root, name string, intent extractionIntent, allowPartial bool) error {
-	if intent.PreviousTree == nil {
-		if err := verifyLegacyEmptyBackup(ctx, parent, name, intent); err != nil {
-			return err
-		}
-		return parent.Remove(name)
-	}
-	current, err := snapshotBackup(ctx, parent, name)
+	current, err := verifyBackup(ctx, parent, name, intent, allowPartial)
 	if err != nil {
 		return err
 	}
-	if err := intent.PreviousTree.verify(current, name, allowPartial); err != nil {
-		return err
+	if current == nil {
+		return parent.Remove(name)
 	}
 	return removeBackupEntries(ctx, parent, name, current)
 }
