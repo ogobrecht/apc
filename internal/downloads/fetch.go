@@ -90,24 +90,36 @@ func (f Fetcher) Fetch(ctx context.Context, project *config.Project, name string
 			if err := x.recover(ctx); err != nil {
 				return extractionError(name, destination, err)
 			}
-			exists, err := extractionExists(destination)
+			parent, previous, err := observeExtraction(destination)
 			if err != nil {
 				return extractionError(name, destination, err)
 			}
-			reuseExtraction = exists && !refresh
+			defer parent.Close()
+			x.parent, x.previous = parent, previous
+			reuseExtraction = previous != nil && !refresh
+			if !reuseExtraction {
+				if err := x.prepareReplacement(ctx, project); err != nil {
+					return extractionError(name, destination, err)
+				}
+			}
 		}
-		fetched, err := f.fetchLocked(ctx, lock, project.Directory, name, path, download, refresh, reuseExtraction)
+		checkExtraction := func() error {
+			if x.parent == nil || reuseExtraction {
+				return nil
+			}
+			if err := x.verifyReplacement(project); err != nil {
+				return extractionError(name, destination, err)
+			}
+			return nil
+		}
+		fetched, err := f.fetchLocked(ctx, lock, project.Directory, name, path, download, refresh, reuseExtraction, checkExtraction)
 		if err != nil {
 			return fmt.Errorf("download %q target %q: %w", name, path, err)
 		}
 		result = fetched
 		if reuseExtraction {
-			exists, err := extractionExists(destination)
-			if err != nil {
+			if err := x.verifyBaseline(); err != nil {
 				return extractionError(name, destination, err)
-			}
-			if !exists {
-				return extractionError(name, destination, errors.New("directory disappeared during preparation"))
 			}
 			if result.ArchiveMissing && f.WarnMissingArchive != nil {
 				f.WarnMissingArchive(path, destination)
@@ -115,7 +127,7 @@ func (f Fetcher) Fetch(ctx context.Context, project *config.Project, name string
 			return nil
 		}
 		if destination != "" {
-			if err := f.extractLocked(ctx, x, &result, refresh); err != nil {
+			if err := f.extractLocked(ctx, x, &result, project); err != nil {
 				return extractionError(name, destination, err)
 			}
 		}
@@ -127,7 +139,7 @@ func (f Fetcher) Fetch(ctx context.Context, project *config.Project, name string
 	return result, nil
 }
 
-func (f Fetcher) fetchLocked(ctx context.Context, lock *projectstate.Locked, configDir, name, path string, download config.Download, refresh, reuseExtraction bool) (Result, error) {
+func (f Fetcher) fetchLocked(ctx context.Context, lock *projectstate.Locked, configDir, name, path string, download config.Download, refresh, reuseExtraction bool, checkExtraction func() error) (Result, error) {
 	snapshot, err := lock.Read()
 	if err != nil && !errors.Is(err, projectstate.ErrMissing) {
 		return Result{}, err
@@ -252,6 +264,9 @@ func (f Fetcher) fetchLocked(ctx context.Context, lock *projectstate.Locked, con
 		}
 	}()
 
+	if err := checkExtraction(); err != nil {
+		return Result{}, err
+	}
 	if snapshot.ID == "" {
 		snapshot, err = lock.Initialize()
 		if err != nil {
@@ -275,6 +290,9 @@ func (f Fetcher) fetchLocked(ctx context.Context, lock *projectstate.Locked, con
 		return Result{}, err
 	}
 	if err := verifyContents(ctx, dir, targetName, target); err != nil {
+		return Result{}, err
+	}
+	if err := checkExtraction(); err != nil {
 		return Result{}, err
 	}
 	if err := verifyMutation(ctx, lock, path, dir, targetName, target, stageName, staged); err != nil {

@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"compress/gzip"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -340,13 +341,13 @@ func TestExtractionRecoveryAfterProcessExit(t *testing.T) {
 			source := filepath.Join(dir, "input")
 			archive := filepath.Join(dir, "output")
 			dest := filepath.Join(dir, "tree")
-			file := filepath.Join(dest, "file")
+			file := filepath.Join(dest, "nested", "file")
 			fetcher := Fetcher{}
-			writeZIP(t, source, "tree/file", "original")
+			writeZIP(t, source, "tree/nested/file", "original")
 			if _, err := fetcher.Fetch(t.Context(), project, "archive", Startup); err != nil {
 				t.Fatal(err)
 			}
-			writeZIP(t, source, "tree/file", "refresh")
+			writeZIP(t, source, "tree/nested/file", "refresh")
 			command := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestExtractionCheckpointProcess$")
 			command.Env = append(os.Environ(), "APC_EXTRACT_TEST_DIR="+dir, "APC_EXTRACT_TEST_PHASE="+strconv.Itoa(int(phase)))
 			log, err := command.CombinedOutput()
@@ -364,7 +365,7 @@ func TestExtractionRecoveryAfterProcessExit(t *testing.T) {
 			}
 			if phase == extractionCleaning {
 				backup := extractionSibling(t, dir, "backup")
-				if err := os.Remove(filepath.Join(backup, "file")); err != nil {
+				if err := os.Remove(filepath.Join(backup, "nested", "file")); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -611,6 +612,201 @@ func TestStartupReusesExtractionAfterArchiveRecovery(t *testing.T) {
 				t.Fatalf("startup after interrupted archive refresh = %+v, %v", next, err)
 			}
 			checkFile(t, file, "original")
+		})
+	}
+}
+
+func TestRefreshPreservesConfiguredLocalSources(t *testing.T) {
+	for _, scenario := range []string{"same download", "another download", "aliased source", "source through extraction symlink"} {
+		t.Run(scenario, func(t *testing.T) {
+			dir := physicalTempDir(t)
+			project := extractionProject(dir, true)
+			destination := filepath.Join(dir, "tree")
+			if err := os.Mkdir(destination, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			source := filepath.Join(destination, "source.zip")
+			configured := source
+			switch scenario {
+			case "aliased source":
+				alias := filepath.Join(dir, "alias")
+				if err := os.Symlink(destination, alias); err != nil {
+					t.Skipf("symlink unavailable: %v", err)
+				}
+				configured = filepath.Join(alias, "source.zip")
+			case "source through extraction symlink":
+				source = filepath.Join(dir, "input")
+				link := filepath.Join(destination, "link")
+				if err := os.Symlink(source, link); err != nil {
+					t.Skipf("symlink unavailable: %v", err)
+				}
+				configured = filepath.Join(dir, "alias")
+				if err := os.Symlink(link, configured); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writeZIP(t, source, "tree/new", "source archive")
+			if scenario == "same download" {
+				download := project.Downloads["archive"]
+				download.Source = filepath.Join("tree", "source.zip")
+				project.Downloads["archive"] = download
+			} else {
+				if scenario != "source through extraction symlink" {
+					writeZIP(t, filepath.Join(dir, "input"), "tree/new", "refresh archive")
+				}
+				project.Downloads["other"] = configuredDownload(configured, "other.zip", false)
+			}
+			original, err := os.ReadFile(source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			archive := filepath.Join(dir, "output")
+			writeFile(t, archive, "original archive")
+			_, err = (Fetcher{}).Fetch(t.Context(), project, "archive", ExplicitPull)
+			if err == nil || !strings.Contains(err.Error(), configured) || !strings.Contains(err.Error(), destination) {
+				t.Errorf("source conflict = %v", err)
+			}
+			checkFile(t, archive, "original archive")
+			checkFile(t, configured, string(original))
+			checkMissing(t, filepath.Join(destination, "new"))
+		})
+	}
+}
+
+func TestRefreshPreservesDestinationChangesDuringTransfer(t *testing.T) {
+	for _, scenario := range []string{"destination replaced", "destination appeared", "parent replaced", "missing parent populated"} {
+		t.Run(scenario, func(t *testing.T) {
+			dir := physicalTempDir(t)
+			project := extractionProject(dir, true)
+			download := project.Downloads["archive"]
+			configured := filepath.Join("nested", "tree")
+			download.ExtractTo = &configured
+			project.Downloads["archive"] = download
+			destination := filepath.Join(dir, configured)
+			parent := filepath.Dir(destination)
+			old := destination
+			switch scenario {
+			case "destination replaced", "parent replaced":
+				if err := os.MkdirAll(destination, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				writeFile(t, filepath.Join(destination, "original"), "keep original")
+			case "destination appeared":
+				if err := os.Mkdir(parent, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			archive := filepath.Join(dir, "output")
+			writeFile(t, archive, "original archive")
+			writeZIP(t, filepath.Join(dir, "input"), "tree/new", "refresh")
+			changed := false
+			fetcher := Fetcher{Progress: func(_, _ int64) {
+				if changed {
+					return
+				}
+				changed = true
+				switch scenario {
+				case "destination replaced":
+					old = destination + ".displaced"
+					if err := os.Rename(destination, old); err != nil {
+						t.Fatal(err)
+					}
+				case "parent replaced":
+					if err := os.Rename(parent, parent+".displaced"); err != nil {
+						t.Fatal(err)
+					}
+					old = filepath.Join(parent+".displaced", "tree")
+				}
+				if err := os.MkdirAll(destination, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				writeFile(t, filepath.Join(destination, "unexpected"), "keep occupant")
+			}}
+			_, err := fetcher.Fetch(t.Context(), project, "archive", ExplicitPull)
+			if !changed || err == nil || !strings.Contains(err.Error(), destination) {
+				t.Fatalf("destination conflict = %v, progress called = %v", err, changed)
+			}
+			checkFile(t, filepath.Join(destination, "unexpected"), "keep occupant")
+			if old != destination {
+				checkFile(t, filepath.Join(old, "original"), "keep original")
+			}
+			checkFile(t, archive, "original archive")
+		})
+	}
+}
+
+func TestExtractionRecoveryPreservesUnexpectedBackupDescendants(t *testing.T) {
+	for _, scenario := range []string{"published", "cleaning", "legacy", "edited bytes"} {
+		t.Run(scenario, func(t *testing.T) {
+			dir := physicalTempDir(t)
+			project := extractionProject(dir, true)
+			source := filepath.Join(dir, "input")
+			writeZIP(t, source, "tree/nested/original", "original")
+			if _, err := (Fetcher{}).Fetch(t.Context(), project, "archive", Startup); err != nil {
+				t.Fatal(err)
+			}
+			writeZIP(t, source, "tree/refreshed", "refresh")
+			stop := extractionPublished
+			if scenario == "cleaning" {
+				stop = extractionCleaning
+			}
+			interrupted := errors.New("stop extraction")
+			fetcher := Fetcher{extractCheckpoint: func(phase extractionPhase) error {
+				if phase == stop {
+					return interrupted
+				}
+				return nil
+			}}
+			if _, err := fetcher.Fetch(t.Context(), project, "archive", ExplicitPull); !errors.Is(err, interrupted) {
+				t.Fatalf("interrupted extraction = %v", err)
+			}
+			backup := extractionSibling(t, dir, "backup")
+			original := filepath.Join(backup, "nested", "original")
+			path, contents := filepath.Join(backup, "nested", "unexpected"), "keep addition"
+			switch scenario {
+			case "legacy":
+				// Strip the manifest to simulate an older journal.
+				err := projectstate.WithLock(t.Context(), dir, func(lock *projectstate.Locked) error {
+					x := extraction{lock: lock, path: filepath.Join(dir, "tree")}
+					snapshot, err := lock.Read()
+					if err != nil {
+						return err
+					}
+					var pending map[string]json.RawMessage
+					if err := json.Unmarshal(snapshot.Recovery[x.key()], &pending); err != nil {
+						return err
+					}
+					delete(pending, "previous_tree")
+					if err := setRecord(&snapshot.Recovery, x.key(), pending); err != nil {
+						return err
+					}
+					return lock.Publish(snapshot.Records)
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				path, contents = original, "original"
+			case "edited bytes":
+				info, err := os.Stat(original)
+				if err != nil {
+					t.Fatal(err)
+				}
+				path, contents = original, "modified"
+				writeFile(t, path, contents)
+				if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				writeFile(t, path, contents)
+			}
+			if _, err := (Fetcher{}).Fetch(t.Context(), project, "archive", Startup); !errors.Is(err, errExtractionConflict) || !strings.Contains(err.Error(), backup) {
+				t.Errorf("backup conflict = %v", err)
+			}
+			checkFile(t, path, contents)
+			if path != original {
+				checkFile(t, original, "original")
+			}
+			checkFile(t, filepath.Join(dir, "tree", "refreshed"), "refresh")
 		})
 	}
 }

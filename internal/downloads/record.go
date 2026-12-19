@@ -49,6 +49,13 @@ type fingerprint struct {
 	SHA256   string    `json:"sha256"`
 }
 
+func (f *fingerprint) matches(other *fingerprint) bool {
+	if f == nil || other == nil {
+		return f == other
+	}
+	return f.ID == other.ID && f.Size == other.Size && f.Modified.Equal(other.Modified) && f.SHA256 == other.SHA256
+}
+
 func (f fingerprint) valid() bool {
 	digest, err := hex.DecodeString(f.SHA256)
 	return f.ID != "" && f.Size >= 0 && !f.Modified.IsZero() && err == nil && len(digest) == sha256.Size
@@ -61,14 +68,18 @@ type entry struct {
 }
 
 func (e *entry) matches(f *fingerprint) bool {
-	if e == nil || f == nil {
-		return e == nil && f == nil
+	if e == nil {
+		return f == nil
 	}
-	return e.ID == f.ID && e.Size == f.Size && e.Modified.Equal(f.Modified) && e.SHA256 == f.SHA256
+	return e.fingerprint.matches(f)
 }
 
 func inspect(ctx context.Context, dir *os.Root, name string, hash bool) (*entry, error) {
-	before, err := safepath.ExactEntry(dir, name)
+	return inspectFile(ctx, dir, name, hash, safepath.ExactEntry)
+}
+
+func inspectFile(ctx context.Context, dir *os.Root, name string, hash bool, stat func(*os.Root, string) (os.FileInfo, error)) (*entry, error) {
+	before, err := stat(dir, name)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -106,7 +117,7 @@ func inspect(ctx context.Context, dir *os.Root, name string, hash bool) (*entry,
 		}
 		e.SHA256 = hex.EncodeToString(digest.Sum(nil))
 	}
-	current, err := safepath.ExactEntry(dir, name)
+	current, err := stat(dir, name)
 	if err != nil {
 		return nil, err
 	}
