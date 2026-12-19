@@ -71,6 +71,28 @@ func TestClientCustomCommand(t *testing.T) {
 	}
 }
 
+func TestClientPullAnnouncement(t *testing.T) {
+	for _, tt := range []struct {
+		scenario     string
+		announcement string
+		pulls        int
+	}{
+		{scenario: "success"},
+		{scenario: "missing image", announcement: "Pulling example/tool…\n", pulls: 1},
+	} {
+		t.Run(tt.scenario, func(t *testing.T) {
+			dir := setupClientProject(t, tt.scenario)
+			code, _, stderr := runFixtureClient(t, t.Context(), dir)
+			if code != 37 || !strings.HasPrefix(stderr, tt.announcement+"err:child\n") || strings.Count(stderr, "Pulling ") != tt.pulls {
+				t.Fatalf("exit = %d, stderr = %q, want exit 37 and %q before child stderr", code, stderr, tt.announcement)
+			}
+			if got := strings.Count(readClientFixture(t, dir, "calls"), "pull\n"); got != tt.pulls {
+				t.Errorf("pull calls = %d, want %d", got, tt.pulls)
+			}
+		})
+	}
+}
+
 func TestClientCustomCommandRecoversDelayedCreate(t *testing.T) {
 	dir := setupClientProject(t, "delayed create")
 	code, _, stderr := runFixtureClient(t, cancelClientAtMarker(t, dir), dir)
@@ -175,16 +197,21 @@ command = ['fixed value']
 
 func runFixtureClient(t *testing.T, ctx context.Context, dir string) (int, string, string) {
 	t.Helper()
-	var stdout, stderr bytes.Buffer
+	var stdout bytes.Buffer
+	stderr, err := os.Create(filepath.Join(dir, "command-stderr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stderr.Close()
 	cmd := cli.NewRootCommand("dev")
 	cmd.SetArgs([]string{"--config", filepath.Join(dir, "project.toml"), "run-tool", "$HOME; *", "--help", "--", ""})
 	cmd.SetIn(strings.NewReader("piped input\n"))
 	cmd.SetOut(&stdout)
-	cmd.SetErr(&stderr)
+	cmd.SetErr(stderr)
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	err := cmd.ExecuteContext(ctx)
-	return cli.ExitCode(err), stdout.String(), stderr.String()
+	err = cmd.ExecuteContext(ctx)
+	return cli.ExitCode(err), stdout.String(), readClientFixture(t, dir, "command-stderr")
 }
 
 func cancelClientAtMarker(t *testing.T, dir string) context.Context {
@@ -337,7 +364,16 @@ case "$*" in
     'info --format json')
         printf '%s\n' '{"host":{"hostname":"fixture","serviceIsRemote":false,"security":{"rootless":true}},"store":{"graphRoot":"/graph","runRoot":"/run"}}'
         exit 0 ;;
-    'image exists -- example/tool') note image; touch checked-image; exit 0 ;;
+    'image exists -- example/tool')
+        note image
+        touch checked-image
+        if [ "$scenario" = 'missing image' ]; then exit 1; fi
+        exit 0 ;;
+    'pull --policy=missing -- example/tool')
+        note pull
+        [ "$scenario" = 'missing image' ] || bad "$@"
+        grep -Fqx 'Pulling example/tool…' command-stderr || bad 'missing announcement at pull start'
+        exit 0 ;;
 esac
 case "$1:$2" in
     container:inspect|container:exists)
