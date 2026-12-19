@@ -68,7 +68,11 @@ func (e *entry) matches(f *fingerprint) bool {
 }
 
 func inspect(ctx context.Context, dir *os.Root, name string, hash bool) (*entry, error) {
-	before, err := safepath.ExactEntry(dir, name)
+	return inspectFile(ctx, dir, name, hash, safepath.ExactEntry)
+}
+
+func inspectFile(ctx context.Context, dir *os.Root, name string, hash bool, stat func(*os.Root, string) (os.FileInfo, error)) (*entry, error) {
+	before, err := stat(dir, name)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -106,7 +110,7 @@ func inspect(ctx context.Context, dir *os.Root, name string, hash bool) (*entry,
 		}
 		e.SHA256 = hex.EncodeToString(digest.Sum(nil))
 	}
-	current, err := safepath.ExactEntry(dir, name)
+	current, err := stat(dir, name)
 	if err != nil {
 		return nil, err
 	}

@@ -5,13 +5,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 	"time"
 
+	"github.com/ogobrecht/apc/internal/config"
 	"github.com/ogobrecht/apc/internal/safepath"
 )
 
@@ -23,8 +28,7 @@ type source struct {
 }
 
 func (f Fetcher) openSource(ctx context.Context, path string) (source, error) {
-	scheme, _, _ := strings.Cut(path, ":")
-	if strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https") {
+	if remoteSource(path) {
 		request, err := http.NewRequestWithContext(ctx, http.MethodGet, path, nil)
 		if err != nil {
 			return source{}, errors.New("invalid HTTP request")
@@ -73,6 +77,92 @@ func (f Fetcher) openSource(ctx context.Context, path string) (source, error) {
 		return source{}, errors.Join(errors.New("local source changed while opening"), err)
 	}
 	return source{file, info.Size()}, nil
+}
+
+func remoteSource(path string) bool {
+	scheme, _, _ := strings.Cut(path, ":")
+	return strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https")
+}
+
+func protectLocalSources(project *config.Project, destination string, directory os.FileInfo) error {
+	for _, name := range slices.Sorted(maps.Keys(project.Downloads)) {
+		path, err := config.ResolveDownloadSource(project.Directory, project.Downloads[name].Source)
+		if err != nil {
+			return fmt.Errorf("download %q source: %w", name, err)
+		}
+		if remoteSource(path) {
+			continue
+		}
+		usesDirectory, err := sourceUsesDirectory(path, directory)
+		if err != nil {
+			return fmt.Errorf("check local source %q for download %q: %w", path, name, err)
+		}
+		if usesDirectory {
+			return fmt.Errorf("replacing extraction destination %q would remove local source %q for download %q", destination, path, name)
+		}
+	}
+	return nil
+}
+
+// Check each traversed directory, including symlink hops. The final resolved
+// source alone can miss a link inside the extraction pointing back out of it.
+func sourceUsesDirectory(path string, directory os.FileInfo) (bool, error) {
+	if !filepath.IsAbs(path) {
+		var err error
+		path, err = filepath.Abs(path)
+		if err != nil {
+			return false, err
+		}
+	}
+	volume := filepath.VolumeName(path)
+	parent := volume + string(filepath.Separator)
+	components := sourceComponents(path[len(volume):])
+	links := 0
+	for len(components) > 0 {
+		component := components[0]
+		components = components[1:]
+		if component == ".." {
+			parent = filepath.Dir(parent)
+			continue
+		}
+		current := filepath.Join(parent, component)
+		info, err := os.Lstat(current)
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if info.IsDir() && os.SameFile(info, directory) {
+			return true, nil
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			parent = current
+			continue
+		}
+		links++
+		if links > 255 {
+			return false, errors.New("too many symbolic links")
+		}
+		target, err := os.Readlink(current)
+		if err != nil {
+			return false, err
+		}
+		volume := filepath.VolumeName(target)
+		if filepath.IsAbs(target) {
+			parent = volume + string(filepath.Separator)
+		} else if len(target) > 0 && os.IsPathSeparator(target[0]) {
+			parent = filepath.VolumeName(parent) + string(filepath.Separator)
+		}
+		components = append(sourceComponents(target[len(volume):]), components...)
+	}
+	return false, nil
+}
+
+func sourceComponents(path string) []string {
+	return strings.FieldsFunc(path, func(r rune) bool {
+		return r < 128 && os.IsPathSeparator(uint8(r))
+	})
 }
 
 type contextReader struct {

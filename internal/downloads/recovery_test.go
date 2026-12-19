@@ -13,12 +13,8 @@ import (
 const checkpointExit = 73
 
 func TestDownloadRecoveryAfterProcessExit(t *testing.T) {
-	for _, initial := range []bool{true, false} {
+	for _, mode := range []string{"first", "owned refresh", "unowned refresh"} {
 		for _, after := range []bool{false, true} {
-			mode := "first"
-			if !initial {
-				mode = "refresh"
-			}
 			phase := "before"
 			if after {
 				phase = "after"
@@ -30,14 +26,20 @@ func TestDownloadRecoveryAfterProcessExit(t *testing.T) {
 				writeFile(t, filepath.Join(dir, "input"), "original")
 				fetcher := Fetcher{}
 				var previous Result
-				if !initial {
+				refreshed := "original"
+				switch mode {
+				case "owned refresh":
+					// Byte-identical publications must still advance the generation.
 					var err error
 					previous, err = fetcher.Fetch(t.Context(), project, "archive", ExplicitPull)
 					if err != nil {
 						t.Fatal(err)
 					}
+				case "unowned refresh":
+					writeFile(t, target, "original")
+					refreshed = "refreshed"
+					writeFile(t, filepath.Join(dir, "input"), refreshed)
 				}
-				// Byte-identical refreshes must still advance extraction's generation.
 				command := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestDownloadCheckpointProcess$")
 				command.Env = append(os.Environ(), "APC_DOWNLOAD_TEST_DIR="+dir, "APC_DOWNLOAD_TEST_PHASE="+phase)
 				log, err := command.CombinedOutput()
@@ -45,10 +47,13 @@ func TestDownloadRecoveryAfterProcessExit(t *testing.T) {
 				if !errors.As(err, &exit) || exit.ExitCode() != checkpointExit {
 					t.Fatalf("checkpoint exit = %v, output %s", err, log)
 				}
-				if !initial || after {
+				switch {
+				case after:
+					checkFile(t, target, refreshed)
+				case mode != "first":
 					checkFile(t, target, "original")
-				} else if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
-					t.Fatalf("target appeared before publication: %v", err)
+				default:
+					checkMissing(t, target)
 				}
 
 				writeFile(t, filepath.Join(dir, "input"), "retry")
@@ -57,7 +62,7 @@ func TestDownloadRecoveryAfterProcessExit(t *testing.T) {
 					t.Fatal(err)
 				}
 				switch {
-				case initial && !after:
+				case mode == "first" && !after:
 					if !result.Fetched || result.Generation == "" {
 						t.Fatalf("missing file was not retried: %+v", result)
 					}
@@ -66,7 +71,7 @@ func TestDownloadRecoveryAfterProcessExit(t *testing.T) {
 					if result.Fetched || result.Generation == "" || result.Generation == previous.Generation {
 						t.Fatalf("published file was not recognized: %+v", result)
 					}
-					checkFile(t, target, "original")
+					checkFile(t, target, refreshed)
 				default:
 					if result.Fetched || result.Generation != previous.Generation {
 						t.Fatalf("previous publication was not retained: %+v", result)
