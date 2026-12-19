@@ -1,29 +1,4 @@
-// Parallel Planner with Review — four-phase orchestration loop
-//
-// This template drives a multi-phase workflow:
-//   Phase 1 (Plan):             An high reasoning agent analyzes open issues,
-//                               builds a dependency graph, and outputs a <plan>
-//                               JSON listing unblocked issues with branch names.
-//   Phase 2 (Execute + Review): For each issue, a sandbox is created via
-//                               createSandbox(). The implementer runs first
-//                               (100 iterations). If the branch is then ahead
-//                               of the current branch, a reviewer runs in the
-//                               same sandbox on the same branch (1 iteration).
-//                               All issue pipelines run concurrently via
-//                               Promise.allSettled().
-//   Phase 3 (Merge):            A single agent merges all completed branches
-//                               into the current branch.
-//
-// The outer loop repeats up to MAX_ITERATIONS times so that newly unblocked
-// issues are picked up after each round of merges.
-//
-// Usage:
-//   npx tsx .sandcastle/main.mts
-// Or add to package.json:
-//   "scripts": { "sandcastle": "npx tsx .sandcastle/main.mts" }
-
-import { spawn } from "node:child_process";
-import { once } from "node:events";
+import { execFileSync } from "node:child_process";
 import * as sandcastle from "@ai-hero/sandcastle";
 import { podman } from "@ai-hero/sandcastle/sandboxes/podman";
 import { z } from "zod";
@@ -34,40 +9,35 @@ import { z } from "zod";
 // https://standardschema.dev.
 const planSchema = z.object({
     issues: z.array(
-        z.object({ id: z.string(), title: z.string(), branch: z.string() })
+        z.object({ id: z.string().regex(/^[1-9][0-9]*$/), title: z.string() })
     )
 });
 
-// True when `branch` has commits the current branch doesn't. The review and
-// merge phases ask git rather than trusting this cycle's `commits`: a branch
-// an earlier cycle advanced but never merged gets no new commits when its
-// issue comes round again, so gating on `commits.length` would skip its
-// review and strand it forever.
-const isAheadOfHead = async (branch: string): Promise<boolean> => {
-    const git = spawn("git", ["rev-list", "--count", `HEAD..${branch}`], {
-        stdio: ["ignore", "pipe", "inherit"]
+const branchForIssue = (id: string) => `sandcastle/issue-${id}`;
+
+const isAheadOfHead = (branch: string): boolean => {
+    const count = execFileSync("git", ["rev-list", "--count", `HEAD..${branch}`], {
+        encoding: "utf8",
+        timeout: 10_000
     });
-    const closed = once(git, "close");
-    let count = "";
-    for await (const chunk of git.stdout) {
-        count += String(chunk);
-    }
-    await closed;
-    return git.exitCode === 0 && Number(count.trim()) > 0;
+    return Number(count.trim()) > 0;
 };
 
-// ---------------------------------------------------------------------------
-// Configuration
-// ---------------------------------------------------------------------------
+const findOpenPullRequest = async (sandbox: sandcastle.Sandbox): Promise<string> => {
+    const result = await sandbox.exec(
+        `timeout 30s gh pr list --state open --head '${sandbox.branch}' --json url,isCrossRepository --jq 'map(select(.isCrossRepository | not)) | .[0].url // empty'`
+    );
+    if (result.exitCode !== 0) {
+        throw new Error(`Checking for an open pull request failed (exit ${result.exitCode})`);
+    }
+    return result.stdout.trim();
+};
 
-// Maximum number of plan→execute→merge cycles before stopping.
-// Raise this if your backlog is large; lower it for a quick smoke-test run.
+// Maximum number of plan, implement, review, and publish cycles.
 const MAX_ITERATIONS = 1;
 
-// Install hooks only for worktree phases (execute + review). Planner and
-// merger bind-mount the real checkout (no branch), so an `npm install`
-// there would rewrite the host's node_modules — e.g. Linux native binaries
-// on macOS, or packages removed from the host tree.
+// Install dependencies only in ticket worktrees. The planner bind-mounts
+// the host checkout, so installing there would modify the host node_modules.
 const installHooks = {
     sandbox: { onSandboxReady: [{ command: "npm install" }] }
 };
@@ -88,7 +58,7 @@ for (let iteration = 1; iteration <= MAX_ITERATIONS; iteration++) {
     // -------------------------------------------------------------------------
     // Phase 1: Plan
     //
-    // The planning agent (opus, for deeper reasoning) reads the open issue list,
+    // The planning agent reads the open issue list,
     // builds a dependency graph, and selects the issues that can be worked in
     // parallel right now (i.e., no blocking dependencies on other open issues).
     //
@@ -117,7 +87,8 @@ for (let iteration = 1; iteration <= MAX_ITERATIONS; iteration++) {
         output: sandcastle.Output.object({ tag: "plan", schema: planSchema })
     });
 
-    const issues = plan.output.issues;
+    const issues = [...new Map(plan.output.issues.map((issue) => [issue.id, issue])).values()]
+        .map((issue) => ({ ...issue, branch: branchForIssue(issue.id) }));
 
     if (issues.length === 0) {
         // No unblocked work — either everything is done or everything is blocked.
@@ -132,17 +103,8 @@ for (let iteration = 1; iteration <= MAX_ITERATIONS; iteration++) {
         console.log(`  ${issue.id}: ${issue.title} → ${issue.branch}`);
     }
 
-    // -------------------------------------------------------------------------
-    // Phase 2: Execute + Review
-    //
-    // For each issue, create a sandbox via createSandbox() so the implementer
-    // and reviewer share the same sandbox instance per branch. The implementer
-    // runs first; if the branch is ahead of the current branch, the reviewer
-    // runs in the same sandbox.
-    //
-    // Promise.allSettled means one failing pipeline doesn't cancel the others.
-    // -------------------------------------------------------------------------
-
+    // Each ticket is implemented, reviewed, and published in its own worktree.
+    // A failed ticket leaves the other pipelines running.
     const settled = await Promise.allSettled(
         issues.map(async (issue) => {
             const sandbox = await sandcastle.createSandbox({
@@ -161,7 +123,11 @@ for (let iteration = 1; iteration <= MAX_ITERATIONS; iteration++) {
             });
 
             try {
-                // Run the implementer
+                const existing = await findOpenPullRequest(sandbox);
+                if (existing) {
+                    return existing;
+                }
+
                 const implement = await sandbox.run({
                     name: "implementer",
                     maxIterations: 100,
@@ -174,105 +140,57 @@ for (let iteration = 1; iteration <= MAX_ITERATIONS; iteration++) {
                     }
                 });
 
-                // Review whenever the branch has work the current branch lacks, not
-                // only when this run committed. An earlier cycle may have committed
-                // and then failed before or during its review; the merge phase picks
-                // that branch up (see isAheadOfHead), so it must be reviewed here first.
-                if (await isAheadOfHead(issue.branch)) {
-                    const review = await sandbox.run({
-                        name: "reviewer",
-                        maxIterations: 1,
-                        agent: sandcastle.codex("gpt-6.2-sol", { effort: "medium" }),
-                        promptFile: "./.sandcastle/review-prompt.md",
-                        promptArgs: {
-                            BRANCH: issue.branch
-                        }
-                    });
-
-                    // Merge commits from both runs so the merge phase sees all of them.
-                    // Each sandbox.run() only returns commits from its own run.
-                    return {
-                        ...review,
-                        commits: [...implement.commits, ...review.commits]
-                    };
+                if (!implement.completionSignal) {
+                    throw new Error("Implementation did not report completion");
+                }
+                // A previous run may already have committed this ticket's changes.
+                if (!isAheadOfHead(issue.branch)) {
+                    throw new Error("The ticket branch has no commits to publish");
                 }
 
-                return implement;
+                const review = await sandbox.run({
+                    name: "reviewer",
+                    maxIterations: 1,
+                    agent: sandcastle.codex("gpt-6.2-sol", { effort: "medium" }),
+                    promptFile: "./.sandcastle/review-prompt.md",
+                    promptArgs: { BRANCH: issue.branch }
+                });
+                if (!review.completionSignal) {
+                    throw new Error("Review did not report completion");
+                }
+
+                await sandbox.run({
+                    name: "publish-pr",
+                    maxIterations: 1,
+                    agent: sandcastle.codex("gpt-6.2-sol", { effort: "medium" }),
+                    promptFile: "./.sandcastle/pr-prompt.md",
+                    promptArgs: {
+                        TASK_ID: issue.id,
+                        ISSUE_TITLE: issue.title,
+                        BRANCH: issue.branch
+                    }
+                });
+
+                const pullRequest = await findOpenPullRequest(sandbox);
+                if (!pullRequest) {
+                    throw new Error("No open pull request was found after publication");
+                }
+                return pullRequest;
             } finally {
                 await sandbox.close();
             }
         })
     );
 
-    // Log any agents that threw (network error, sandbox crash, etc.), and
-    // only pass branches that are ahead of the current branch to the merge
-    // phase, whichever cycle made their commits (see isAheadOfHead). Each one
-    // was reviewed in this cycle's Phase 2.
-    const finishedIssues: typeof issues = [];
-    for (const [i, issue] of issues.entries()) {
-        const outcome = settled[i];
-        if (outcome?.status === "rejected") {
-            console.error(
-                `  ✗ ${issue.id} (${issue.branch}) failed: ${outcome.reason}`
-            );
-        } else if (outcome?.status === "fulfilled") {
-            finishedIssues.push(issue);
+    for (const [i, outcome] of settled.entries()) {
+        const { id, branch } = issues[i];
+        if (outcome.status === "rejected") {
+            console.error(`  ✗ #${id} (${branch}) failed: ${outcome.reason}`);
+            process.exitCode = 1;
+        } else {
+            console.log(`  #${id}: ${outcome.value}`);
         }
     }
-    const ahead = await Promise.all(
-        finishedIssues.map(async (issue) => isAheadOfHead(issue.branch))
-    );
-    const completedIssues = finishedIssues.filter((_, i) => ahead[i] === true);
-
-    const completedBranches = completedIssues.map((i) => i.branch);
-
-    console.log(
-        `\nExecution complete. ${completedBranches.length} branch(es) ahead of HEAD:`
-    );
-    for (const branch of completedBranches) {
-        console.log(`  ${branch}`);
-    }
-
-    if (completedBranches.length === 0) {
-        // No branch has work the current branch lacks — nothing to merge.
-        console.log("No branches ahead of HEAD. Nothing to merge.");
-        continue;
-    }
-
-    // -------------------------------------------------------------------------
-    // Phase 3: Merge
-    //
-    // One agent merges all completed branches into the current branch,
-    // resolving any conflicts and running tests to confirm everything works.
-    //
-    // The {{BRANCHES}} and {{ISSUES}} prompt arguments are lists that the agent
-    // uses to know which branches to merge and which issues to close.
-    // -------------------------------------------------------------------------
-    await sandcastle.run({
-        sandbox: podman({
-            mounts: [
-                {
-                    hostPath: "~/.codex/auth.json",
-                    sandboxPath: "/home/agent/.codex/auth.json",
-                    readonly: false
-                }
-            ]
-        }),
-        name: "merger",
-        maxIterations: 1,
-        agent: sandcastle.codex("gpt-6.2-sol", { effort: "medium" }),
-        promptFile: "./.sandcastle/merge-prompt.md",
-        promptArgs: {
-            // A markdown list of branch names, one per line.
-            BRANCHES: completedBranches.map((b) => `- ${b}`).join("\n"),
-            // A markdown list of issue IDs and titles, one per line.
-            ISSUES: completedIssues
-                .map((i) => `- ${i.id}: ${i.title}`)
-                .join("\n")
-        }
-    });
-
-    console.log("\nBranches merged.");
 }
 
-console.log("\nAll done.");
+console.log("\nSandcastle finished.");

@@ -60,7 +60,7 @@ Keep it concise.
 
 If the task is not complete, leave a comment on the issue with what was done.
 
-Do not close the issue - this will be done later.
+Leave the issue open. Sandcastle will link it to the pull request after review.
 
 Once complete, output <promise>COMPLETE</promise>.
 
