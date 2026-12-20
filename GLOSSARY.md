@@ -16,6 +16,9 @@ The local record of certificate and **Download** operations and outputs that may
 **Project CA**:
 The root certificate authority that signs the project's **Service certificates**.
 
+**Project CA certificate**:
+The public root certificate of the **Project CA**. It is the certificate a trust store uses to trust the project's **Service certificates**.
+
 **Service certificate**:
 A leaf certificate issued by the **Project CA** for a configured **Service**.
 
