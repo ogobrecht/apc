@@ -61,7 +61,7 @@ with 30 days or less remaining. It also refreshes invalid or missing leaf files
 and reissues leaves when their SANs, key algorithm, or output paths change.
 On macOS and Linux, APC tightens an existing valid project CA key to `0600`
 if it grants group or other permissions, then continues with the same CA.
-Delete both `certificates/root-ca.crt` and `certificates/root-ca.key` to reset the CA. APC creates a replacement and reissues the configured leaves as needed. Trust the replacement with `apc certs --install` when you need it.
+To reset the CA, follow the [CA recovery procedure](docs/implementation.md#manual-ca-recovery). Run `apc certs` to create the replacement and reissue the configured leaves, then run `apc certs-install-root` where you need to trust the new root.
 Rerun the command after an interruption. APC reports file changes and former
 certificate paths that are no longer configured. Affected Services may need a
 reload or restart if running.
@@ -69,8 +69,10 @@ reload or restart if running.
 Set `key_algorithm = "rsa"` for Services that require an RSA leaf key, such as
 ORDS standalone. [ORDS HTTPS example](docs/configuration.md#ords-standalone-https)
 
-Run `apc certs --install` to install the public project CA in supported
-current-user trust stores after generation. APC reports each store and any
+Run `apc certs-install-root` to install an existing public project CA in supported
+current-user trust stores. It verifies the root certificate and matching private
+key without changing the project's certificate files or publication state.
+Run `apc certs` first if the pair is missing. APC reports each store and any
 failures. Rerun after installing a browser or launching it to initialize its
 profile. On Linux, install the NSS `certutil` tool for supported browsers.
 See [trust installation and recovery](docs/implementation.md#trust-installation-and-recovery).
@@ -110,7 +112,7 @@ server {
 }
 ```
 
-Run `apc certs --install` followed by `apc start`. Restart the browser
+Run `apc certs`, `apc certs-install-root`, and `apc start` in that order. Restart the browser
 after installing trust, then open `https://127.0.0.1:8443/` in a browser
 whose store APC updated. The URL matches a generated IP SAN and the page
 displays `APC HTTPS` over a trusted connection. On Linux, a client that

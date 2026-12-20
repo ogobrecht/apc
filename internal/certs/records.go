@@ -48,6 +48,10 @@ func (w *workflow) loadRecords() (*publication, error) {
 			}
 		}
 	}
+	return w.loadPublication()
+}
+
+func (w *workflow) loadPublication() (*publication, error) {
 	raw, ok := w.records.Recovery[recordKey]
 	if !ok {
 		return nil, nil

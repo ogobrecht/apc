@@ -89,13 +89,16 @@ func (w *workflow) emit(kind EventKind, service, path string) {
 	}
 }
 
-// Maintain creates or refreshes certificates under the project state lock and returns the verified public root.
-// It uses the validated pod name for the Common Name of a newly issued root.
-func Maintain(ctx context.Context, dir, podName string, leaves []Leaf, report func(Event)) (*x509.Certificate, error) {
-	root := paths{
+func rootPaths(dir string) paths {
+	return paths{
 		filepath.Join(dir, "certificates", "root-ca.crt"),
 		filepath.Join(dir, "certificates", "root-ca.key"),
 	}
+}
+
+// Maintain creates or refreshes certificates under the project state lock and returns the verified public root.
+// It uses the validated pod name for the Common Name of a newly issued root.
+func Maintain(ctx context.Context, dir, podName string, leaves []Leaf, report func(Event)) (*x509.Certificate, error) {
 	var rootCertificate *x509.Certificate
 	err := projectstate.WithLock(ctx, dir, func(lock *projectstate.Locked) error {
 		snapshot, err := lock.Read()
@@ -103,7 +106,7 @@ func Maintain(ctx context.Context, dir, podName string, leaves []Leaf, report fu
 			return err
 		}
 		w := workflow{
-			ctx: ctx, lock: lock, records: snapshot.Records, root: root,
+			ctx: ctx, lock: lock, records: snapshot.Records, root: rootPaths(dir),
 			now: time.Now().UTC().Truncate(time.Second), report: report,
 		}
 		rootCertificate, err = w.maintain(dir, podName, leaves)

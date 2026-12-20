@@ -330,11 +330,16 @@ func writeCertConfigWithPodName(t *testing.T, dir, podName, extra string) {
 	writeCertFixture(t, filepath.Join(dir, "project.toml"), []byte(project+extra))
 }
 
-func runCerts(t *testing.T, dir string, args ...string) (string, string, error) {
+func runCerts(t *testing.T, dir string) (string, string, error) {
+	t.Helper()
+	return runCertificateCommand(t, "certs", "--config", filepath.Join(dir, "project.toml"))
+}
+
+func runCertificateCommand(t *testing.T, args ...string) (string, string, error) {
 	t.Helper()
 	var out, diagnostics bytes.Buffer
 	cmd := cli.NewRootCommand("test")
-	cmd.SetArgs(append([]string{"certs", "--config", filepath.Join(dir, "project.toml")}, args...))
+	cmd.SetArgs(args)
 	cmd.SetOut(&out)
 	cmd.SetErr(&diagnostics)
 	err := cmd.Execute()
@@ -665,7 +670,7 @@ func interruptCertsAfter(t *testing.T, dir, prefix, filename string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	out := &certificateOutput{afterWrite: func(line string) {
-		if strings.HasPrefix(line, prefix) && strings.Contains(line, filename) {
+		if strings.HasPrefix(line, prefix) && strings.HasSuffix(line, filename+"\"\n") {
 			cancel()
 		}
 	}}
