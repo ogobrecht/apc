@@ -12,7 +12,7 @@ export APC_CLIENT_TEST_PODMAN="$(realpath "${3:-$(command -v podman)}")"
 export APC_CLIENT_TEST_SANDBOX="${4:-}"
 export APC_CLIENT_TEST_ROOT="$(mktemp -d)"
 root="$APC_CLIENT_TEST_ROOT"
-mkdir -p "$root"/{bin,empty,project/.apc,rootfs}
+mkdir -p "$root"/{bin,empty,project,rootfs}
 unset CONTAINER_CONNECTION CONTAINER_HOST
 cat > "$root/bin/podman" <<'WRAPPER'
 #!/bin/sh
@@ -45,7 +45,6 @@ cleanup() {
 }
 trap cleanup EXIT
 
-id="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
 image=localhost/apc-client-test
 cp "$busybox" "$root/rootfs/busybox"
 tar -C "$root/rootfs" --owner=0 --group=0 -cf "$root/rootfs.tar" busybox
@@ -56,10 +55,9 @@ if [[ "$APC_CLIENT_TEST_SANDBOX" == --sandbox ]]; then
     opts+=(--share=ipc,net --uts=host -v "$root/empty:/proc:ro" -v "$root/empty:/sys/fs/cgroup:ro" -v /dev/pts:/dev/pts)
 fi
 pod="$(podman pod create --name apc-client-test --infra-image "$image" \
-    --infra-command '/busybox sleep 600' "${opts[@]}" --label managed_by=apc --label apc.project_id="$id")"
+    --infra-command '/busybox sleep 600' "${opts[@]}" --label managed_by=apc)"
 podman pod start "$pod"
 
-printf '{"version":1,"project_id":"%s"}\n' "$id" > "$root/project/.apc/state.json"
 cat > "$root/project/apc.toml" <<'TOML'
 version = 1
 [pod]

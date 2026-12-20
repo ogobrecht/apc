@@ -108,7 +108,7 @@ func (cli CLI) runMutation(ctx context.Context, action string, args ...string) (
 		if strings.Contains(action, "Client") {
 			role = "Client"
 		}
-		reason = "could not verify the owned " + role + " container in the guest (the container may have disappeared)"
+		reason = "could not verify the selected " + role + " container in the guest (the container may have disappeared)"
 	case strings.Contains(stderr, "bind source"),
 		strings.Contains(stderr, "statfs"),
 		strings.Contains(stderr, "mount source"),

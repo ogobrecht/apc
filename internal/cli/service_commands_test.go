@@ -52,7 +52,7 @@ func TestServiceCustomCommand(t *testing.T) {
 		{name: "cancellation cleans up the attached session", state: "running", role: "service", cancel: true, wantCode: 1, wantDiagnostic: "context canceled", wantRoutes: []string{"info", "create", "inspect", "start", "remove"}},
 		{name: "stopped", state: "exited", role: "service", wantCode: 1, wantDiagnostic: "container is not running"},
 		{name: "paused", state: "paused", role: "service", wantCode: 1, wantDiagnostic: "container is not running"},
-		{name: "unowned", state: "running", role: "client", wantCode: 1, wantDiagnostic: "ownership conflict"},
+		{name: "outside pod", state: "running", role: "client", wantCode: 1, wantDiagnostic: "is not a member"},
 		{name: "missing", wantCode: 1, wantDiagnostic: "container is missing"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -210,7 +210,9 @@ func addServiceCommand(t *testing.T, dir, containerID, state, role string) {
 	}
 	edit("log-fixture-web.json", func(contents string) string {
 		contents = strings.ReplaceAll(contents, "web-id", containerID)
-		contents = strings.ReplaceAll(contents, `"apc.role":"service"`, fmt.Sprintf(`"apc.role":%q`, role))
+		if role == "client" {
+			contents = strings.Replace(contents, `"Pod":"pod-id"`, `"Pod":"another-pod"`, 1)
+		}
 		return fmt.Sprintf(`%s,"State":{"Status":%q}}`, strings.TrimSuffix(contents, "}"), state)
 	})
 }

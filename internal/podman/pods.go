@@ -26,6 +26,7 @@ var ErrPodMissing = errors.New("is missing")
 // PodContainer identifies a container listed in a pod inspection.
 type PodContainer struct {
 	ID    string `json:"Id"`
+	Name  string `json:"Name"`
 	State string `json:"State"`
 }
 

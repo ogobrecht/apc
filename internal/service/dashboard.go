@@ -140,7 +140,7 @@ func (d Dashboard) observeServices(ctx context.Context, pod verifiedPod, service
 	services.Err = errors.Join(failures...)
 }
 
-// Inspect returns one Service's original JSON after fresh ownership and membership checks.
+// Inspect returns one Service's original JSON after fresh pod selection and membership checks.
 func (d Dashboard) Inspect(ctx context.Context, name string) (json.RawMessage, error) {
 	objects, _, err := InspectProjectServices(ctx, d.adapter, d.project, []string{name})
 	if err != nil {

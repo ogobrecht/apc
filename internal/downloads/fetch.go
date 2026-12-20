@@ -293,12 +293,7 @@ func (f Fetcher) fetchLocked(ctx context.Context, lock *projectstate.Locked, con
 	if err := checkExtraction(); err != nil {
 		return Result{}, err
 	}
-	if snapshot.ID == "" {
-		snapshot, err = lock.Initialize()
-		if err != nil {
-			return Result{}, err
-		}
-	}
+
 	// Once the journal can reference the stage, recovery owns its cleanup.
 	removeStage = false
 	if err := publishIntent(lock, &snapshot.Records, key, next); err != nil {

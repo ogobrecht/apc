@@ -9,81 +9,41 @@ import (
 	"os"
 )
 
-const clientLaunchesKey = "client_launches"
+const clientLaunchesFile = "client-launches.json"
 
-// UpdateClientLaunches reads the account-wide launch records and any legacy
-// records in the current snapshot. The callback validates and merges the
-// records and returns the complete map to publish. It may return nil to keep
-// the shared file as-is when there are no legacy records. Call under WithLifecycle.
-func (l Lifecycle) UpdateClientLaunches(ctx context.Context, update func(shared, legacy map[string]json.RawMessage) ([]byte, error)) error {
-	parent, dir, err := openLifecycleDir(l.home, false)
-	if err != nil {
-		return fmt.Errorf("open Client launch directory: %w", err)
+// UpdateClientLaunches reads and atomically updates the pod's pending launches.
+// The callback may return nil to leave the publication as-is. The caller must
+// hold the lifecycle lock.
+func (l Lifecycle) UpdateClientLaunches(ctx context.Context, update func(map[string]json.RawMessage) ([]byte, error)) error {
+	if err := l.check(); err != nil {
+		return err
 	}
-	defer parent.Close()
-	defer dir.Close()
-
-	name := l.ID + "-client-launches.json"
-	check := func() error { return checkLifecycleLock(parent, dir, l.ID+".lock", l.lock) }
-	err = WithLock(ctx, l.configDir, func(local *Locked) error {
-		if err := check(); err != nil {
-			return err
-		}
-		snapshot, err := local.Read()
+	baseline, err := readSnapshotFile(l.dir, clientLaunchesFile)
+	var records map[string]json.RawMessage
+	switch {
+	case err == nil:
+		records, err = decodeLaunchRecords(baseline.data)
 		if err != nil {
+			return fmt.Errorf("read %q: %w", clientLaunchesFile, err)
+		}
+	case !errors.Is(err, ErrMissing):
+		return fmt.Errorf("read %q: %w", clientLaunchesFile, err)
+	}
+	data, err := update(records)
+	if err != nil {
+		return err
+	}
+	if data == nil || baseline != nil && bytes.Equal(baseline.data, data) {
+		if err := checkSnapshotUnchanged(l.dir, clientLaunchesFile, baseline); err != nil {
 			return err
 		}
-		if snapshot.ID != l.ID {
-			return errors.New("project identity changed while checking Client launches")
-		}
-		var shared, legacy map[string]json.RawMessage
-		baseline, err := readSnapshotFile(dir, name)
-		switch {
-		case err == nil:
-			shared, err = decodeLaunchRecords(baseline.data)
-			if err != nil {
-				return err
-			}
-		case !errors.Is(err, ErrMissing):
-			return err
-		}
-		raw, hasLegacy := snapshot.Recovery[clientLaunchesKey]
-		if hasLegacy {
-			legacy, err = decodeLaunchRecords(raw)
-			if err != nil || len(legacy) == 0 {
-				return errors.New("invalid legacy pending Client launch records")
-			}
-		}
-		data, err := update(shared, legacy)
-		if err != nil {
-			return err
-		}
-		if err := local.Check(); err != nil {
-			return err
-		}
-		if data != nil && (baseline == nil || !bytes.Equal(baseline.data, data)) {
-			_, err := stageSnapshot(dir, data, func(staged string, source *snapshotFile) error {
-				return publishStagedFile(ctx, dir, name, staged, source, baseline, check, (*os.Root).Rename)
-			})
-			if err != nil {
-				return err
-			}
-		} else if err := checkSnapshotUnchanged(dir, name, baseline); err != nil {
-			return err
-		}
-		if err := check(); err != nil {
-			return err
-		}
-		// If publication succeeds but clearing the old snapshot fails, the
-		// next call will see both copies of the same records.
-		if hasLegacy {
-			delete(snapshot.Recovery, clientLaunchesKey)
-			return local.Publish(snapshot.Records)
-		}
-		return nil
+		return l.check()
+	}
+	_, err = stageSnapshot(l.dir, data, func(staged string, source *snapshotFile) error {
+		return publishStagedFile(ctx, l.dir, clientLaunchesFile, staged, source, baseline, l.check, (*os.Root).Rename)
 	})
 	if err != nil {
-		return fmt.Errorf("Client launch records %q: %w", name, err)
+		return fmt.Errorf("publish %q: %w", clientLaunchesFile, err)
 	}
 	return nil
 }

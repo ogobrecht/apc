@@ -52,13 +52,13 @@ func decodeSnapshot(data []byte) (Snapshot, error) {
 		return Snapshot{}, fmt.Errorf("unsupported state version %s; a newer APC may be needed", version)
 	}
 	var snapshot Snapshot
-	if err := json.Unmarshal(fields["project_id"], &snapshot.ID); err != nil || !validID(snapshot.ID) {
-		return Snapshot{}, errors.New("malformed state: project_id must contain 32 lowercase hexadecimal digits")
+	if err := json.Unmarshal(fields["snapshot_id"], &snapshot.ID); err != nil || !validID(snapshot.ID) {
+		return Snapshot{}, errors.New("malformed state: snapshot_id must contain 32 lowercase hexadecimal digits")
 	}
 	for key, raw := range fields {
 		var records *map[string]json.RawMessage
 		switch key {
-		case "version", "project_id":
+		case "version", "snapshot_id":
 			continue
 		case "ownership":
 			records = &snapshot.Ownership

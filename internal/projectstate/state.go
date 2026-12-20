@@ -1,4 +1,4 @@
-// Package projectstate manages APC's persistent identity and workflow records.
+// Package projectstate manages APC's local workflow records.
 package projectstate
 
 import (
@@ -12,10 +12,7 @@ import (
 	"path/filepath"
 )
 
-const (
-	stateDir  = ".apc"
-	stateFile = "state.json"
-)
+const stateFile = "apc.state.json"
 
 // ErrMissing indicates that no project snapshot has been published.
 var ErrMissing = errors.New("project state is missing")
@@ -27,9 +24,9 @@ type Records struct {
 	Recovery  map[string]json.RawMessage `json:"recovery,omitempty"`
 }
 
-// Snapshot contains a project's immutable identity and its published records.
+// Snapshot contains a local state identity and its published records.
 type Snapshot struct {
-	ID string `json:"project_id"`
+	ID string `json:"snapshot_id"`
 	Records
 }
 
@@ -40,13 +37,8 @@ func Read(configDir string) (Snapshot, error) {
 }
 
 func readProject(configDir string, load func(*os.Root) (Snapshot, *snapshotFile, error)) (Snapshot, *snapshotFile, error) {
-	path := filepath.Join(configDir, stateDir, stateFile)
-	project, err := os.OpenRoot(configDir)
-	if err != nil {
-		return Snapshot{}, nil, stateError(path, err)
-	}
-	defer project.Close()
-	dir, err := openStateDir(project, false)
+	path := filepath.Join(configDir, stateFile)
+	dir, err := openProjectDir(configDir)
 	if err != nil {
 		return Snapshot{}, nil, stateError(path, err)
 	}
@@ -55,7 +47,7 @@ func readProject(configDir string, load func(*os.Root) (Snapshot, *snapshotFile,
 	if err != nil && !errors.Is(err, ErrMissing) {
 		return Snapshot{}, nil, err
 	}
-	if dirErr := checkStateDir(project, dir, nil); dirErr != nil {
+	if dirErr := checkProjectDir(dir); dirErr != nil {
 		return Snapshot{}, nil, stateError(path, dirErr)
 	}
 	return snapshot, file, err
@@ -69,21 +61,20 @@ func stateError(path string, err error) error {
 // Use it serially and only within that callback.
 type Locked struct {
 	ctx              context.Context
-	project          *os.Root
 	dir              *os.Root
 	lock             *os.File
-	projectID        string
+	snapshotID       string
 	baseline         *snapshotFile
 	baselineObserved bool // A nil baseline can represent observed missing state.
 }
 
 // Read returns the latest snapshot under the state lock and makes it the
 // baseline for Publish. It reports an unexpected appearance, disappearance,
-// or change of project identity while this lock is held.
+// or change of snapshot identity while this lock is held.
 func (l *Locked) Read() (Snapshot, error) {
 	snapshot, file, err := l.readCurrent()
 	if err == nil {
-		l.projectID = snapshot.ID
+		l.snapshotID = snapshot.ID
 		l.baseline = file
 	}
 	if err == nil || errors.Is(err, ErrMissing) {
@@ -115,42 +106,10 @@ func (l *Locked) readCurrentWith(load func(*os.Root) (Snapshot, *snapshotFile, e
 	if err == nil && l.baselineObserved && l.baseline == nil {
 		return Snapshot{}, nil, stateError(path, errors.New("snapshot appeared after state was read as missing"))
 	}
-	if err == nil && l.projectID != "" && snapshot.ID != l.projectID {
-		return Snapshot{}, nil, stateError(path, errors.New("snapshot changed since it was read: project identity changed"))
+	if err == nil && l.snapshotID != "" && snapshot.ID != l.snapshotID {
+		return Snapshot{}, nil, stateError(path, errors.New("snapshot changed since it was read: snapshot identity changed"))
 	}
 	return snapshot, file, err
-}
-
-// Initialize returns the existing snapshot or publishes a new identity.
-// The caller must establish that it can proceed without adopting resources
-// before initializing a project whose state is missing.
-func (l *Locked) Initialize() (Snapshot, error) {
-	return l.initialize((*os.Root).Rename)
-}
-
-func (l *Locked) initialize(replace func(*os.Root, string, string) error) (Snapshot, error) {
-	return l.initializeID("", replace)
-}
-
-func newID() string {
-	var id [idBytes]byte
-	rand.Read(id[:])
-	return hex.EncodeToString(id[:])
-}
-
-func (l *Locked) initializeID(id string, replace func(*os.Root, string, string) error) (Snapshot, error) {
-	snapshot, err := l.Read()
-	if !errors.Is(err, ErrMissing) {
-		return snapshot, err
-	}
-	if id == "" {
-		id = newID()
-	}
-	snapshot.ID = id
-	if err := l.write(snapshot, nil, replace); err != nil {
-		return Snapshot{}, err
-	}
-	return snapshot, nil
 }
 
 // Check verifies that the lock and published snapshot still match the
@@ -163,10 +122,10 @@ func (l *Locked) Check() error {
 	return err
 }
 
-// Publish replaces the complete record set while preserving the project ID.
+// Publish replaces the complete record set while preserving the snapshot ID.
 // It rejects changes to the snapshot observed at lock acquisition or by the
-// last Read, Initialize, or successful Publish. Call Initialize first if the
-// state is missing.
+// last Read or successful Publish. The first publication creates the
+// snapshot and its local identity.
 func (l *Locked) Publish(records Records) error {
 	return l.publish(records, (*os.Root).Rename)
 }
@@ -178,12 +137,20 @@ func (l *Locked) publish(records Records, replace func(*os.Root, string, string)
 	if err != nil {
 		return err
 	}
+	if snapshot.ID == "" {
+		var id [idBytes]byte
+		rand.Read(id[:])
+		snapshot.ID = hex.EncodeToString(id[:])
+	}
 	snapshot.Records = records
 	return l.write(snapshot, l.baseline, replace)
 }
 
 func (l *Locked) checkBaseline() (Snapshot, error) {
 	snapshot, current, err := l.readCurrent()
+	if errors.Is(err, ErrMissing) && l.baselineObserved && l.baseline == nil {
+		return Snapshot{}, nil
+	}
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -214,7 +181,7 @@ func (l *Locked) writeSnapshot(snapshot Snapshot, previous *snapshotFile, replac
 	if err != nil {
 		return err
 	}
-	l.projectID = snapshot.ID
+	l.snapshotID = snapshot.ID
 	l.baseline = source
 	return nil
 }

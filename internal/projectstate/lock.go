@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	lockFile     = "state.lock"
+	lockFile     = "apc.lock"
 	lockTimeout  = 10 * time.Second
 	lockInterval = 20 * time.Millisecond
 )
@@ -24,22 +24,14 @@ func WithLock(ctx context.Context, configDir string, fn func(*Locked) error) err
 }
 
 func withLock(ctx context.Context, configDir string, onContention func(), fn func(*Locked) error) error {
-	path := filepath.Join(configDir, stateDir, lockFile)
+	path := filepath.Join(configDir, lockFile)
 	waitCtx, cancel := context.WithTimeout(ctx, lockTimeout)
 	defer cancel()
 	if err := waitCtx.Err(); err != nil {
 		return lockError(path, err)
 	}
 
-	project, err := os.OpenRoot(configDir)
-	if err != nil {
-		return lockError(path, err)
-	}
-	defer project.Close()
-	if err := project.Mkdir(stateDir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-		return lockError(path, err)
-	}
-	dir, err := openStateDir(project, true)
+	dir, err := openProjectDir(configDir)
 	if err != nil {
 		return lockError(path, err)
 	}
@@ -53,7 +45,7 @@ func withLock(ctx context.Context, configDir string, onContention func(), fn fun
 		return lockError(path, err)
 	}
 	defer file.Close() // Closing this handle releases the OS lock on all supported platforms.
-	locked := &Locked{ctx: ctx, project: project, dir: dir, lock: file}
+	locked := &Locked{ctx: ctx, dir: dir, lock: file}
 	if err := locked.waitForLock(waitCtx, onContention); err != nil {
 		return lockError(path, err)
 	}
@@ -99,7 +91,7 @@ func openNamedLockEntry(dir *os.Root, name string, entry os.FileInfo) (*os.File,
 }
 
 func (l *Locked) checkLock() error {
-	if err := checkStateDir(l.project, l.dir, nil); err != nil {
+	if err := checkProjectDir(l.dir); err != nil {
 		return err
 	}
 	return checkLockFile(l.dir, lockFile, l.lock, nil)

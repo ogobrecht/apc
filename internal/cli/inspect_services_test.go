@@ -142,25 +142,25 @@ func TestInspectServices(t *testing.T) {
 		},
 		{
 			name: "same name without matching labels", services: []string{"unlabeled"},
-			wantErr:   []string{`service "unlabeled" container "apc-inspect-fixture-unlabeled" has an ownership conflict`},
+			want:      []string{"unlabeled"},
 			wantCalls: podCall + containerCall("inspect", "unlabeled"),
 		},
 		{
 			name: "same name with incorrect service role", services: []string{"base"},
 			overrides: map[string]string{"base": strings.Replace(containers["base"], `"apc.role":"service"`, `"apc.role":"client"`, 1)},
-			wantErr:   []string{"ownership conflict", "matching APC service labels"},
+			want:      []string{"base"},
 			wantCalls: podCall + containerCall("inspect", "base"),
 		},
 		{
 			name: "correct labels in the wrong pod", services: []string{"wrongpod"},
 			overrides: map[string]string{"wrongpod": "[" + wrongPod + "]"},
-			wantErr:   []string{`service "wrongpod"`, "membership in verified pod"},
+			wantErr:   []string{`service "wrongpod"`, "is not a member of project pod"},
 			wantCalls: podCall + containerCall("inspect", "wrongpod"),
 		},
 		{
 			name: "correct pod ID without matching member ID", services: []string{"base"},
 			overrides: map[string]string{"base": notInMemberList},
-			wantErr:   []string{`service "base"`, "membership in verified pod"},
+			wantErr:   []string{`service "base"`, "is not a member of project pod"},
 			wantCalls: podCall + containerCall("inspect", "base"),
 		},
 	} {
@@ -177,10 +177,7 @@ func TestInspectServices(t *testing.T) {
 				config += "[services." + name + "]\nimage = 'example/web'\n"
 			}
 			write("project.toml", config, 0o600)
-			if err := os.Mkdir(filepath.Join(dir, ".apc"), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			write(".apc/state.json", `{"version":1,"project_id":"0123456789abcdef0123456789abcdef"}`, 0o600)
+
 			write(inspectPodName+".json", string(fixture.Pods[0]), 0o600)
 			for _, name := range tt.services {
 				if output, ok := tt.overrides[name]; ok {
@@ -218,7 +215,11 @@ func TestInspectServices(t *testing.T) {
 			if len(tt.want) != 0 {
 				var objects []string
 				for _, name := range tt.want {
-					objects = append(objects, containers[name])
+					object := containers[name]
+					if override, ok := tt.overrides[name]; ok {
+						object = override
+					}
+					objects = append(objects, object)
 				}
 				if err := json.Indent(&wantJSON, []byte("["+strings.Join(objects, ",")+"]"), "", "  "); err != nil {
 					t.Fatal(err)

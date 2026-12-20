@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/ogobrecht/apc/internal/config"
+	"github.com/ogobrecht/apc/internal/podman"
 )
 
 // ServiceLogger verifies containers and streams their logs from the selected backend.
@@ -69,6 +70,9 @@ func LogProjectServices(ctx context.Context, adapter ServiceLogger, project *con
 				err = fmt.Errorf("write log output: %w", writeErr)
 			}
 			if err == nil {
+				return
+			}
+			if options.Follow && podman.Interrupted(ctx) && errors.Is(err, context.Canceled) {
 				return
 			}
 			// A sibling's failure already explains cancellation of this stream.

@@ -21,7 +21,8 @@ func (p *Project) validateResources() error {
 		{selectedConfigField, p.Path},
 		{configName, filepath.Join(p.Directory, configName)},
 		{exportName, filepath.Join(p.Directory, exportName)},
-		{".apc", filepath.Join(p.Directory, ".apc")},
+		{"apc.lock", filepath.Join(p.Directory, "apc.lock")},
+		{"apc.state.json", filepath.Join(p.Directory, "apc.state.json")},
 		{"root CA certificate", filepath.Join(p.Directory, "certificates", "root-ca.crt")},
 		{"root CA key", filepath.Join(p.Directory, "certificates", "root-ca.key")},
 	}

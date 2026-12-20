@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// ContainerInspection holds the reported identity, ownership, and original JSON for one container.
+// ContainerInspection holds the reported identity, labels, and original JSON for one container.
 type ContainerInspection struct {
 	ID     string `json:"Id"`
 	Name   string `json:"Name"`

@@ -228,7 +228,8 @@ func TestManagedResourceOverlaps(t *testing.T) {
 		{"actual selected config", "[downloads.demo]\nsource = 'missing'\ntarget = 'selected.toml'", "selected configuration", nil},
 		{"default config", "[downloads.demo]\nsource = 'missing'\ntarget = 'apc.toml'", "apc.toml", nil},
 		{"export", "[downloads.demo]\nsource = 'missing'\ntarget = 'apc.json'", "apc.json", nil},
-		{"state directory", "[downloads.demo]\nsource = 'missing'\ntarget = '.apc/future/output'", ".apc", nil},
+		{"state file", "[downloads.demo]\nsource = 'missing'\ntarget = 'apc.state.json'", "apc.state.json", nil},
+		{"lock file", "[downloads.demo]\nsource = 'missing'\ntarget = 'apc.lock'", "apc.lock", nil},
 		{"download paths", "[downloads.demo]\nsource = 'missing'\ntarget = 'unpacked/archive'\nextract_to = 'unpacked'", "downloads.demo.target", nil},
 		{"leaf default", "[downloads.demo]\nsource = 'missing'\ntarget = 'certificates/leaf-web.crt'\n[certificates.web]", "certificates.web.cert_path", nil},
 		{"leaf key and cert", "[certificates.web]\ncert_path = 'leaf'\nkey_path = 'leaf'", "certificates.web.key_path", nil},
@@ -236,8 +237,8 @@ func TestManagedResourceOverlaps(t *testing.T) {
 		{"hard link", "[downloads.demo]\nsource = 'missing'\ntarget = 'alias'", "selected configuration", func(t *testing.T, dir string) {
 			makeLink(t, os.Link, filepath.Join(dir, "selected.toml"), filepath.Join(dir, "alias"))
 		}},
-		{"symlink ancestor", "[downloads.demo]\nsource = 'missing'\ntarget = 'alias/child'", ".apc", func(t *testing.T, dir string) {
-			makeLink(t, os.Symlink, filepath.Join(dir, ".apc"), filepath.Join(dir, "alias"))
+		{"symlink ancestor", "[downloads.demo]\nsource = 'missing'\ntarget = 'alias/child'", "apc.state.json", func(t *testing.T, dir string) {
+			makeLink(t, os.Symlink, filepath.Join(dir, "apc.state.json"), filepath.Join(dir, "alias"))
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

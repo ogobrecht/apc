@@ -35,6 +35,10 @@ go.work.sum
 # APC test pod folder
 .pod/
 
+# APC project recovery files
+apc.lock
+apc.state.json
+
 # OS files
 .DS_Store
 

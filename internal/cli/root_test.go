@@ -32,8 +32,8 @@ func TestRootCommand(t *testing.T) {
 			name: "version with malformed config and corrupt state",
 			args: []string{"--version"},
 			files: map[string]string{
-				"apc.toml":                          "[unterminated",
-				filepath.Join(".apc", "state.json"): "{",
+				"apc.toml":       "[unterminated",
+				"apc.state.json": "{",
 			},
 			wantOutput: []string{"apc version dev\n"},
 		},
@@ -68,8 +68,8 @@ func TestRootCommand(t *testing.T) {
 			name: "root help works with corrupt state",
 			args: []string{"--help"},
 			files: map[string]string{
-				"apc.toml":                          custom,
-				filepath.Join(".apc", "state.json"): "{",
+				"apc.toml":       custom,
+				"apc.state.json": "{",
 			},
 			wantRootHelp:    true,
 			wantCommandList: "\n  greet\n",
@@ -198,16 +198,16 @@ func TestRootCommand(t *testing.T) {
 					t.Errorf("unexpected default export status: %v", err)
 				}
 			}
-			statePath := filepath.Join(".apc", "state.json")
+			const statePath = "apc.state.json"
 			if want, exists := tt.files[statePath]; exists {
 				data, err := os.ReadFile(statePath)
 				if err != nil || string(data) != want {
 					t.Errorf("state changed: %q, %v", data, err)
 				}
-			} else if _, err := os.Stat(".apc"); !errors.Is(err, os.ErrNotExist) {
+			} else if _, err := os.Stat(statePath); !errors.Is(err, os.ErrNotExist) {
 				t.Errorf("unexpected project state status: %v", err)
 			}
-			if _, err := os.Stat(filepath.Join("selected", ".apc")); !errors.Is(err, os.ErrNotExist) {
+			if _, err := os.Stat(filepath.Join("selected", statePath)); !errors.Is(err, os.ErrNotExist) {
 				t.Errorf("unexpected selected project state status: %v", err)
 			}
 		})

@@ -88,13 +88,11 @@ func (p verifiedPod) inspectService(ctx context.Context, adapter ServiceInspecto
 	if err != nil {
 		return podman.ContainerInspection{}, fmt.Errorf("inspect service %q: %w", name, err)
 	}
-	labels := container.Config.Labels
-	if container.Name != expectedName || labels["managed_by"] != "apc" ||
-		labels["apc.project_id"] != p.projectID || labels["apc.role"] != "service" || labels["apc.name"] != name {
-		return podman.ContainerInspection{}, fmt.Errorf("service %q container %q has an ownership conflict: expected the container name and matching APC service labels", name, expectedName)
+	if container.Name != expectedName {
+		return podman.ContainerInspection{}, fmt.Errorf("service %q lookup returned container %q, expected %q", name, container.Name, expectedName)
 	}
 	if !p.hasServiceMember(container) {
-		return podman.ContainerInspection{}, fmt.Errorf("service %q container %q has an ownership conflict: membership in verified pod %q could not be established", name, expectedName, p.inspection.Name)
+		return podman.ContainerInspection{}, fmt.Errorf("service %q container %q is not a member of project pod %q (reported pod ID %q)", name, expectedName, p.inspection.Name, container.PodID)
 	}
 	return container, nil
 }

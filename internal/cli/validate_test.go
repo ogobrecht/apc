@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -40,11 +39,8 @@ func TestValidateCommand(t *testing.T) {
 			if err := os.WriteFile(configPath, []byte(config+tt.suffix), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			statePath := filepath.Join(".apc", "state.json")
+			const statePath = "apc.state.json"
 			if tt.corrupt {
-				if err := os.Mkdir(".apc", 0o700); err != nil {
-					t.Fatal(err)
-				}
 				if err := os.WriteFile(statePath, []byte("{"), 0o600); err != nil {
 					t.Fatal(err)
 				}
@@ -77,8 +73,11 @@ func TestValidateCommand(t *testing.T) {
 				if err != nil || string(data) != "{" {
 					t.Errorf("state changed: %q, %v", data, err)
 				}
-			} else if _, err := os.Stat(".apc"); !errors.Is(err, os.ErrNotExist) {
+			} else if _, err := os.Stat(statePath); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("unexpected project state status: %v", err)
+			}
+			if _, err := os.Stat("apc.lock"); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("unexpected project lock status: %v", err)
 			}
 		})
 	}

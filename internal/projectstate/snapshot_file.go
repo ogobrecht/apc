@@ -12,41 +12,52 @@ import (
 var errSnapshotChanged = errors.New("snapshot changed while opening")
 var errHardLinkedStateFile = errors.New("hard links to project state files are unsupported")
 
-func openStateDir(project *os.Root, required bool) (*os.Root, error) {
-	info, err := project.Lstat(stateDir)
-	if errors.Is(err, os.ErrNotExist) {
-		if required {
-			return nil, fmt.Errorf("state directory changed: %w", err)
-		}
-		return nil, ErrMissing
-	}
+func openProjectDir(path string) (*os.Root, error) {
+	// Resolve aliases before opening the directory so cooperating callers
+	// continue to use one lock. Keep the resolved path for displacement checks.
+	absolute, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
 	}
-	if !info.IsDir() {
-		return nil, errors.New(".apc must be a directory entry in the project")
+	resolved, err := filepath.EvalSymlinks(absolute)
+	if err != nil {
+		return nil, err
 	}
-	return openStateDirEntry(project, info)
+	observed, err := os.Lstat(resolved)
+	if err != nil {
+		return nil, err
+	}
+	return openProjectDirEntry(resolved, observed)
 }
 
-func openStateDirEntry(project *os.Root, observed os.FileInfo) (*os.Root, error) {
-	dir, err := project.OpenRoot(stateDir)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("state directory changed: %w", err)
-	}
+func openProjectDirEntry(resolved string, observed os.FileInfo) (*os.Root, error) {
+	dir, err := os.OpenRoot(resolved)
 	if err != nil {
 		return nil, err
 	}
-	if err := checkStateDir(project, dir, observed); err != nil {
+	if err := checkProjectDir(dir); err != nil {
 		dir.Close()
 		return nil, err
+	}
+	info, err := dir.Stat(".")
+	if err != nil || !os.SameFile(observed, info) {
+		dir.Close()
+		return nil, errors.New("state directory changed while opening")
 	}
 	return dir, nil
 }
 
-func checkStateDir(project, dir *os.Root, observed os.FileInfo) error {
-	if err := checkDirectoryEntry(project, dir, stateDir, observed); err != nil {
+func checkProjectDir(dir *os.Root) error {
+	entry, err := os.Lstat(dir.Name())
+	if err != nil {
 		return fmt.Errorf("state directory changed: %w", err)
+	}
+	info, err := dir.Stat(".")
+	if err != nil {
+		return err
+	}
+	if !entry.IsDir() || !os.SameFile(info, entry) {
+		return errors.New("state directory changed")
 	}
 	return nil
 }

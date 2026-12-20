@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 
+	"github.com/ogobrecht/apc/internal/certs"
 	"github.com/ogobrecht/apc/internal/config"
 	"github.com/ogobrecht/apc/internal/downloads"
 	"github.com/ogobrecht/apc/internal/podman"
@@ -34,9 +35,10 @@ type StartResult struct {
 
 // StartOptions configures downloads, image pull announcements, and result reporting.
 type StartOptions struct {
-	Fetcher downloads.Fetcher
-	Stderr  io.Writer // Optional writer for image pull announcements.
-	Report  func(StartResult)
+	Fetcher           downloads.Fetcher
+	Stderr            io.Writer // Optional writer for warnings and image pull announcements.
+	ReportCertificate func(certs.Event)
+	Report            func(StartResult)
 }
 
 // StartProject starts all or selected Services after checking the project pod
@@ -55,12 +57,8 @@ func StartProject(ctx context.Context, adapter StartPodman, project *config.Proj
 		}
 	}
 
-	err = projectstate.WithLifecycle(ctx, project.Directory, func(lifecycle projectstate.Lifecycle) error {
-		var initialize func() error
-		if !lifecycle.HasIdentity() {
-			initialize = func() error { return lifecycle.Initialize(ctx) }
-		}
-		return startWithLock(ctx, adapter, project, lifecycle.ID, initialize, results, options)
+	err = projectstate.WithLifecycle(ctx, project.Pod.Name, func(_ projectstate.Lifecycle) error {
+		return startWithLock(ctx, adapter, project, results, options)
 	})
 	if options.Report != nil {
 		for _, result := range results {
@@ -70,41 +68,29 @@ func StartProject(ctx context.Context, adapter StartPodman, project *config.Proj
 	return err
 }
 
-func startWithLock(ctx context.Context, adapter StartPodman, project *config.Project, projectID string, initialize func() error, results []StartResult, options StartOptions) error {
+func startWithLock(ctx context.Context, adapter StartPodman, project *config.Project, results []StartResult, options StartOptions) error {
 	ports := allPublishedPorts(project)
-	pod, err := preflightStartPod(ctx, adapter, project, projectID, initialize == nil, ports)
+	pod, err := preflightStartPod(ctx, adapter, project, ports, options.Stderr)
 	if err != nil {
 		return err
 	}
-	targets, err := preflightStartServices(ctx, adapter, project, pod, results)
+	targets, err := preflightStartServices(ctx, adapter, project, pod, results, options.Stderr)
 	if err != nil {
 		return err
-	}
-	if initialize != nil {
-		if err := initialize(); err != nil {
-			return err
-		}
 	}
 	if err := prepareStart(ctx, adapter, project, targets, results, options); err != nil {
 		return err
 	}
 
-	current, err := projectstate.Read(project.Directory)
-	if err != nil {
-		return err
-	}
-	if current.ID != projectID {
-		return errors.New("project identity changed during start")
-	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if pod.inspection.ID == "" {
-		id, err := adapter.CreatePod(ctx, project.Pod.Name, podLabels(project, projectID), ports)
+		id, err := adapter.CreatePod(ctx, project.Pod.Name, podLabels(project), ports)
 		if err != nil {
 			return fmt.Errorf("create project pod %q: %w", project.Pod.Name, err)
 		}
-		pod, err = preflightStartPod(ctx, adapter, project, projectID, true, ports)
+		pod, err = preflightStartPod(ctx, adapter, project, ports, options.Stderr)
 		if err != nil {
 			return err
 		}
@@ -153,25 +139,22 @@ func allPublishedPorts(project *config.Project) []string {
 	return ports
 }
 
-func podLabels(project *config.Project, id string) map[string]string {
-	labels := map[string]string{"managed_by": "apc", "apc.project_id": id}
+func podLabels(project *config.Project) map[string]string {
+	labels := map[string]string{"managed_by": "apc"}
 	maps.Copy(labels, project.Pod.Labels)
 	return labels
 }
 
-func preflightStartPod(ctx context.Context, adapter PodInspector, project *config.Project, projectID string, hasIdentity bool, ports []string) (verifiedPod, error) {
+func preflightStartPod(ctx context.Context, adapter PodInspector, project *config.Project, ports []string, stderr io.Writer) (verifiedPod, error) {
 	name := project.Pod.Name
 	inspection, err := adapter.InspectPod(ctx, name)
 	if errors.Is(err, podman.ErrPodMissing) {
-		return verifiedPod{inspection: podman.PodInspection{Name: name}, projectID: projectID}, nil
+		return verifiedPod{inspection: podman.PodInspection{Name: name}}, nil
 	}
 	if err != nil {
 		return verifiedPod{}, err
 	}
-	if !hasIdentity {
-		return verifiedPod{}, fmt.Errorf("verify pod %q: %w; if project identity is lost, remove the old pod directly with Podman before creating a new one with APC", name, projectstate.ErrMissing)
-	}
-	pod, err := checkPodOwnership(inspection, name, projectID)
+	pod, err := checkProjectPod(inspection, name)
 	if err != nil {
 		return verifiedPod{}, err
 	}
@@ -179,11 +162,19 @@ func preflightStartPod(ctx context.Context, adapter PodInspector, project *confi
 		!slices.ContainsFunc(inspection.Containers, func(member podman.PodContainer) bool { return member.ID == inspection.InfraContainerID }) {
 		return verifiedPod{}, fmt.Errorf("pod %q: %w", name, unverifiable("pod and infra identity"))
 	}
-	if !maps.Equal(inspection.Labels, podLabels(project, projectID)) {
-		return verifiedPod{}, fmt.Errorf("pod %q: %w", name, drift("pod labels"))
+	for key, value := range project.Pod.Labels {
+		if actual, exists := inspection.Labels[key]; !exists || actual != value {
+			return verifiedPod{}, fmt.Errorf("pod %q: %w", name, drift("pod labels"))
+		}
 	}
-	if err := verifyPodPorts(inspection, ports); err != nil {
-		return verifiedPod{}, fmt.Errorf("pod %q: %w", name, err)
+	err = verifyPodPorts(inspection, ports)
+	if err != nil {
+		if ctx.Err() != nil {
+			return verifiedPod{}, ctx.Err()
+		}
+		if err := reportUnverified(stderr, fmt.Sprintf("pod %q", name), err); err != nil {
+			return verifiedPod{}, err
+		}
 	}
 	return pod, nil
 }
@@ -193,12 +184,12 @@ type startTarget struct {
 	running   bool
 }
 
-func preflightStartServices(ctx context.Context, adapter StartPodman, project *config.Project, pod verifiedPod, results []StartResult) ([]startTarget, error) {
+func preflightStartServices(ctx context.Context, adapter StartPodman, project *config.Project, pod verifiedPod, results []StartResult, stderr io.Writer) ([]startTarget, error) {
 	targets := make([]startTarget, len(results))
 	var failures []error
 	for i := range results {
 		result := &results[i]
-		target, err := inspectStartTarget(ctx, adapter, pod, result.Name, project.Services[result.Name])
+		target, err := inspectStartTarget(ctx, adapter, pod, result.Name, project.Services[result.Name], stderr)
 		if err != nil {
 			recordStartFailure(result, "failed preflight", err)
 			failures = append(failures, result.Err)
@@ -208,7 +199,7 @@ func preflightStartServices(ctx context.Context, adapter StartPodman, project *c
 	return targets, errors.Join(failures...)
 }
 
-func inspectStartTarget(ctx context.Context, adapter StartPodman, pod verifiedPod, name string, desired config.Container) (startTarget, error) {
+func inspectStartTarget(ctx context.Context, adapter StartPodman, pod verifiedPod, name string, desired config.Container, stderr io.Writer) (startTarget, error) {
 	container, err := pod.inspectService(ctx, adapter, name)
 	if errors.Is(err, podman.ErrContainerMissing) {
 		return startTarget{}, nil
@@ -216,14 +207,25 @@ func inspectStartTarget(ctx context.Context, adapter StartPodman, pod verifiedPo
 	if err != nil {
 		return startTarget{}, err
 	}
-	settings, err := container.StartSettings()
+	status, err := container.Status()
 	if err != nil {
 		return startTarget{}, err
 	}
-	if err := verifyServiceSettings(ctx, adapter, settings, desired); err != nil {
-		return startTarget{}, err
+	settings, err := container.StartSettings()
+	if err != nil {
+		err = unverifiable("service configuration")
+	} else {
+		err = verifyServiceSettings(ctx, adapter, settings, desired)
 	}
-	switch settings.State.Status {
+	if ctx.Err() != nil {
+		return startTarget{}, ctx.Err()
+	}
+	if err != nil {
+		if err := reportUnverified(stderr, fmt.Sprintf("service %q", name), err); err != nil {
+			return startTarget{}, err
+		}
+	}
+	switch status {
 	case "running":
 		return startTarget{container: container, running: true}, nil
 	case "configured", "created", "initialized", "exited", "stopped":
@@ -243,6 +245,11 @@ func prepareStart(ctx context.Context, adapter StartPodman, project *config.Proj
 	}
 	for _, name := range slices.Sorted(maps.Keys(project.Downloads)) {
 		if _, err := options.Fetcher.Fetch(ctx, project, name, downloads.Startup); err != nil {
+			return err
+		}
+	}
+	if len(project.Certificates) != 0 {
+		if err := MaintainCertificates(ctx, project, CertificateOptions{ReportEvent: options.ReportCertificate}); err != nil {
 			return err
 		}
 	}
@@ -288,13 +295,13 @@ func createAndStartService(ctx context.Context, adapter StartPodman, project *co
 		if current.ID != pod.inspection.ID {
 			return verifiedPod{}, errors.New("verified project pod changed during start")
 		}
-		return checkPodOwnership(current, pod.inspection.Name, pod.projectID)
+		return checkProjectPod(current, pod.inspection.Name)
 	}
 	if _, err := checkCurrentPod(); err != nil {
 		return "failed to create", err
 	}
 	labels := map[string]string{
-		"managed_by": "apc", "apc.project_id": pod.projectID, "apc.role": "service", "apc.name": name,
+		"managed_by": "apc", "apc.role": "service", "apc.name": name,
 	}
 	service := project.Services[name]
 	id, err := adapter.CreateService(ctx, pod.inspection.ID, pod.inspection.Name+"-"+name, labels, service.Image, service.Command, service.Environment, service.Volumes)

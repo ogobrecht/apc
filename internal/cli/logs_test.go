@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/ogobrecht/apc/internal/cli"
+	"github.com/ogobrecht/apc/internal/podman"
 )
 
 const logsPodman = `if [ "$1:$2" = container:logs ]; then
@@ -88,8 +89,8 @@ func TestLogsSelection(t *testing.T) {
 			wantFail: true, wantErr: []string{`Skipping service "missing": container is missing`, "no configured service containers exist"},
 		},
 		{
-			name: "ownership conflict prevents logging", services: []string{"web", "unowned"},
-			wantFail: true, wantErr: []string{`service "unowned"`, "ownership conflict"},
+			name: "container outside the pod prevents logging", services: []string{"web", "outside"},
+			wantFail: true, wantErr: []string{`service "outside"`, "is not a member of project pod"},
 		},
 		{
 			name: "unknown selection prevents logging", services: []string{"web"}, args: []string{"web", "unknown"},
@@ -162,36 +163,66 @@ func TestLogsFollowCancellation(t *testing.T) {
     exec /bin/sleep 30
 fi
 `
-	dir := setupLogsProject(t, []string{"web", "db"}, followPodman)
-	deadline, stop := context.WithTimeout(t.Context(), 5*time.Second)
-	defer stop()
-	ctx, cancel := context.WithCancel(deadline)
-	defer cancel()
+	for _, interrupted := range []bool{false, true} {
+		name := "caller cancellation"
+		if interrupted {
+			name = "Ctrl+C"
+		}
+		t.Run(name, func(t *testing.T) {
+			dir := setupLogsProject(t, []string{"web", "db"}, followPodman)
+			deadline, stop := context.WithTimeout(t.Context(), 5*time.Second)
+			defer stop()
+			ctx, cancel := context.WithCancel(deadline)
+			defer cancel()
+			if interrupted {
+				var stopSignals context.CancelFunc
+				ctx, stopSignals = podman.CommandContext(ctx)
+				defer stopSignals()
+			}
 
-	var stderr bytes.Buffer
-	var lines []string
-	out := logWriterFunc(func(data []byte) (int, error) {
-		lines = append(lines, string(data))
-		if len(lines) == 2 {
-			cancel()
-		}
-		return len(data), nil
-	})
-	cmd := cli.NewRootCommand("dev")
-	cmd.SetArgs([]string{"logs", "--follow", "--config", filepath.Join(dir, "project.toml")})
-	cmd.SetOut(out)
-	cmd.SetErr(&stderr)
-	if err := cmd.ExecuteContext(ctx); !errors.Is(err, context.Canceled) {
-		t.Fatalf("error = %v, want cancellation after both Services streamed", err)
-	}
-	slices.Sort(lines)
-	if want := []string{" [db] | streaming db-id\n", "[web] | streaming web-id\n"}; !slices.Equal(lines, want) {
-		t.Errorf("output = %q, want %q", lines, want)
-	}
-	for _, name := range []string{"db", "web"} {
-		if !strings.Contains(stderr.String(), fmt.Sprintf("logs for service %q:", name)) {
-			t.Errorf("stderr = %q, want diagnostic for %q", &stderr, name)
-		}
+			var stderr bytes.Buffer
+			var lines []string
+			out := logWriterFunc(func(data []byte) (int, error) {
+				lines = append(lines, string(data))
+				if len(lines) == 2 {
+					if !interrupted {
+						cancel()
+					} else {
+						process, err := os.FindProcess(os.Getpid())
+						if err != nil {
+							return 0, err
+						}
+						if err := process.Signal(os.Interrupt); err != nil {
+							return 0, err
+						}
+					}
+				}
+				return len(data), nil
+			})
+			cmd := cli.NewRootCommand("dev")
+			cmd.SetArgs([]string{"logs", "--follow", "--config", filepath.Join(dir, "project.toml")})
+			cmd.SetOut(out)
+			cmd.SetErr(&stderr)
+			err := cmd.ExecuteContext(ctx)
+			if interrupted {
+				if err != nil || stderr.Len() != 0 {
+					t.Fatalf("Ctrl+C = %v, stderr = %q, want quiet success", err, &stderr)
+				}
+			} else {
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("error = %v, want caller cancellation", err)
+				}
+				for _, name := range []string{"db", "web"} {
+					if !strings.Contains(stderr.String(), fmt.Sprintf("logs for service %q:", name)) {
+						t.Errorf("stderr = %q, want diagnostic for %q", &stderr, name)
+					}
+				}
+			}
+			slices.Sort(lines)
+			if want := []string{" [db] | streaming db-id\n", "[web] | streaming web-id\n"}; !slices.Equal(lines, want) {
+				t.Errorf("output = %q, want %q", lines, want)
+			}
+		})
 	}
 }
 
@@ -269,7 +300,6 @@ func setupLogsProject(t *testing.T, services []string, script string) string {
 			t.Fatal(err)
 		}
 	}
-	const projectID = "0123456789abcdef0123456789abcdef"
 	const podName = "log-fixture"
 	config := "version = 1\n[pod]\nname = '" + podName + "'\n"
 	var members []string
@@ -278,22 +308,17 @@ func setupLogsProject(t *testing.T, services []string, script string) string {
 		if name == "missing" || name == "other" {
 			continue
 		}
-		role := "service"
-		if name == "unowned" {
-			role = "client"
+		podID := "pod-id"
+		if name == "outside" {
+			podID = "another-pod"
 		}
 		members = append(members, fmt.Sprintf(`{"Id":"%s-id"}`, name))
 		write(podName+"-"+name+".json", fmt.Sprintf(
-			`{"Id":"%[1]s-id","Name":"%[2]s-%[1]s","Pod":"pod-id","Config":{"Labels":{"managed_by":"apc","apc.project_id":"%[3]s","apc.role":"%[4]s","apc.name":"%[1]s"}}}`,
-			name, podName, projectID, role), 0o600)
+			`{"Id":"%[1]s-id","Name":"%[2]s-%[1]s","Pod":"%[3]s"}`, name, podName, podID), 0o600)
 	}
 	write("project.toml", config, 0o600)
-	write(podName+".json", fmt.Sprintf(`{"Id":"pod-id","Name":"%s","Labels":{"managed_by":"apc","apc.project_id":"%s"},"Containers":[%s]}`,
-		podName, projectID, strings.Join(members, ",")), 0o600)
-	if err := os.Mkdir(filepath.Join(dir, ".apc"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	write(".apc/state.json", `{"version":1,"project_id":"`+projectID+`"}`, 0o600)
+	write(podName+".json", fmt.Sprintf(`{"Id":"pod-id","Name":"%s","Labels":{"managed_by":"apc"},"Containers":[%s]}`,
+		podName, strings.Join(members, ",")), 0o600)
 	write("calls", "", 0o600)
 	write("podman", strings.Replace(inspectServicesPodman, "#!/bin/sh\n", "#!/bin/sh\n"+script, 1), 0o700)
 	t.Setenv("APC_FIXTURE", dir)

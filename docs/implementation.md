@@ -14,7 +14,7 @@
 | `internal/cli` | Thin Cobra adapter over `service`. Register built-in and custom commands, handle arguments and flags, and render results. Handle help fallback and supply the reserved command names for configuration validation. |
 | `internal/tui` | Thin Bubble Tea adapter over `service` for the dashboard. |
 | `internal/config` | Keep discovery, parsing, validation, and export behind one loading entry point and keep configuration types here. The loader owns the original parsed TOML and returns validated runtime configuration only after publishing `apc.json`. |
-| `internal/service` | Coordinate lifecycle operations, ownership and drift checks, dashboard queries, and custom command execution. Keep operation results here and start custom command orchestration in `commands.go`. |
+| `internal/service` | Coordinate lifecycle operations, resource selection and drift checks, dashboard queries, and custom command execution. Keep operation results here and start custom command orchestration in `commands.go`. |
 | `internal/podman` | Own all Podman CLI interaction and Podman inspection types. |
 | `internal/projectstate` | Own project identity, state validation, atomic publication, and cancellable locking. See [project state](#project-state). |
 | `internal/certs` | Manage certificate generation, replacement, and trust-store installation. Keep platform-specific trust-store adapters and certificate recovery here. |
@@ -31,7 +31,7 @@ Use the Cobra adapter's built-in command inventory for registration and for the 
 - Collect port mappings from all configured services and clients and publish the combined list on the pod during pod creation.
 - All Podman interaction belongs in `internal/podman/`. Use the Podman CLI via `exec.CommandContext` with sensible timeouts. Service exec also uses the Podman API to verify and attach by session ID.
 - Capture stdout, stderr, and exit status. Surface useful stderr and identify failed commands. Prefer machine-readable output where available.
-- Complete the same Service selection and verification for logs as for inspection before starting any log process. Run one Podman log process per verified container ID so Services can stream concurrently, including on Podman machines. Keep Podman's stdout and stderr on their respective output streams and serialize complete lines within APC. A failure ends the remaining log streams. A snapshot has a five-minute per-process timeout, and follow runs until the streams end, fail, or are cancelled.
+- Complete the same Service selection and verification for logs as for inspection before starting any log process. Run one Podman log process per verified container ID so Services can stream concurrently, including on Podman machines. Keep Podman's stdout and stderr on their respective output streams and serialize complete lines within APC. A failure ends the remaining log streams. Ctrl+C in follow mode ends the streams quietly without suppressing output failures. A snapshot has a five-minute per-process timeout, and follow runs until the streams end, fail, or are cancelled.
 - Unit tests use fakes and never invoke Podman. Integration tests requiring Podman are clearly marked and skipped when unavailable.
 
 The [two-Service workflow check](experiments/two-service-localhost.md) covers
@@ -40,35 +40,18 @@ Download-backed bind and a request over the shared pod loopback.
 
 ## Project state
 
-- Store project identity, ownership records, and recovery records in the versioned internal JSON file `.apc/state.json` in the config directory. Ignore `.apc/` in git. The project state module owns identity, state validation, locking, and publication. Download and certificate workflows own the meaning of their records and the recovery of their outputs.
-- Reading state never initializes it. Report missing state separately from unreadable or corrupt state. Initialize only when the caller determines it needs persistent state and can proceed without adopting existing resources. Help and validation do not initialize state.
-- Generate a random 128-bit project ID encoded as lowercase hexadecimal. Generate it independently of the project configuration and keep it out of `apc.json`. Moving a project with its state preserves its identity. Copies that include `.apc/` share the copied identity but have independent state files. A fresh checkout or independent copy without state receives a new ID at initialization. Losing state gives APC no authority to adopt existing resources.
-- Validate required fields, including the project ID, for supported state versions before returning records. If the file exists but cannot be read, parsed, or validated, fail operations that require state and identify the file and error. For an unsupported version, report the version and preserve the file. Explain that a newer APC may be needed for future versions. Use only explicit, tested migrations and preserve identity and ownership records. Help and validation remain usable.
-- Serialize competing writers to the same state file, including access through alternate paths. Under the state lock, re-read and validate the latest state before deciding whether to initialize or update it. Concurrent initialization yields one persisted project ID. Read-only callers can read the last complete published snapshot during an update. Decisions that authorize changes use state read under the locks required for the operation.
-- Hold the state lock across full certificate generation and download or extraction replacement operations. Workflows can publish intermediate recovery records and later record completion under the same lock. If the operation fails after an intermediate publication, keep the published record for recovery.
-- Publish state atomically as JSON indented with two spaces. After a failed or interrupted write, use the last complete published state, including any recovery records it contains. Temporary files do not establish that an update was published.
-- Bound the wait for the state lock and allow cancellation, including `Ctrl+C`. A waiter that is cancelled or times out reports the failure and exits the guarded operation before changing managed resources. A live owner retains the lock until release. An interrupted owner's lock becomes available when its process exits.
-
-The internal version 1 snapshot has required `version` and `project_id` fields and optional `ownership` and `recovery` objects. Each object maps a workflow key to that workflow's JSON record. Field names and workflow keys must represent valid Unicode so reading and republishing a snapshot preserves the keys. Before staging a snapshot, validate the complete JSON document, including the nesting added around individual records. Callers hold the lock while reading, modifying, and publishing a complete record set. Publication checks against the snapshot observed at lock acquisition or the latest explicit read, initialization, or successful publication. An external replacement between preparing records and calling publish therefore cannot become the baseline for those records. To publish an intermediate recovery record, update the current record set and publish it while keeping the lock for subsequent work.
-
-Writers hold an OS lock on the stable sibling `.apc/state.lock` with a ten-second acquisition limit or the caller's earlier deadline. Keep the lock file in place. The state directory and its managed files use their own directory entries, and alternate paths to the project directory use the same lock. Symbolic links at the state directory or files and hard links to the state files are rejected. When APC opens the state directory, it verifies that the open handle matches both the previously inspected entry and the current directory entry before reading a snapshot or opening the lock file. Locked operations check that the open project directory still contains the original state directory and that the state directory still contains the original lock file. Writers stage, sync, and close complete snapshots. Before publishing by same-directory rename, they compare the destination with the bytes, file identity, and metadata from the read, or verify that it is still absent during initialization. They also repeat the directory and lock checks. The OS lock coordinates writers across APC processes. See the [state filesystem verification](experiments/config-filesystem.md#project-state-filesystem-verification).
-
-APC creates a missing lock file exclusively. If another process creates the entry first, APC checks that it is regular and opens it without creation. These open modes prevent a symlink introduced during the open from causing APC to create its target. When opening an existing lock, APC compares the handle with both the inspected entry and the current entry. APC rejects a different regular file substituted between inspection and open. Before each lock acquisition attempt, APC checks that the state directory and lock file still match their directory entries. This lets waiters report a replaced directory or lock while the original owner is still alive. After opening a snapshot, APC verifies that the current entry is a regular file and that the open handle matches the entry observed before or after opening. This rejects a symlink introduced during the open while allowing readers to use a complete snapshot during atomic replacement. Once APC has observed a regular snapshot, a transient disappearance or handle mismatch causes it to recheck the path and retry the open, up to five attempts in total. If the attempts fail, APC reports a read error distinct from missing project state.
-
-Before rename, APC also compares the staged file's identity, metadata, and bytes with the snapshot it wrote. It takes the staged modification time after closing the writing handle because Windows can finalize the timestamp at close. A detected replacement or edit aborts publication and preserves the published snapshot. If the staged file or a previously read snapshot disappears, APC reports a publication failure. Cleanup checks that the staged path still names the file APC created before removing it.
-
-APC verifies the state directory again before a read returns a snapshot or reports missing state from an open directory. Locked reads verify the lock file too. If the lock loses its directory link after inspection, APC reports a changed lock. An open snapshot with zero links can still supply the prior complete snapshot after an atomic replacement. A displacement detected during validation also prevents the lock callback from starting. If the state directory disappears after the lock setup creates it or finds that it already exists, APC reports that the directory changed.
-
-After APC observes or publishes a project identity under a lock, later locked reads report a snapshot change if the snapshot disappears or contains a different project ID. The lock session can refresh records for its original project ID. If APC observes missing state under the lock, it reports an error if a snapshot appears before that session initializes the project. The next lock session can read and validate the published snapshot.
+- Store local certificate and download records in `apc.state.json` beside the resolved configuration. Hold the config directory's `apc.lock` across certificate generation and download or extraction publication. Ignore both files in version control. Help, validation, and Podman inspection leave these files alone.
+- Read without initializing state. Distinguish an absent snapshot from an unreadable or corrupt one. Preserve malformed and unsupported snapshots and identify the file and error. The internal version 1 snapshot contains `version`, a local `snapshot_id`, and optional `ownership` and `recovery` objects. The snapshot ID detects changes to the local state history during a locked operation. It is independent of Podman selection and lifecycle coordination.
+- Use an OS lock with a ten-second acquisition limit or the caller's earlier deadline. Alternate paths to the same config directory share the lock. Keep the lock file in place. The OS releases it when the holding handle closes. Obey cancellation and check that the config directory and lock entry still refer to the open handles during acquisition and use. Reject nonregular, symbolic-linked, or hard-linked state files.
+- Under the lock, validate the latest snapshot. Validate unique, Unicode field names and workflow keys and the complete JSON document before publication. Stage, sync, and close complete snapshots and atomically publish them by same-directory rename. Compare destination file identity, metadata, and bytes with the snapshot observed at the last read or publication, or verify absence before first publication. Repeat directory and lock checks before mutation. Readers can use the last complete snapshot during publication.
+- Workflows may publish an intermediate recovery record and later publish completion under the same lock. Preserve the last successful publication after a failed or interrupted write. Temporary files alone do not establish publication.
+- Legacy pre-release `.apc/` directories beside project configs are left for manual cleanup. The current state layout starts fresh.
 
 ## Pod and container names
 
-- Create project pods with the labels `managed_by=apc` and `apc.project_id=<project ID>`. Obtain the ID according to the [project state rules](#project-state).
-- Refuse to manage a same-named pod without the APC label or with a different project identity; do not automatically adopt it, including when state was lost. Report missing or corrupt state when required to manage existing resources. If project identity is lost, explain that the user must remove the old pod directly with Podman before APC creates a new one; do not silently remove or adopt it.
-- Label APC-created service and client containers with `managed_by=apc`, `apc.project_id`, `apc.role`, and `apc.name=<configured-name>`. Recognize the infra container by the infra-container ID Podman reports for the verified project pod, rather than requiring APC container labels on it; fail whole-pod operations safely if it cannot be reliably identified. Any other container without matching ownership labels is unrecognized even if its name follows APC's convention. Refuse whole-pod restart or removal when the pod contains unrecognized containers, and identify the blocking containers.
-- A correctly labeled container remains project-managed when its service is removed from the config. Whole-pod operations include it; named service commands accept only names in the current config.
-- Refuse whole-pod restart or removal while an APC-created ephemeral Client is running, and identify it so its invocation can finish. Refuse whole-pod restart if a verified inactive Client remains because Podman can start it along with other pod members. An inactive, correctly labeled leftover Client may be included in whole-pod removal.
-- Treat a container occupying a service's expected name as a conflict if its project or service ownership labels do not match or if membership in the verified project pod cannot be established. Report the conflicting name before changing any selected service. Apply the CLI contract's no-op rules when the pod or selected container is absent.
+- Create project pods with `managed_by=apc`. Select them by the configured pod name and that marker in the selected store. Report a conflict for a same-named pod that lacks the marker.
+- Select Services by expected name and membership in the selected pod. Accept manually created Service containers that meet those criteria. The container's reported pod ID and its entry in the pod's member list must agree. Exclude the infra container from Service selection.
+- Whole-pod commands include members regardless of their Service labels or presence in the config. Restart checks for remaining APC Clients so a temporary container is not unintentionally relaunched.
 - Validate names using the patterns and reserved names in [configuration](configuration.md#validation-and-invariants). Prefix every container name with the validated pod name, preserving it as configured.
 - Name the infra container with the same prefix and `infra` suffix. For pod `pod-name`, service `db` is `pod-name-db`, and infra is `pod-name-infra`.
 - Before creating a client container, check whether its base name exists in Podman. Check all existing containers on the selected Podman backend, including stopped containers and containers outside the project pod. If the base name is occupied, check `-2`, `-3`, and subsequent suffixes in order until a candidate is free. Increment only the generated suffix; for client `sqlcl2`, the first fallback is `<pod-name>-sqlcl2-2`.
@@ -76,14 +59,14 @@ After APC observes or publishes a project identity under a lock, later locked re
 
 ## Lifecycle coordination
 
-- Keep ownership classification, lifecycle preflight, operation sequencing, and per-service results together in the project pod lifecycle module in `internal/service`. The Podman adapter in `internal/podman` supplies inspection observations and executes Podman operations.
-- Normalize inspection representations only where compatibility testing establishes their equivalence for APC-managed settings. When a managed setting cannot be verified, fail `start` and identify the setting without printing sensitive values. Follow the [CLI drift rules](cli-contract.md#lifecycle-rules) for image references and check order.
-- Use a dedicated per-project lifecycle lock across APC processes. Hold it from before lifecycle preflight through the final mutation. If an operation needs both locks, acquire the lifecycle lock first and the project state lock second. This lets `start` fetch and extract missing downloads under the existing project state lock.
+- Keep resource selection, lifecycle preflight, operation sequencing, and per-service results together in the project pod lifecycle module in `internal/service`. The Podman adapter in `internal/podman` supplies inspection observations and executes Podman operations.
+- Normalize inspection representations only where compatibility testing establishes their equivalence for APC-managed settings. When a configuration setting cannot be verified, warn during `start` and identify the setting without printing sensitive values. Follow the [CLI drift rules](cli-contract.md#lifecycle-rules) for image references and check order.
+- Use a dedicated lifecycle lock per pod name and OS account. Hold it from before lifecycle preflight through the final mutation. If an operation needs both locks, acquire the lifecycle lock first and the project state lock second. This lets `start` fetch and extract missing downloads under the existing project state lock.
 - A client-targeted custom command uses the same lifecycle lock during [Client launch](#client-invocation). Whole-pod operations take the lock before checking for running clients.
 - Use the verified resource ID for Podman mutations wherever the operation supports it. If that ID disappears, report the failure and preserve completed work. Never fall back to mutating a replacement by name.
-- For Service start, stop, restart, and removal, use the anchored full-ID filter with the engine's local CLI. On a Podman machine, run that CLI through machine SSH. Match the selected connection's SSH endpoint and user to exactly one running machine. Verify the guest account and store against the selected connection and confirm that the guest-local CLI sees the same owned container by full ID before mutation. If any check fails, report the failure before mutation. Route the existing Service start adapter through this path on machine backends. See the [native macOS probe](experiments/podman-mutations.md#guest-local-mutations-and-attached-exec-on-macos).
-- Immediately before whole-pod restart or removal, recheck membership and client state for the verified pod. Apply the infra, unrecognized-container, unresolved Client launch, and running-Client checks again. Whole-pod commands require exclusive lifecycle access under the [CLI contract](cli-contract.md#lifecycle-rules). The APC lock coordinates cooperating commands. The backend can resolve a positional pod ID as a name and can act on membership changes made outside that lock.
-- After those checks pass, invoke Podman pod restart or forced pod removal using the verified full pod ID. Forced removal stops running Services and removes the pod in one backend operation. Preserve named volumes. On backend failure, report the error and inspect the original pod and member IDs for any verified disappearance or state change. Client cleanup reacquires the lifecycle lock after a confirmed Client launch has released it.
+- For Service start, stop, restart, and removal, use the anchored full-ID filter with the engine's local CLI. On a Podman machine, run that CLI through machine SSH. Match the selected connection's SSH endpoint and user to exactly one running machine. Verify the guest account and store against the selected connection and confirm that the guest-local CLI sees the same container by full ID, name, and pod ID before mutation. If any check fails, report the failure before mutation. Route the existing Service start adapter through this path on machine backends. See the [native macOS probe](experiments/podman-mutations.md#guest-local-mutations-and-attached-exec-on-macos).
+- Immediately before whole-pod restart or removal, recheck the selected pod by full ID. For restart, recheck pending Client launches in the selected store and the inspected members for APC Clients. Whole-pod commands require exclusive lifecycle access under the [CLI contract](cli-contract.md#lifecycle-rules). The APC lock coordinates cooperating commands. The backend can resolve a positional pod ID as a name and can act on membership changes made outside that lock.
+- After those checks pass, invoke Podman pod restart or forced pod removal using the verified full pod ID. Forced removal stops and removes all members in one backend operation, including manually added containers and Clients. Preserve named volumes. On backend failure, report the error and inspect the original pod and member IDs for any verified disappearance or state change. Client cleanup reacquires the lifecycle lock after a confirmed Client launch has released it.
 
 ### Service stop
 
@@ -117,16 +100,17 @@ targets after an individual backend failure.
 
 ### Service startup
 
-APC stores lifecycle lock files in `~/.apc-lifecycle/` under the local OS
-account's home directory. The filename comes from the persisted project ID,
-so copies of a project under the same account use the same lock even when
-their config paths and state files differ. An initialization lock serializes
-first starts before an ID is available. The process reserves an ID and holds
-its lifecycle lock before preflight, then publishes the ID under the project
-state lock only after ruling out adoption. If another state writer publishes
-an identity first, APC retries preflight under that identity's lifecycle lock.
+APC stores the lifecycle lock at `~/.apc/<pod.name>/pod.lock` under the local
+OS account's home directory. Copies of a config that use the same pod name
+share the lock. Same-named pods in separate stores also share it. On Windows,
+APC prefixes a reserved device name with a dot when creating the directory.
 The lock wait is bounded to ten seconds or the caller's earlier deadline.
-Lock files stay in place and the OS releases the lock when its handle closes.
+
+Keep the lock file in place when APC commands can be running or waiting.
+An idle lock file occupies a directory entry, and its presence does not indicate
+a live lock. To retire a pod directory, stop APC activity for that name and
+resolve pending Client launch records before deleting the directory. Legacy
+`~/.apc-lifecycle/` files are left for manual cleanup.
 
 On rootless Linux Podman 4.3.1 and 6.2.1, the pod's infra configuration
 reports effective publish bindings, including expanded ranges and assigned
@@ -164,8 +148,8 @@ For a machine connection, it matches the local SSH port and user to one
 running machine and checks the account against the API socket. In one SSH
 session, APC verifies the guest user and UID, compares the guest hostname,
 graph root, run root, and rootless mode with the selected backend, and
-compares the inspected container's full ID, name, pod ID, and APC ownership
-labels with the Service preflight. It then invokes the guest-local filtered
+compares the inspected container's full ID, name, and pod ID with the Service
+preflight. It then invokes the guest-local filtered
 start and requires the expected ID in the output. Linux tests exercise the
 route with simulated host and guest commands, including ambiguous machine
 and connection metadata, mismatched guest identity, and a vanished target.
@@ -214,14 +198,10 @@ A rootless Linux smoke test with Podman 6.2.1 pulled a local OCI image and extra
 
 - Use one project/pod root CA and one signed leaf certificate for each service explicitly listed in `[certificates]`, with SANs for `localhost`, `127.0.0.1`, `::1`, the service name, and configured SANs. An omitted certificates section requests no leaf certificates.
 - `apc certs` creates the project CA even when no leaf certificates are configured.
-- Set the X.509 subject Common Name of a newly issued root to `APC project CA (<pod.name>)`. Use the first 47 characters of the configured `pod.name` when it is longer, so the Common Name fits the [64-character X.509 limit](https://www.rfc-editor.org/rfc/rfc5280.html#appendix-A.1). Reuse a valid, owned root after a pod rename or when its Common Name is the legacy `APC project CA`. Evaluate leaf reuse independently of the root's Common Name.
-- If existing CA certificate and key material is incomplete, mismatched, or invalid, fail with an explanation. The [manual recovery procedure](#manual-ca-recovery) covers deliberate replacement.
-- Record prior CA generation in local state. If both CA files are missing but a prior CA is recorded, fail instead of creating a replacement. Generate an initial CA only when neither file exists and no prior CA is recorded.
-- Regenerate a configured leaf using the valid existing CA if its certificate or key is missing, expired, mismatched, or invalid, provided its outputs are safe to overwrite. On `apc certs`, also renew a leaf with 30 days or less remaining and replace a leaf whose original validity period differs from the current 90-day policy. Warn before replacing existing files. Refuse output paths that collide with the CA, another leaf, or unrelated project files.
-- Record certificate and key paths created by APC in `.apc/`. Refuse to overwrite an existing output without a matching ownership record, including default and custom leaf paths; report the path and suggest moving it aside or choosing another. If configured leaf paths change, create the leaf at the new paths subject to the same checks, leave old files untouched, and report their paths.
-- If CA files exist but local state is lost, refuse to use or replace them automatically and explain the problem.
-- For the first release, CA recovery is manual. Explain which old CA files must be moved aside before a new CA can be created; do not automatically remove or replace them or alter the trust store. Once the user has deliberately handled old material, generating and installing a new CA are explicit actions.
-- To retire or recover a lost CA, the user must move aside any remaining CA files and explicitly remove its ownership record from `.apc/state.json` before generating a replacement. Never clear the record automatically.
+- Set the X.509 subject Common Name of a newly issued root to `APC project CA (<pod.name>)`. Use the first 47 characters of the configured pod name when it is longer so the Common Name fits the [64-character X.509 limit](https://www.rfc-editor.org/rfc/rfc5280.html#appendix-A.1). Reuse a valid matching root pair, including after a pod rename or when the Common Name is the legacy `APC project CA`.
+- Generate a new project CA when both root files are absent and reissue configured leaves that require it. If only one root file exists or the pair is invalid, report the problem and identify the root paths to move aside. See [CA recovery](#manual-ca-recovery).
+- Regenerate a configured leaf using the valid existing CA if its certificate or key is missing, expired, mismatched, invalid, or due for renewal. Renew a leaf with 30 days or less remaining and refresh leaves whose original validity period differs from the current 90-day policy. Treat configured leaf paths as the intended outputs and warn before replacing existing files. Check paths for collisions and aliases.
+- When configured leaf paths change, leave former output paths in place and report them when recording publication to the new paths.
 - Set the root certificate validity to 9999 days and leaf certificate validity to 90 days. The [Safari login-keychain probe](experiments/https-trust.md#safari-with-ssl-trust-in-the-login-keychain) accepted a 90-day leaf signed by the 9999-day CA and rejected the previous 9998-day leaf. Verify browser acceptance of the actual generated certificates on supported combinations.
 - Use an ECDSA P-256 key for the project CA. A Service leaf uses ECDSA P-256
   by default, with the key in SEC 1 PEM. With `key_algorithm = "rsa"`, issue
@@ -296,14 +276,11 @@ from Current User Trusted Root Certification Authorities. Keep
 
 ### Certificate publication and retry
 
-APC keeps the certificate ownership record at `.apc/state.json` under
-`ownership.certificates`. It binds the CA to its paths, parent directory
-identities, and certificate fingerprint. Leaf ownership records identify
-the Service, file role, output path, and parent directory. APC checks
-path spelling and rejects symlinks, non-regular files, and hard-linked
-outputs. Use the actual directory paths for custom outputs. Private keys
-use mode `0600` on Linux and macOS and a protected current-user ACL on
-Windows. Staging applies those restrictions before writing key material.
+APC records previous leaf paths in `apc.state.json` for reporting. It checks
+path spelling and rejects symlinks, non-regular files, and hard-linked outputs.
+Use the actual directory paths for custom outputs. Private keys use mode
+`0600` on Linux and macOS and a protected current-user ACL on Windows.
+Staging applies those restrictions before writing key material.
 
 APC holds the project state lock, stages both files beside their eventual
 outputs, and saves an intent under `recovery.certificates` before publishing
@@ -323,27 +300,19 @@ Service may need a reload or restart.
 
 ### Manual CA recovery
 
-1. Stop other APC commands for this project. Back up `.apc/state.json` and
-   any remaining CA material privately. If the original CA files and
-   matching ownership record can be restored at their original paths and
-   parent directory, restore them and rerun `apc certs`.
-2. To generate a replacement CA, move aside both
+1. Stop other APC commands for this project. For a damaged pair, restore the
+   matching root certificate and key if available.
+2. To generate a replacement, move aside any remaining
    `certificates/root-ca.crt` and `certificates/root-ca.key` from the directory
-   containing the selected config file, if present. Treat the old key as
-   private even after retiring the CA.
-3. If abandoning an interrupted publication, also move aside the stages
-   listed in `recovery.certificates.files`. Each `stage` is relative to the
-   parent directory of its `path`. For an interrupted leaf publication,
-   move aside any partial outputs left by that publication. Remove
-   `recovery.certificates` from the JSON only after handling those files.
-4. In `.apc/state.json`, remove only `ownership.certificates.ca` when present.
-   Preserve the project ID, leaf ownership, and all other workflow records.
-   If the state snapshot was lost, move aside any existing configured leaf
-   files as well or configure fresh leaf output paths. APC requires a
-   matching ownership record to overwrite a leaf.
-5. Run `apc certs`. APC creates a new root CA and updates configured leaves.
-   Trust the new root certificate separately where needed and retire the
-   old trust entry. Never distribute the CA private key.
+   containing the selected config. Treat any old key as private.
+3. For an interrupted publication, first restore the files needed to resume
+   it. If abandoning the publication, back up `apc.state.json`, move aside the
+   stages listed in `recovery.certificates.files`, and handle partial outputs.
+   Each stage name is relative to the parent directory of its recorded path.
+   Remove the pending certificate record only after handling those files.
+4. Run `apc certs`. APC creates a new root CA and updates configured leaves.
+   Use `apc certs --install` where the new root needs to be trusted and retire
+   the old trust entry separately.
 
 The whole project is intended for local development and prototyping.
 
@@ -365,20 +334,19 @@ The whole project is intended for local development and prototyping.
 ### Client invocation
 
 - Keep Client preflight, image preparation, name selection and retry, execution, and cleanup together in the custom command module in `internal/service`. Use the Podman adapter for observations and container operations.
-- Take the lifecycle lock before verifying project pod ownership and running state. Fail before pulling an image or creating a Client if either check fails. Fetch the Client image only if missing. Check configured host bind-mount sources before creation and recheck the same verified pod ID and its running state immediately before creation. Fail if that pod stops or disappears.
-- Before sending a Client create request, persist an unresolved launch record under the lifecycle lock. Include a unique invocation token and attach it to the create request as a container label. If the response is lost, look up the token and verify any unique match against the invocation's ownership and identity before taking action. A timeout, cancellation, or empty lookup does not resolve a create that could still commit. A whole-pod operation must refuse to proceed while a Client launch for that project remains unresolved.
-- Create the Client separately from starting it. Verify the returned or recovered container's full ID, invocation token, ownership, and actual pod membership before starting it. Podman may temporarily attach an unstarted container to a replacement pod during creation. If membership differs from the verified project pod, report the mismatch and leave the Client unstarted. Attempt bounded exact-ID cleanup only if APC can verify that the container belongs to the invocation.
+- Take the lifecycle lock before selecting the project pod and verifying its running state. Fail before pulling an image or creating a Client if either check fails. Fetch the Client image only if missing. Check configured host bind-mount sources before creation and recheck the same verified pod ID and its running state immediately before creation. Fail if that pod stops or disappears.
+- Before sending a Client create request, persist an unresolved launch record under the lifecycle lock. Include a unique invocation token and attach it to the create request as a container label. If the response is lost, look up the token and verify any unique match against the invocation's labels and identity before taking action. A timeout, cancellation, or empty lookup does not resolve a create that could still commit. Whole-pod restart refuses while a Client launch in the selected store remains unresolved.
+- Create the Client separately from starting it. Verify the returned or recovered container's full ID, invocation token, labels, and actual pod membership before starting it. Podman may temporarily attach an unstarted container to a replacement pod during creation. If membership differs from the verified project pod, report the mismatch and leave the Client unstarted. Attempt bounded exact-ID cleanup only if APC can verify that the container belongs to the invocation.
 - Retry with the next Client name only after Podman positively identifies a name conflict. Prefer a structured conflict result when available. When using the tested CLI diagnostic, require it to identify the attempted name and incumbent ID, then verify the incumbent. An exit code and an occupied-name check alone are insufficient.
-- When reconciling an unresolved launch from an earlier invocation, verify the invocation token, ownership, and exact container ID before acting. Report a verified running Client and leave it running. A definitively ended invocation can receive bounded exact-ID cleanup. Retain the launch record and report what is unknown if a backend request may still commit. Clear the record only after positive evidence resolves the launch.
-- Before creating a new Client, reconcile earlier unresolved launches under the lifecycle lock. Retain any record that remains uncertain. A later Client invocation can proceed using a fresh token and record. Whole-pod operations remain blocked while a Client launch for the project is unresolved.
+- When reconciling an unresolved launch from an earlier invocation, verify the invocation token, labels, and exact container ID before acting. Report a verified running Client and leave it running. A definitively ended invocation can receive bounded exact-ID cleanup. Retain the launch record and report what is unknown if a backend request may still commit. Clear the record only after positive evidence resolves the launch.
+- Before creating a new Client, reconcile earlier unresolved launches under the lifecycle lock. Retain any record that remains uncertain. A later Client invocation can proceed using a fresh token and record. Whole-pod removal preserves any unresolved record for later reconciliation.
 - Reuse the verified engine-local mutation route for attached Client startup and cleanup. Use the anchored full-ID filter with local Podman on Linux or through verified machine SSH for Podman Machine. Establish the launch outcome by inspecting the exact ID. An empty successful attached-start result does not establish that the selector matched. Verify piped streams, terminal attachment, signal and exit-status propagation, and independent cleanup through APC's command entry point.
 - Select the container name using the [name and conflict rules](#pod-and-container-names) and carry the verified ID of the created container through execution and cleanup. Hold the lifecycle lock until the Client is known to be running or launch has ended, including a verified immediate exit. Container creation alone does not establish that launch finished.
 - On execution or launch failure, normal exit, or cancellation after creation, attempt bounded cleanup using only the verified container ID. Give cleanup a separate timeout so execution cancellation does not prevent the attempt. Treat an already-absent verified ID as complete. If creation's outcome is uncertain and the ID cannot be established, report that a container may be left behind. A name match alone never authorizes cleanup.
 - Preserve a Client's nonzero exit status if cleanup also fails and report the cleanup error separately on stderr. If the Client exits successfully and cleanup fails, report the error and return a nonzero status.
 
-APC stores pending launches in `~/.apc-lifecycle/<project-id>-client-launches.json`.
-Client commands and whole-pod restart and removal use this file under the
-project's lifecycle lock. Atomic publication lets project copies run by
+APC stores pending launches in `~/.apc/<pod.name>/client-launches.json`.
+Client commands and whole-pod restart use this file under the lifecycle lock. Atomic publication lets project copies run by
 the same OS account on the same host see the same pending launches. The
 entry key is the random `apc.invocation` label. Each entry records the
 selected store fingerprint, expected pod ID, generated container name,
@@ -388,12 +356,8 @@ has yet to commit. An entry with an ID can represent a start that has yet to
 commit. A successful empty token lookup leaves the first case unresolved.
 The same full ID being absent resolves the second case.
 
-APC merges legacy `recovery.client_launches` records from the current project
-snapshot. It publishes the merged shared file before clearing the legacy
-entry, so a retry can merge identical records after an interruption.
-Malformed records and conflicting copies of an invocation block Client
-launch and whole-pod mutation. Project identity and directory-specific
-ownership and recovery records stay in `.apc/state.json`.
+Records for a different Podman store remain available for invocations in that
+store. APC leaves legacy launch records for manual cleanup.
 
 The infra container's membership and running state establish that the pod
 can host a Client. Podman can change the aggregate pod status as a Client is
@@ -415,10 +379,10 @@ the attached CLI can exit while the Client remains running.
 
 ## Safety
 
-- Be conservative with user workloads. Never remove unknown resources or resources the user did not explicitly request to remove.
+- Be conservative with user workloads. For whole-pod removal, the selected pod and its members are the requested resources.
 - Lifecycle commands act without confirmation. Remove only the pod or service containers explicitly selected by the user; never remove named volumes or unrelated resources.
 - Do not expose host sockets, privileged containers, or host filesystem writes by default.
-- Warn before overwriting configured download outputs or owned certificate outputs, then continue without prompting, including in noninteractive use. Fail if path safety, recovery, or required certificate ownership cannot be established.
+- Warn before overwriting configured download outputs or configured certificate outputs, then continue without prompting, including in noninteractive use. Fail if path safety or recovery cannot be established.
 - The dashboard is read-only; lifecycle operations are performed through the CLI commands.
 
 ## TUI
@@ -426,7 +390,7 @@ the attached CLI can exit while the Client remains running.
 - The Service view shows the configured pod and all configured Services in name
   order. Confirmed absence appears as `missing`. The detail view shows the
   original verified container inspection as scrollable JSON.
-- The shared service layer uses the same pod ownership and Service membership
+- The shared service layer uses the same pod selection and Service membership
   checks as `apc inspect`. The Images view shows local availability for each
   unique Service or Client image. The Ports view shows each configured Service
   or Client mapping and the published bindings reported by the verified pod,
@@ -494,13 +458,13 @@ and [Lip Gloss release notes](https://github.com/charmbracelet/lipgloss/releases
 - Use Go `testing`; table-driven tests for validation, parsing, discovery, formatting, and CLI flags.
 - Keep unit tests fast and hermetic: no network, Docker, root, or Podman daemon requirement. Cover invalid TOML, duplicate config files, missing Podman, failed downloads, certificate failures, and malformed Podman output.
 - Exercise the configuration loader through its loading entry point with temporary project directories. Cover multiple discovery candidates, explicit symlink resolution, collisions with the selected source, and preservation of relative paths and explicit empty fields in the export. Verify that validation and export failures preserve a previous export, the last successful concurrent publication leaves complete JSON, and invalid environment entries are reported without echoing their values. At the Cobra adapter, verify reserved-name rejection, built-in help fallback, failure before execution for config-dependent commands, and version output that bypasses configuration and state.
-- Exercise the project state module with temporary project directories and competing processes. Verify one project ID after concurrent initialization, preservation of earlier updates by later writers, complete snapshots for read-only callers, and unchanged bytes for malformed or unsupported state. Interrupt a write before and after publication and verify that the last published recovery records remain available. Cover cancellation and timeout while waiting, lock availability after owner exit, and contention through alternate paths to the same state file.
+- Exercise the project state module with temporary project directories and competing processes. Verify one snapshot ID after concurrent initialization, preservation of earlier updates by later writers, complete snapshots for read-only callers, and unchanged bytes for malformed or unsupported state. Interrupt a write before and after publication and verify that the last published recovery records remain available. Cover cancellation and timeout while waiting, lock availability after owner exit, and contention through alternate paths to the same state file.
 - Exercise the project pod lifecycle module with a fake Podman adapter. Verify that a conflict or drift on the last selected service, or a required bind mount still missing after downloads finish, leaves all selected service states unchanged. Verify that a later mutation failure preserves completed work and reports per-service results. Cover concurrent `start` and `remove` for the same project, a client launching during whole-pod removal, and a replacement container taking a verified container's name.
 - Exercise the Client invocation through the custom command module with a fake Podman adapter. Cover refusal before image fetch if the pod is absent, stopped, or unverified, and refusal before creation if the verified pod stops, is replaced, or a required bind mount is missing. Cover confirmed name conflicts, uncertain creation outcomes, immediate exit and lock release, bounded cleanup on cancellation, name reuse, and exit status when cleanup fails.
 - Exercise the download module with temporary project directories and local archive fixtures. Cover extracting an existing archive, reusing an existing destination when its archive is missing, refreshing pre-existing outputs, and recreating a missing destination. Simulate interruptions before and after archive and extraction publication, and verify that recovery preserves unexpected content and refuses paths that can no longer be verified.
 - Mark integration tests and skip when Podman is unavailable. Use small fixtures. Add tests for every behavior change; for bug fixes, first add a failing regression test.
 - README updates are required for user-visible command, flag, schema, or behavior changes. Add docs/examples for nontrivial workflows, especially OIDC and localhost. Document every config field and corresponding JSON representation.
-- Project templates and examples must ignore `.apc/`, `apc.json`, and project CA private keys. Never commit private keys in examples.
+- Project templates and examples must ignore `apc.lock`, `apc.state.json`, `apc.json`, and project CA private keys. Never commit private keys in examples.
 
 ## Open decisions
 
@@ -513,8 +477,7 @@ and [Lip Gloss release notes](https://github.com/charmbracelet/lipgloss/releases
   and CLI tests. Check terminal behavior and cancellation on both platforms.
 - Verify the cross-platform mechanisms for configuration file alias detection and atomic JSON publication. See the [config filesystem probe results](experiments/config-filesystem.md#observations) and [remaining gaps](experiments/config-filesystem.md#remaining-gaps), including Windows replacement and behavior on shared volumes.
 - Run the [project state filesystem follow-up](experiments/config-filesystem.md#open-decisions-for-project-state) on native Windows NTFS and the actual Podman machine shares in both directions. Until a share passes, keep all APC state writers on one side of the host and guest boundary. The tested Linux QEMU VirtioFS setup and macOS `applehv` home share both allowed each side to acquire the lock while the other held it.
-- Resource ownership: define detailed container recognition checks.
-- Ownership and drift inspection: use the [rootless Linux capture](experiments/podman-inspect.md) as evidence for ownership fields and observed equivalences. Verify both modes of `apc inspect` against live current Podman releases and native macOS and Windows Podman machines. Include Service membership fields and exit statuses that distinguish missing containers from backend errors. Resolve the [verification gaps](experiments/podman-inspect.md#remaining-gaps) for original image references, command defaults, environment provenance, mount paths and options, and port forms.
+- Service selection and drift inspection: use the [rootless Linux capture](experiments/podman-inspect.md) as evidence for ownership fields and observed equivalences. Verify both modes of `apc inspect` against live current Podman releases and native macOS and Windows Podman machines. Include Service membership fields and exit statuses that distinguish missing containers from backend errors. Resolve the [verification gaps](experiments/podman-inspect.md#remaining-gaps) for original image references, command defaults, environment provenance, mount paths and options, and port forms.
 - Verify Service log following against a running workload on Linux and verify snapshots, following, output streams, terminal color, and cancellation on native Windows Podman machines. The [native macOS follow-up](experiments/two-service-localhost.md#observed-runs) verified snapshots with separate redirected streams, terminal color, live following, and SIGINT. On rootless Linux Podman 4.3.1, two verified containers with seeded k8s-file logs passed snapshot and terminal-color checks. The local sandbox blocked starting those workloads. Determine whether Podman offers an exact-ID log selector across supported backends so a container named after a vanished ID cannot take over a positional log lookup. See the [positional ID lookup results](experiments/podman-mutations.md#verified-ids-and-name-reuse).
 - Verify aligned Service log prefixes and per-Service colors on native macOS and Windows terminals with stdout and stderr redirected independently.
 - Verify lifecycle lock contention and release, Service startup inspection,

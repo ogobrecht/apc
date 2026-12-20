@@ -2,6 +2,7 @@ package service
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,7 +16,6 @@ import (
 
 	"github.com/ogobrecht/apc/internal/config"
 	"github.com/ogobrecht/apc/internal/podman"
-	"github.com/ogobrecht/apc/internal/projectstate"
 )
 
 func TestStartValidatesAllNamesBeforeBackendAccess(t *testing.T) {
@@ -31,8 +31,10 @@ func TestStartPreflightBlocksPreparation(t *testing.T) {
 		name, diagnostic string
 		change           func(*config.Project, *startBackend)
 	}{
-		{"ownership", "ownership conflict", func(_ *config.Project, backend *startBackend) {
-			delete(backend.containers["project-b"].Config.Labels, "apc.project_id")
+		{"membership", "is not a member", func(_ *config.Project, backend *startBackend) {
+			container := backend.containers["project-b"]
+			container.PodID = "elsewhere"
+			backend.containers["project-b"] = container
 		}},
 		{"running drift", "service environment differs", func(project *config.Project, backend *startBackend) {
 			container := backend.containers["project-b"]
@@ -42,21 +44,14 @@ func TestStartPreflightBlocksPreparation(t *testing.T) {
 			backend.containers["project-b"] = container
 			project.Services["b"] = config.Container{Image: "image:b", Environment: []string{"PASSWORD=private-value"}}
 		}},
-		{"unverifiable command", "could not verify service command", func(_ *config.Project, backend *startBackend) {
-			container := backend.containers["project-b"]
-			settings, _ := container.StartSettings()
-			settings.Config.Command = []byte(`"not an argument array"`)
-			container.JSON = settingsJSON(settings)
-			backend.containers["project-b"] = container
-		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			project, backend, id := startProjectFixture(t)
+			project, backend := startProjectFixture(t)
 			backend.addContainer("a", "created", project.Services["a"])
 			backend.addContainer("b", "created", project.Services["b"])
 			test.change(project, backend)
 			results := selectedStartResults("a", "b")
-			err := startWithLock(t.Context(), backend, project, id, nil, results, StartOptions{})
+			err := startWithLock(t.Context(), backend, project, results, StartOptions{})
 			if err == nil || !strings.Contains(err.Error(), test.diagnostic) || strings.Contains(err.Error(), "private-value") {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -71,15 +66,33 @@ func TestStartPreflightBlocksPreparation(t *testing.T) {
 	}
 }
 
+func TestStartWarnsWhenConfigurationCannotBeVerified(t *testing.T) {
+	project, backend := startProjectFixture(t)
+	backend.addContainer("a", "created", project.Services["a"])
+	container := backend.containers["project-a"]
+	container.Config.Labels = nil
+	settings, _ := container.StartSettings()
+	settings.Config.Command = []byte(`"not an argument array"`)
+	container.JSON = settingsJSON(settings)
+	backend.containers["project-a"] = container
+
+	var stderr bytes.Buffer
+	results := selectedStartResults("a")
+	err := startWithLock(t.Context(), backend, project, results, StartOptions{Stderr: &stderr})
+	if err != nil || results[0].Status != "started" || !strings.Contains(stderr.String(), "could not verify service command") {
+		t.Fatalf("start = %v, results = %+v, stderr = %q", err, results, stderr.String())
+	}
+}
+
 func TestStartKeepsEarlierMutationsOnFailure(t *testing.T) {
-	project, backend, id := startProjectFixture(t)
+	project, backend := startProjectFixture(t)
 	backend.addContainer("a", "created", project.Services["a"])
 	backend.addContainer("b", "exited", project.Services["b"])
 	backend.addContainer("c", "running", project.Services["c"])
 	backend.failID = backend.containers["project-b"].ID
 	results := selectedStartResults("a", "b", "c")
 
-	err := startWithLock(t.Context(), backend, project, id, nil, results, StartOptions{})
+	err := startWithLock(t.Context(), backend, project, results, StartOptions{})
 	if err == nil || !strings.Contains(err.Error(), "service \"b\"") {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -97,7 +110,7 @@ func TestStartKeepsEarlierMutationsOnFailure(t *testing.T) {
 }
 
 func TestStartReusesArchiveBeforeCheckingBindSources(t *testing.T) {
-	project, backend, id := startProjectFixture(t)
+	project, backend := startProjectFixture(t)
 	archive := filepath.Join(project.Directory, "existing.zip")
 	file, err := os.Create(archive)
 	if err != nil {
@@ -122,7 +135,7 @@ func TestStartReusesArchiveBeforeCheckingBindSources(t *testing.T) {
 	project.Services["b"] = config.Container{Image: "image:b", Volumes: []string{filepath.Join(destination, "missing") + ":/missing"}}
 	backend.missingImage = "image:a"
 	results := selectedStartResults("a", "b")
-	err = startWithLock(t.Context(), backend, project, id, nil, results, StartOptions{})
+	err = startWithLock(t.Context(), backend, project, results, StartOptions{})
 	if err == nil || !strings.Contains(err.Error(), "host bind source for volumes[0]") || strings.Contains(err.Error(), destination) {
 		t.Fatalf("unexpected bind error: %v", err)
 	}
@@ -139,6 +152,32 @@ func TestStartReusesArchiveBeforeCheckingBindSources(t *testing.T) {
 	}
 }
 
+func TestStartPreparesCertificatesBeforeBindChecks(t *testing.T) {
+	project, backend := startProjectFixture(t)
+	cert := filepath.Join(project.Directory, "certificates", "leaf-a.crt")
+	key := filepath.Join(project.Directory, "certificates", "leaf-a.key")
+	project.Certificates = map[string]config.Certificate{"a": {CertPath: &cert, KeyPath: &key}}
+	service := project.Services["a"]
+	service.Volumes = []string{cert + ":/tls/cert.crt:ro", key + ":/tls/key.key:ro"}
+	project.Services["a"] = service
+	backend.addContainer("a", "created", service)
+	container := backend.containers["project-a"]
+	// Simulate an existing member whose manually issued create arguments
+	// are unavailable. Configured bind sources still need to exist.
+	container.JSON = []byte(`{"State":{"Status":"created"}}`)
+	backend.containers["project-a"] = container
+
+	results := selectedStartResults("a")
+	if err := startWithLock(t.Context(), backend, project, results, StartOptions{}); err != nil || results[0].Status != "started" {
+		t.Fatalf("start with configured certificates: %v, results %+v", err, results)
+	}
+	for _, path := range []string{cert, key} {
+		if _, err := os.Stat(path); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
 func selectedStartResults(names ...string) []StartResult {
 	var results []StartResult
 	for _, name := range names {
@@ -147,7 +186,7 @@ func selectedStartResults(names ...string) []StartResult {
 	return results
 }
 
-func startProjectFixture(t *testing.T) (*config.Project, *startBackend, string) {
+func startProjectFixture(t *testing.T) (*config.Project, *startBackend) {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -160,21 +199,13 @@ func startProjectFixture(t *testing.T) (*config.Project, *startBackend, string) 
 			"a": {Image: "image:a"}, "b": {Image: "image:b"}, "c": {Image: "image:c"},
 		},
 	}
-	var id string
-	if err := projectstate.WithLock(t.Context(), project.Directory, func(lock *projectstate.Locked) error {
-		snapshot, err := lock.Initialize()
-		id = snapshot.ID
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
 	backend := &startBackend{containers: make(map[string]podman.ContainerInspection)}
 	backend.pod = podman.PodInspection{
-		Name: project.Pod.Name, ID: "pod", Labels: podLabels(project, id),
+		Name: project.Pod.Name, ID: "pod", Labels: podLabels(project),
 		InfraContainerID: "infra", Containers: []podman.PodContainer{{ID: "infra"}},
 		JSON: []byte(`{"InfraConfig":{"PortBindings":{}}}`),
 	}
-	return project, backend, id
+	return project, backend
 }
 
 type startBackend struct {
@@ -192,7 +223,7 @@ func (b *startBackend) addContainer(name, status string, service config.Containe
 	settings := podman.StartSettings{ImageName: service.Image}
 	settings.State.Status = status
 	container.Config.Labels = map[string]string{
-		"managed_by": "apc", "apc.project_id": b.pod.Labels["apc.project_id"], "apc.role": "service", "apc.name": name,
+		"managed_by": "apc", "apc.role": "service", "apc.name": name,
 	}
 	settings.Config.CreateCommand = []string{"podman", "create", "--", service.Image}
 	settings.Config.Command = []byte(`["image-default"]`)

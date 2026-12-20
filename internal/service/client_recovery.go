@@ -27,30 +27,23 @@ type clientLaunch struct {
 	ID      string `json:"id,omitempty"`
 }
 
-// updateClientLaunches merges validated legacy records before applying an
-// optional update. A conflict leaves both published files intact.
+// updateClientLaunches validates the published records and applies an optional update.
 func updateClientLaunches(ctx context.Context, lifecycle projectstate.Lifecycle, token string, change *clientLaunch) (map[string]clientLaunch, error) {
 	launches := make(map[string]clientLaunch)
-	err := lifecycle.UpdateClientLaunches(ctx, func(shared, legacy map[string]json.RawMessage) ([]byte, error) {
-		for _, records := range []map[string]json.RawMessage{shared, legacy} {
-			for key, raw := range records {
-				var launch clientLaunch
-				if err := json.Unmarshal(raw, &launch); err != nil || !validClientLaunch(key, launch) {
-					return nil, errors.New("invalid pending Client launch record")
-				}
-				if previous, exists := launches[key]; exists && previous != launch {
-					return nil, fmt.Errorf("conflicting pending Client launch record %s", key)
-				}
-				launches[key] = launch
+	err := lifecycle.UpdateClientLaunches(ctx, func(records map[string]json.RawMessage) ([]byte, error) {
+		for key, raw := range records {
+			var launch clientLaunch
+			if err := json.Unmarshal(raw, &launch); err != nil || !validClientLaunch(key, launch) {
+				return nil, errors.New("invalid pending Client launch record")
 			}
+			launches[key] = launch
 		}
-		if token == "" {
-			if len(legacy) == 0 {
-				return nil, nil
-			}
-		} else if change == nil {
+		switch {
+		case token == "":
+			return nil, nil
+		case change == nil:
 			delete(launches, token)
-		} else {
+		default:
 			launches[token] = *change
 		}
 		return json.Marshal(launches)
@@ -65,10 +58,9 @@ func validClientLaunch(token string, launch clientLaunch) bool {
 		launch.Name != "" && launch.Client != "" && (launch.ID == "" || podman.IsFullID(launch.ID))
 }
 
-func clientLabels(projectID, client, token string) map[string]string {
+func clientLabels(client, token string) map[string]string {
 	return map[string]string{
 		"managed_by":                 "apc",
-		"apc.project_id":             projectID,
 		"apc.role":                   "client",
 		"apc.name":                   client,
 		podman.ClientInvocationLabel: token,
@@ -76,7 +68,7 @@ func clientLabels(projectID, client, token string) map[string]string {
 }
 
 // inspectClient returns a verified target even if launch state cannot be read.
-func inspectClient(ctx context.Context, adapter ClientExecutor, projectID, token string, launch clientLaunch, id string) (podman.ContainerInspection, podman.ClientState, error) {
+func inspectClient(ctx context.Context, adapter ClientExecutor, token string, launch clientLaunch, id string) (podman.ContainerInspection, podman.ClientState, error) {
 	target, err := adapter.InspectExactContainer(ctx, id)
 	if err != nil {
 		return podman.ContainerInspection{}, podman.ClientState{}, err
@@ -84,9 +76,9 @@ func inspectClient(ctx context.Context, adapter ClientExecutor, projectID, token
 	if target.ID != id || !podman.IsFullID(target.ID) || !podman.IsFullID(target.PodID) || target.Name != launch.Name {
 		return podman.ContainerInspection{}, podman.ClientState{}, errors.New("could not verify Client invocation identity")
 	}
-	for key, expected := range clientLabels(projectID, launch.Client, token) {
+	for key, expected := range clientLabels(launch.Client, token) {
 		if target.Config.Labels[key] != expected {
-			return podman.ContainerInspection{}, podman.ClientState{}, errors.New("could not verify Client invocation ownership")
+			return podman.ContainerInspection{}, podman.ClientState{}, errors.New("could not verify Client invocation labels")
 		}
 	}
 	state, err := target.ClientState()
@@ -100,11 +92,14 @@ func reconcileClientLaunches(ctx context.Context, adapter ClientExecutor, backen
 	}
 	for _, token := range slices.Sorted(maps.Keys(launches)) {
 		launch := launches[token]
+		if launch.Backend != backend {
+			continue
+		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		check, cancel := context.WithTimeout(ctx, clientRecoveryTimeout)
-		running, err := reconcileClientLaunch(check, adapter, lifecycle.ID, backend, token, launch)
+		running, err := reconcileClientLaunch(check, adapter, backend, token, launch)
 		cancel()
 		if err != nil {
 			fmt.Fprintf(stderr, "Client launch %q (%s) remains unresolved: %v\n", launch.Name, token, err)
@@ -120,7 +115,7 @@ func reconcileClientLaunches(ctx context.Context, adapter ClientExecutor, backen
 	return nil
 }
 
-func reconcileClientLaunch(ctx context.Context, adapter ClientExecutor, projectID, backend, token string, launch clientLaunch) (bool, error) {
+func reconcileClientLaunch(ctx context.Context, adapter ClientExecutor, backend, token string, launch clientLaunch) (bool, error) {
 	if backend != launch.Backend {
 		return false, errors.New("the selected Podman store has changed")
 	}
@@ -135,7 +130,7 @@ func reconcileClientLaunch(ctx context.Context, adapter ClientExecutor, projectI
 			return false, err
 		}
 	}
-	target, state, err := inspectClient(ctx, adapter, projectID, token, launch, id)
+	target, state, err := inspectClient(ctx, adapter, token, launch, id)
 	if errors.Is(err, podman.ErrContainerMissing) && launch.ID != "" {
 		// A pending start cannot recreate a vanished container ID.
 		return false, nil

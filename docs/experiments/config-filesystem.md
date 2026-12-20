@@ -44,6 +44,9 @@ All five runs passed on each combination below with Go 1.27.4. On all three file
 
 ## Project state filesystem verification
 
+The commands test the current project state layout. Recorded sample paths using
+`.apc/state.json` or `.apc/state.lock` refer to the earlier pre-release layout.
+
 The [project state tests](../../internal/projectstate/process_test.go) launch independent processes to initialize and update a single project through directory aliases. They exercise cancelled waits, caller deadlines, APC's default ten-second deadline, and interruption with a complete staged file both before and after replacement. The owner-exit tests kill the owner after the waiter encounters contention through an alternate path. The same waiter acquires the original lock file and publishes its ownership record, initializing missing state or preserving the existing identity, ownership, and pending recovery record. The default deadline test advances the waiting process's clock while a separate process holds the actual filesystem lock. The tests also keep a read handle open across replacement, check concurrent reads for complete snapshots, and verify that an earlier recovery record survives both interruption cases.
 
 The first-initialization interruption tests kill the writer on either side of the initial rename. Before publication, reads report missing state even with the staged file present, and retrying generates a fresh identity. After publication, the staged name is gone and the published bytes survive termination. A separate process adds an ownership record, and readers on both paths see the original ID and the new record.

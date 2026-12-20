@@ -3,7 +3,9 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/netip"
 	"path/filepath"
@@ -15,12 +17,27 @@ import (
 	"github.com/ogobrecht/apc/internal/podman"
 )
 
-func drift(setting string) error {
-	return fmt.Errorf("%s differs from the configuration; explicitly remove and recreate the resource", setting)
+type configurationDrift string
+
+func (d configurationDrift) Error() string {
+	return string(d) + " differs from the configuration; explicitly remove and recreate the resource"
 }
+
+func drift(setting string) error { return configurationDrift(setting) }
 
 func unverifiable(setting string) error {
 	return fmt.Errorf("could not verify %s from Podman inspection", setting)
+}
+
+func reportUnverified(stderr io.Writer, target string, err error) error {
+	var mismatch configurationDrift
+	if errors.As(err, &mismatch) {
+		return fmt.Errorf("%s: %w", target, err)
+	}
+	if stderr != nil {
+		fmt.Fprintf(stderr, "Warning: %s: %v\n", target, err)
+	}
+	return nil
 }
 
 type publishKey struct {
@@ -152,25 +169,30 @@ func verifyServiceSettings(ctx context.Context, adapter imageCommandInspector, c
 		return drift("service image reference")
 	}
 
+	return errors.Join(
+		verifyServiceCommand(ctx, adapter, container, recorded.Command, desired.Command),
+		verifyEnvironment(container.Config.Environment, recorded.Environment, desired.Environment),
+		verifyMounts(container.Mounts, recorded.Volumes, desired.Volumes),
+	)
+}
+
+func verifyServiceCommand(ctx context.Context, adapter imageCommandInspector, container podman.StartSettings, recorded, desired []string) error {
 	var actual []string
 	if err := json.Unmarshal(container.Config.Command, &actual); err != nil {
 		return unverifiable("service command")
 	}
-	expected := desired.Command
-	if len(expected) == 0 && len(recorded.Command) != 0 {
+	expected := desired
+	if len(expected) == 0 && len(recorded) != 0 {
 		var err error
 		expected, err = adapter.ImageCommand(ctx, container.ImageID)
 		if err != nil {
 			return unverifiable("service command with the original image default")
 		}
 	}
-	if (len(desired.Command) != 0 || len(recorded.Command) != 0) && !slices.Equal(actual, expected) {
+	if (len(desired) != 0 || len(recorded) != 0) && !slices.Equal(actual, expected) {
 		return drift("service command")
 	}
-	if err := verifyEnvironment(container.Config.Environment, recorded.Environment, desired.Environment); err != nil {
-		return err
-	}
-	return verifyMounts(container.Mounts, recorded.Volumes, desired.Volumes)
+	return nil
 }
 
 func literalEnvironment(entries []string) (map[string]string, bool) {

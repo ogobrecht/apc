@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/ogobrecht/apc/internal/cli"
-	"github.com/ogobrecht/apc/internal/projectstate"
 )
 
 func TestClientCustomCommand(t *testing.T) {
@@ -26,7 +25,7 @@ func TestClientCustomCommand(t *testing.T) {
 	}{
 		{scenario: "missing pod", diagnostic: "is missing", code: 1},
 		{scenario: "stopped", diagnostic: "project pod is not running", code: 1},
-		{scenario: "unowned", diagnostic: "ownership conflict", code: 1},
+		{scenario: "unowned", diagnostic: "managed_by=apc label", code: 1},
 		{scenario: "bind missing", diagnostic: "host bind source", code: 1},
 		{scenario: "pod stopped before create", diagnostic: "project pod is not running", code: 1},
 		{scenario: "pod replaced before create", diagnostic: "project pod changed", code: 1},
@@ -71,7 +70,7 @@ func TestClientCustomCommand(t *testing.T) {
 			if tt.creates == 0 && tt.scenario != "bind missing" && !strings.Contains(tt.scenario, "before create") && strings.Contains(calls, "image\n") {
 				t.Errorf("backend checked image before verifying the pod:\n%s", calls)
 			}
-			if pending := clientLaunchRecords(t, dir); (pending != "") != tt.pending {
+			if pending := clientLaunchRecords(t); (pending != "") != tt.pending {
 				t.Errorf("pending records = %s, expected pending = %t", pending, tt.pending)
 			}
 		})
@@ -84,7 +83,7 @@ func TestClientCustomCommandRecoversDelayedCreate(t *testing.T) {
 	if code != 1 || !strings.Contains(stderr, "context canceled") || !strings.Contains(stderr, "remains unresolved") {
 		t.Fatalf("canceled create exit = %d, stderr = %q", code, stderr)
 	}
-	first := clientLaunchRecords(t, dir)
+	first := clientLaunchRecords(t)
 	if first == "" {
 		t.Fatal("canceled create lost the pending launch")
 	}
@@ -93,14 +92,14 @@ func TestClientCustomCommandRecoversDelayedCreate(t *testing.T) {
 	if code != 37 || !strings.Contains(stderr, "create may still commit") {
 		t.Fatalf("next invocation exit = %d, stderr = %q", code, stderr)
 	}
-	if got := clientLaunchRecords(t, dir); got != first {
+	if got := clientLaunchRecords(t); got != first {
 		t.Fatalf("original launch record changed from %s to %s", first, got)
 	}
 	if err := os.Rename(filepath.Join(dir, "late"), filepath.Join(dir, "container")); err != nil {
 		t.Fatal(err)
 	}
 	code, _, stderr = runFixtureClient(t, t.Context(), dir)
-	if code != 37 || clientLaunchRecords(t, dir) != "" {
+	if code != 37 || clientLaunchRecords(t) != "" {
 		t.Fatalf("recovered invocation exit = %d, stderr = %q", code, stderr)
 	}
 	if got := strings.Count(readClientFixture(t, dir, "calls"), "rm\n"); got != 3 {
@@ -111,7 +110,7 @@ func TestClientCustomCommandRecoversDelayedCreate(t *testing.T) {
 func TestClientCustomCommandPreservesEarlierRunningInvocation(t *testing.T) {
 	dir := setupClientProject(t, "uncertain start")
 	code, _, stderr := runFixtureClient(t, cancelClientAtMarker(t, dir), dir)
-	if code != 1 || clientLaunchRecords(t, dir) == "" || !strings.Contains(stderr, "clean up Client") {
+	if code != 1 || clientLaunchRecords(t) == "" || !strings.Contains(stderr, "clean up Client") {
 		t.Fatalf("uncertain startup exit = %d, stderr = %q", code, stderr)
 	}
 	// The outstanding start commits after APC has canceled attachment.
@@ -120,7 +119,7 @@ func TestClientCustomCommandPreservesEarlierRunningInvocation(t *testing.T) {
 	}
 	t.Setenv("APC_CLIENT_SCENARIO", "success")
 	code, _, stderr = runFixtureClient(t, t.Context(), dir)
-	if code != 37 || !strings.Contains(stderr, "leaving it running") || clientLaunchRecords(t, dir) != "" {
+	if code != 37 || !strings.Contains(stderr, "leaving it running") || clientLaunchRecords(t) != "" {
 		t.Fatalf("next invocation exit = %d, stderr = %q", code, stderr)
 	}
 	if state := readClientFixture(t, dir, "container/state"); state != "running" {
@@ -130,24 +129,21 @@ func TestClientCustomCommandPreservesEarlierRunningInvocation(t *testing.T) {
 
 func setupClientProject(t *testing.T, scenario string) string {
 	t.Helper()
-	if runtime.GOOS != "linux" {
-		t.Skip("exercises the Linux Podman subprocess path")
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("requires a shell fixture and Unix process groups")
 	}
 	dir := setupLogsProject(t, nil, "")
-	var identity [16]byte
-	rand.Read(identity[:])
-	owner := fmt.Sprintf("%x", identity)
-	writeLifecycleFixture(t, dir, ".apc/state.json", fmt.Sprintf(`{"version":1,"project_id":%q}`, owner))
-	launchFile := clientLaunchFile(t, owner)
-	t.Setenv("APC_CLIENT_OWNER", owner)
+	podName := "apc-client-test-" + strings.ToLower(rand.Text())
+	launchFile := clientLaunchFile(t, podName)
+	t.Setenv("APC_CLIENT_POD_NAME", podName)
 	t.Setenv("APC_CLIENT_LAUNCH_FILE", launchFile)
-	for _, path := range []string{launchFile, filepath.Join(filepath.Dir(launchFile), owner+".lock")} {
-		t.Cleanup(func() {
+	t.Cleanup(func() {
+		for _, path := range []string{launchFile, filepath.Join(filepath.Dir(launchFile), "pod.lock"), filepath.Dir(launchFile)} {
 			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 				t.Error(err)
 			}
-		})
-	}
+		}
+	})
 	path := os.Getenv("PATH")
 	t.Setenv("PATH", path+string(os.PathListSeparator)+"/usr/bin"+string(os.PathListSeparator)+"/bin")
 	t.Setenv("APC_CLIENT_SCENARIO", scenario)
@@ -171,10 +167,10 @@ command = ['fixed value']
 	if scenario == "bind missing" {
 		volume = "volumes = ['./missing:/mount']"
 	}
-	if err := os.WriteFile(filepath.Join(dir, "project.toml"), []byte(fmt.Sprintf(project, volume)), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "project.toml"), []byte(strings.ReplaceAll(fmt.Sprintf(project, volume), "log-fixture", podName)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "podman"), []byte(clientPodmanFixture), 0o700); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "podman"), []byte(strings.ReplaceAll(clientPodmanFixture, "log-fixture", podName)), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	return dir
@@ -221,16 +217,9 @@ func cancelClientAtMarker(t *testing.T, dir string) context.Context {
 	return ctx
 }
 
-func clientLaunchRecords(t *testing.T, dir string) string {
+func clientLaunchRecords(t *testing.T) string {
 	t.Helper()
-	snapshot, err := projectstate.Read(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(snapshot.Recovery["client_launches"]) != 0 {
-		t.Fatal("Client command left legacy launch records in the local snapshot")
-	}
-	data, err := os.ReadFile(clientLaunchFile(t, snapshot.ID))
+	data, err := os.ReadFile(os.Getenv("APC_CLIENT_LAUNCH_FILE"))
 	if os.IsNotExist(err) || strings.TrimSpace(string(data)) == "{}" {
 		return ""
 	}
@@ -240,13 +229,13 @@ func clientLaunchRecords(t *testing.T, dir string) string {
 	return string(data)
 }
 
-func clientLaunchFile(t *testing.T, owner string) string {
+func clientLaunchFile(t *testing.T, podName string) string {
 	t.Helper()
 	account, err := user.Current()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return filepath.Join(account.HomeDir, ".apc-lifecycle", owner+"-client-launches.json")
+	return filepath.Join(account.HomeDir, ".apc", podName, "client-launches.json")
 }
 
 func readClientFixture(t *testing.T, dir, name string) string {
@@ -266,7 +255,7 @@ pod=$APC_CLIENT_POD
 infra=$APC_CLIENT_INFRA
 cid=$APC_CLIENT_ID
 second=$APC_CLIENT_SECOND
-owner=$APC_CLIENT_OWNER
+managed_by=apc
 service_id=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
 base=log-fixture-tool
 note() { printf '%s\n' "$1" >> calls; }
@@ -282,8 +271,8 @@ inspect() {
         'cleanup fails after zero') status=0 ;;
         'workload exits 125') status=125 ;;
     esac
-    printf '{"Id":"%s","Name":"%s","Pod":"%s","Config":{"Labels":{"managed_by":"apc","apc.project_id":"%s","apc.role":"client","apc.name":"tool","apc.invocation":"%s"}},"State":{"Status":"%s","StartedAt":"%s","FinishedAt":"%s","ExitCode":%s}}\n' \
-        "$(cat "$d/id")" "$(cat "$d/name")" "$(cat "$d/pod")" "$owner" "$(cat "$d/token")" "$state" "$started" "$finished" "$status"
+    printf '{"Id":"%s","Name":"%s","Pod":"%s","Config":{"Labels":{"managed_by":"apc","apc.role":"client","apc.name":"tool","apc.invocation":"%s"}},"State":{"Status":"%s","StartedAt":"%s","FinishedAt":"%s","ExitCode":%s}}\n' \
+        "$(cat "$d/id")" "$(cat "$d/name")" "$(cat "$d/pod")" "$(cat "$d/token")" "$state" "$started" "$finished" "$status"
 }
 find_by() {
     field=$1
@@ -320,10 +309,10 @@ case "$*" in
             state=exited
         fi
         if [ "$scenario" = 'pod replaced before create' ] && [ -e checked-image ]; then pod=$second; fi
-        [ "$scenario" != unowned ] || owner=invalid
+        [ "$scenario" != unowned ] || managed_by=manual
         [ ! -f infra/state ] || state=$(cat infra/state)
         if [ "$scenario" = missing-infra ]; then infra=$second; fi
-        printf '{"Id":"%s","Name":"log-fixture","InfraContainerID":"%s","Labels":{"managed_by":"apc","apc.project_id":"%s"},"Containers":[{"Id":"%s","State":"%s"}' "$pod" "$infra" "$owner" "$infra" "$state"
+        printf '{"Id":"%s","Name":"log-fixture","InfraContainerID":"%s","Labels":{"managed_by":"%s"},"Containers":[{"Id":"%s","State":"%s"}' "$pod" "$infra" "$managed_by" "$infra" "$state"
         for d in container next service; do
             [ ! -f "$d/id" ] || printf ',{"Id":"%s"}' "$(cat "$d/id")"
         done
@@ -372,7 +361,7 @@ case "$1:$2" in
                 service)
                     role=service
                     if [ "$scenario" = unknown-member ]; then role=alien; fi
-                    printf '{"Id":"%s","Name":"log-fixture-legacy","Pod":"%s","Config":{"Labels":{"managed_by":"apc","apc.project_id":"%s","apc.role":"%s","apc.name":"legacy"}},"State":{"Status":"%s"}}\n' "$service_id" "$pod" "$owner" "$role" "$(cat service/state)" ;;
+                    printf '{"Id":"%s","Name":"log-fixture-legacy","Pod":"%s","Config":{"Labels":{"managed_by":"apc","apc.role":"%s","apc.name":"legacy"}},"State":{"Status":"%s"}}\n' "$service_id" "$pod" "$role" "$(cat service/state)" ;;
                 *) inspect "$d" ;;
             esac
         fi

@@ -39,7 +39,7 @@ type LifecycleResult struct {
 // StopResult reports the outcome for one selected Service.
 type StopResult = LifecycleResult
 
-// StopProject stops all or selected Services after checking project and container ownership.
+// StopProject stops all or selected Services after selecting containers in the project pod.
 func StopProject(ctx context.Context, adapter StopPodman, project *config.Project, selected []string, report func(StopResult)) error {
 	return mutateServices(ctx, adapter, project, selected, report, serviceMutation{
 		verb:          "stop",
@@ -101,8 +101,8 @@ func mutateServices(ctx context.Context, adapter ServiceInspector, project *conf
 		seen[name] = true
 		results = append(results, LifecycleResult{Name: name, Status: "skipped"})
 	}
-	err = projectstate.WithLifecycle(ctx, project.Directory, func(lifecycle projectstate.Lifecycle) error {
-		return mutateServicesWithLock(ctx, adapter, project, lifecycle.ID, results, mutation)
+	err = projectstate.WithLifecycle(ctx, project.Pod.Name, func(_ projectstate.Lifecycle) error {
+		return mutateServicesWithLock(ctx, adapter, project, results, mutation)
 	})
 	if report != nil {
 		for _, result := range results {
@@ -112,7 +112,7 @@ func mutateServices(ctx context.Context, adapter ServiceInspector, project *conf
 	return err
 }
 
-func mutateServicesWithLock(ctx context.Context, adapter ServiceInspector, project *config.Project, projectID string, results []LifecycleResult, mutation serviceMutation) error {
+func mutateServicesWithLock(ctx context.Context, adapter ServiceInspector, project *config.Project, results []LifecycleResult, mutation serviceMutation) error {
 	pod, err := verifyProjectPod(ctx, adapter, project)
 	missingPod := errors.Is(err, podman.ErrPodMissing)
 	switch {
@@ -130,8 +130,6 @@ func mutateServicesWithLock(ctx context.Context, adapter ServiceInspector, proje
 		return nil
 	case err != nil:
 		return err
-	case pod.projectID != projectID:
-		return fmt.Errorf("project identity changed before %s", mutation.verb)
 	case mutation.verb != "stop" && !podman.IsFullID(pod.inspection.ID):
 		return errors.New("could not verify full project pod ID")
 	}
@@ -139,13 +137,6 @@ func mutateServicesWithLock(ctx context.Context, adapter ServiceInspector, proje
 	targets, err := preflightServiceMutation(ctx, adapter, pod, results, mutation.verb)
 	if err != nil || len(targets) == 0 {
 		return err
-	}
-	current, err := projectstate.Read(project.Directory)
-	if err != nil {
-		return err
-	}
-	if current.ID != projectID {
-		return fmt.Errorf("project identity changed during %s", mutation.verb)
 	}
 
 	var failures []error

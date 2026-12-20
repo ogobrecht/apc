@@ -171,7 +171,11 @@ func ClientTerminal(stdin io.Reader, stdout io.Writer) bool {
 
 // AttachClient starts a verified invocation and returns its attachment result channel.
 func (cli CLI) AttachClient(ctx context.Context, target ContainerInspection, stdin io.Reader, stdout, stderr io.Writer) (<-chan error, error) {
-	args, err := cli.engineMutationArgs(ctx, target, "start", "--attach", "--interactive", "--sig-proxy=true")
+	token := target.Config.Labels[ClientInvocationLabel]
+	if !clientToken.MatchString(token) {
+		return nil, errors.New("attach Client: could not verify invocation token")
+	}
+	args, err := cli.engineMutationArgs(ctx, target, token, "start", "--attach", "--interactive", "--sig-proxy=true")
 	if err != nil {
 		return nil, err
 	}
@@ -234,8 +238,12 @@ func (cli CLI) RemoveClient(ctx context.Context, target ContainerInspection) err
 	if !IsFullID(target.ID) {
 		return errors.New("remove Client: could not verify container ID")
 	}
+	token := target.Config.Labels[ClientInvocationLabel]
+	if !clientToken.MatchString(token) {
+		return errors.New("remove Client: could not verify invocation token")
+	}
 	mutation, cancel := context.WithTimeout(ctx, 8*time.Second)
-	args, err := cli.engineMutationArgs(mutation, target, "rm", "--force", "--time", "1")
+	args, err := cli.engineMutationArgs(mutation, target, token, "rm", "--force", "--time", "1")
 	if err == nil {
 		_, err = cli.runMutation(mutation, "remove Client container", args...)
 	}
