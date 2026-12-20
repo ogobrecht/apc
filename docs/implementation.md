@@ -210,6 +210,7 @@ A rootless Linux smoke test with Podman 6.2.1 pulled a local OCI image and extra
 - Store project-managed CA material in the `certificates/` directory under the config directory, ignored by git. Name the root certificate `certificates/root-ca.crt` and its private key `certificates/root-ca.key`. The CA is for local development only, never production.
 - A certificate definition may set `cert_path` and `key_path` to choose the leaf certificate and private-key output paths. Resolve relative paths against the config directory. When omitted, use `certificates/leaf-<service>.crt` and `certificates/leaf-<service>.key` under the config directory. Path resolution and defaults apply at runtime; `apc.json` preserves only the configured values as written.
 - Use restrictive key permissions (for example `0600`); never log or commit private keys, and never copy keys into container images.
+- On macOS and Linux, `apc certs` and startup certificate preparation validate the existing project CA certificate and key as a pair. If the valid pair's key grants group or other permissions, set its mode to `0600` in place, report the change, and continue maintaining configured Service certificates with the same CA. If the mode change fails, report the key path and how to set its mode before retrying.
 - Regenerate leaf certificates if desired SANs or the selected leaf key
   algorithm change. Recover interrupted publications using the recorded pair
   before applying the current configuration.

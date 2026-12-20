@@ -59,6 +59,8 @@ Services listed in `[certificates]`. You can run it before creating the
 project pod. APC issues 90-day leaves and renews them when you run `apc certs`
 with 30 days or less remaining. It also refreshes invalid or missing leaf files
 and reissues leaves when their SANs, key algorithm, or output paths change.
+On macOS and Linux, APC tightens an existing valid project CA key to `0600`
+if it grants group or other permissions, then continues with the same CA.
 Delete both `certificates/root-ca.crt` and `certificates/root-ca.key` to reset the CA. APC creates a replacement and reissues the configured leaves as needed. Trust the replacement with `apc certs --install` when you need it.
 Rerun the command after an interruption. APC reports file changes and identifies
 affected Services that may need a reload or restart if running.

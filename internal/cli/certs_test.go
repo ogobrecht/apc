@@ -495,6 +495,70 @@ func TestCertsRecreateMissingRootPairAndReuseValidPairWithoutState(t *testing.T)
 	assertMissingFile(t, filepath.Join(dir, "apc.state.json"))
 }
 
+func TestCertsTightensPermissionsOnlyForValidRootKey(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("requires Unix key permissions")
+	}
+	for _, valid := range []bool{true, false} {
+		name := "valid pair"
+		if !valid {
+			name = "invalid pair"
+		}
+		t.Run(name, func(t *testing.T) {
+			dir := certProjectDir(t)
+			if _, _, err := runCerts(t, dir); err != nil {
+				t.Fatal(err)
+			}
+			certDir := filepath.Join(dir, "certificates")
+			rootPath := filepath.Join(certDir, "root-ca.crt")
+			keyPath := filepath.Join(certDir, "root-ca.key")
+			leafPath := filepath.Join(certDir, "leaf-web.crt")
+			root := readCertificate(t, rootPath)
+			if !valid {
+				writeCertFixture(t, keyPath, []byte("invalid key"))
+			}
+			key := readCertFixture(t, keyPath)
+			if err := os.Chmod(keyPath, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			before, err := os.Stat(keyPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeCertConfig(t, dir, "[certificates.web]\n")
+			out, _, err := runCerts(t, dir)
+			wantMode := os.FileMode(0o600)
+			if valid {
+				if err != nil || !strings.Contains(out, "Tightened permissions on project CA key") || !strings.Contains(out, keyPath) {
+					t.Fatalf("repair permissions: %v\n%s", err, out)
+				}
+				if err := readCertificate(t, leafPath).CheckSignatureFrom(root); err != nil {
+					t.Fatalf("verify leaf against the original CA: %v", err)
+				}
+				if out, _, err := runCerts(t, dir); err != nil || !strings.Contains(out, "up to date") {
+					t.Fatalf("rerun after repair: %v\n%s", err, out)
+				}
+			} else {
+				wantMode = 0o644
+				if err == nil || !strings.Contains(err.Error(), "invalid") {
+					t.Fatalf("expected invalid CA error, got %v", err)
+				}
+				assertMissingFile(t, leafPath)
+			}
+			after, err := os.Stat(keyPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if after.Mode().Perm() != wantMode {
+				t.Errorf("root key mode = %04o, want %04o", after.Mode().Perm(), wantMode)
+			}
+			if !os.SameFile(before, after) || !bytes.Equal(key, readCertFixture(t, keyPath)) || !root.Equal(readCertificate(t, rootPath)) {
+				t.Error("root CA files changed")
+			}
+		})
+	}
+}
+
 func TestCertsRecoverInterruptedPublication(t *testing.T) {
 	for _, target := range []string{"root-ca", "leaf-web"} {
 		t.Run(target, func(t *testing.T) {

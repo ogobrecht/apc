@@ -26,6 +26,13 @@ type fileContent struct {
 }
 
 func inspect(ctx context.Context, dir *os.Root, name string, key bool) (*fileContent, error) {
+	return inspectOutput(ctx, dir, name, key, nil)
+}
+
+// inspectOutput can also protect a key after verifying it against the preflight
+// stamp. Change permissions on the checked handle so a path swap cannot
+// redirect the change to a different file.
+func inspectOutput(ctx context.Context, dir *os.Root, name string, key bool, protect *stamp) (*fileContent, error) {
 	before, err := safepath.ExactEntry(dir, name)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -87,6 +94,17 @@ func inspect(ctx context.Context, dir *os.Root, name string, key bool) (*fileCon
 		!info.ModTime().Equal(current.ModTime()) || info.Mode() != current.Mode() {
 		return nil, fmt.Errorf("output %q changed while reading", name)
 	}
+	if protect != nil {
+		if !matches(content, protect) {
+			return nil, errors.New("private key changed since validation")
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if err := protectKey(file); err != nil {
+			return nil, err
+		}
+	}
 	return content, nil
 }
 
@@ -132,6 +150,43 @@ func observe(ctx context.Context, path string, key bool) (observed, error) {
 		return observed{}, err
 	}
 	return observed{parent, file}, safepath.VerifyParent(path, dir)
+}
+
+func (w *workflow) tightenRootKey(root plan) error {
+	path, before := root.paths[keyRole], root.current[keyRole]
+	dir, err := safepath.OpenParent(path, false)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	parent, err := safepath.ParentIdentity(dir)
+	if err != nil {
+		return err
+	}
+	if parent != before.parent {
+		return errors.New("private key parent changed since validation")
+	}
+	if err := w.lock.Check(); err != nil {
+		return err
+	}
+	if err := safepath.VerifyParent(path, dir); err != nil {
+		return err
+	}
+	if _, err := inspectOutput(w.ctx, dir, filepath.Base(path), true, &before.file.stamp); err != nil {
+		return err
+	}
+	current, err := w.observe(root.paths)
+	if err != nil {
+		return err
+	}
+	expected := before.file.stamp
+	expected.Private = true
+	if !matches(current.current[keyRole].file, &expected) ||
+		!matches(current.current[certRole].file, &root.current[certRole].file.stamp) ||
+		current.current[keyRole].parent != before.parent {
+		return errors.New("could not verify the CA files and private key permissions after repair")
+	}
+	return nil
 }
 
 func stage(dir *os.Root, name string, data []byte, key bool) error {

@@ -13,6 +13,12 @@ The directory containing the resolved **project configuration** file and the bas
 **Project state**:
 The local record of certificate and **Download** operations and outputs that may need recovery.
 
+**Project CA**:
+The root certificate authority that signs the project's **Service certificates**.
+
+**Service certificate**:
+A leaf certificate issued by the **Project CA** for a configured **Service**.
+
 **Project pod**:
 The APC-managed pod in the selected Podman store with the name specified in the **project configuration**.
 

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/ogobrecht/apc/internal/projectstate"
@@ -35,6 +36,8 @@ const (
 	Retained
 	// Reload reports a Service whose certificate pair was published.
 	Reload
+	// KeyPermissionsTightened reports a project CA key whose mode was set to 0600.
+	KeyPermissionsTightened
 )
 
 // Event reports a file or Service affected by certificate maintenance.
@@ -130,6 +133,16 @@ func (w *workflow) maintain(dir, podName string, leaves []Leaf) (*x509.Certifica
 	if err != nil {
 		return nil, caError(err)
 	}
+	if key := root.current[keyRole]; ca.cert != nil && !key.file.Private {
+		if runtime.GOOS == "windows" {
+			return nil, caError(errors.New("CA private key has unsafe permissions"))
+		}
+		path := root.paths[keyRole]
+		if err := w.tightenRootKey(root); err != nil {
+			return nil, fmt.Errorf("project CA: tighten private key permissions on %q: %w. Check the key and set its mode to 0600 (chmod 600), then retry", path, err)
+		}
+		w.emit(KeyPermissionsTightened, "", path)
+	}
 	if pending != nil && pending.Service != "" {
 		if ca.cert == nil {
 			return nil, caError(errors.New("the project CA is missing during leaf recovery"))
@@ -203,9 +216,9 @@ func (w *workflow) authority(p plan) (material, error) {
 	if cert.file == nil || key.file == nil {
 		return material{}, errors.New("CA certificate and private key are incomplete")
 	}
-	ca := p.pair()
+	ca := parsePair(cert.file.pem, key.file.pem)
 	if !validCA(ca, w.now) {
-		return material{}, errors.New("CA certificate or private key is invalid, mismatched, expired, or has unsafe key permissions")
+		return material{}, errors.New("CA certificate or private key is invalid, mismatched, or outside its validity period")
 	}
 
 	return ca, nil

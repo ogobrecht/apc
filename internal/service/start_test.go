@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -175,6 +176,36 @@ func TestStartPreparesCertificatesBeforeBindChecks(t *testing.T) {
 		if _, err := os.Stat(path); err != nil {
 			t.Error(err)
 		}
+	}
+}
+
+func TestStartRepairsRootKeyPermissions(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("requires Unix key permissions")
+	}
+	project, backend := startProjectFixture(t)
+	if err := MaintainCertificates(t.Context(), project, CertificateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(project.Directory, "certificates")
+	rootKey := filepath.Join(dir, "root-ca.key")
+	if err := os.Chmod(rootKey, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cert, key := filepath.Join(dir, "leaf-a.crt"), filepath.Join(dir, "leaf-a.key")
+	project.Certificates = map[string]config.Certificate{"a": {CertPath: &cert, KeyPath: &key}}
+	backend.addContainer("a", "created", project.Services["a"])
+	results := selectedStartResults("a")
+	if err := startWithLock(t.Context(), backend, project, results, StartOptions{}); err != nil || results[0].Status != "started" {
+		t.Fatalf("start with a valid CA and loose key permissions: %v, results %+v", err, results)
+	}
+	if info, err := os.Stat(rootKey); err != nil {
+		t.Fatal(err)
+	} else if info.Mode().Perm() != 0o600 {
+		t.Errorf("root key mode = %04o, want 0600", info.Mode().Perm())
+	}
+	if _, err := os.Stat(cert); err != nil {
+		t.Errorf("check generated leaf: %v", err)
 	}
 }
 
