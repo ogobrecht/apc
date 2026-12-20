@@ -77,8 +77,9 @@ fi
 				}
 				var want []string
 				for _, name := range selected {
+					prefix := fmt.Sprintf("%-4s | ", "["+name+"]")
 					for _, message := range stream.messages {
-						want = append(want, fmt.Sprintf("%-4s | %s", "["+name+"]", message))
+						want = append(want, prefix+message)
 					}
 				}
 				slices.Sort(lines)
