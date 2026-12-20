@@ -80,6 +80,10 @@ func TestStartPreflightBlocksPreparation(t *testing.T) {
 			replaceStartInspection(backend, `"Mounts":[{"Destination":"/a","Type":"volume","Name":"first"},{"Destination":"/b","Type":"volume","Name":"wrong"}]`)
 			project.Services["b"] = config.Container{Image: "image:b", Volumes: []string{"first:/a", "second:/b"}}
 		}},
+		{"mount drift alongside malformed access", "service volume mounts differs", func(project *config.Project, backend *startBackend) {
+			replaceStartInspection(backend, `"Mounts":[{"Destination":"/a","Type":"volume","Name":"first","RW":"unknown"},{"Destination":"/b","Type":"volume","Name":"wrong","RW":true}]`)
+			project.Services["b"] = config.Container{Image: "image:b", Volumes: []string{"first:/a", "second:/b"}}
+		}},
 		{"image drift without ImageName", "service image reference differs", func(project *config.Project, backend *startBackend) {
 			replaceStartInspection(backend, `"Config":{"CreateCommand":["podman","create","--","image:old"]}`)
 		}},
@@ -119,6 +123,43 @@ func replaceStartInspection(backend *startBackend, fields string) {
 	container := backend.containers["project-b"]
 	container.JSON = []byte(`{"State":{"Status":"created"},` + fields + "}")
 	backend.containers["project-b"] = container
+}
+
+func TestStartChecksEffectiveRelativeBindSource(t *testing.T) {
+	for _, test := range []struct {
+		name, source, access, diagnostic string
+	}{
+		{name: "matching effective source", source: "/project/data", access: "true"},
+		{name: "different effective source", source: "/other/data", access: "true", diagnostic: "service bind mounts differs"},
+		{name: "different effective access", source: "/project/data", access: "false", diagnostic: "service mount access differs"},
+		{name: "malformed access", source: "/project/data", access: `"unknown"`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			project, backend := startProjectFixture(t)
+			project.Services["b"] = config.Container{Image: "image:b", Volumes: []string{"/project/data:/work"}}
+			backend.addContainer("b", "running", project.Services["b"])
+			container := backend.containers["project-b"]
+			container.JSON = []byte(fmt.Sprintf(`{"State":{"Status":"running"},
+				"Config":{"CreateCommand":["podman","create","--volume","./data:/work","--","image:b"],"Cmd":null,"Env":[]},
+				"Mounts":[{"Destination":"/work","Type":"bind","Source":%q,"RW":%s}]}`, test.source, test.access))
+			backend.containers["project-b"] = container
+			var stderr bytes.Buffer
+			results := selectedStartResults("b")
+			err := startWithLock(t.Context(), backend, project, results, StartOptions{Stderr: &stderr})
+			if test.diagnostic != "" {
+				if err == nil || !strings.Contains(err.Error(), test.diagnostic) {
+					t.Fatalf("start = %v, want %q", err, test.diagnostic)
+				}
+				return
+			}
+			if err != nil || results[0].Status != "already running" {
+				t.Fatalf("start = %v, results = %+v", err, results)
+			}
+			if test.access == `"unknown"` && !strings.Contains(stderr.String(), "Mounts[0].RW") {
+				t.Fatalf("stderr = %q, want malformed mount diagnostic", &stderr)
+			}
+		})
+	}
 }
 
 func TestStartEnvironmentWithHostOverrides(t *testing.T) {

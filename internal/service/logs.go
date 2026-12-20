@@ -32,6 +32,9 @@ type LogOptions struct {
 // LogProjectServices verifies the full selection before starting any log streams.
 func LogProjectServices(ctx context.Context, adapter ServiceLogger, project *config.Project, names []string, options LogOptions) error {
 	selected, skipped, err := selectServices(ctx, adapter, project, names)
+	if options.Follow && podman.Interrupted(ctx) && onlyCanceled(err) {
+		return nil
+	}
 	for _, name := range skipped {
 		options.Skipped(name)
 	}
@@ -72,7 +75,7 @@ func LogProjectServices(ctx context.Context, adapter ServiceLogger, project *con
 				err = fmt.Errorf("write log output: %w", writeErr)
 			case err == nil:
 				return
-			case options.Follow && podman.Interrupted(ctx) && errors.Is(err, context.Canceled):
+			case options.Follow && podman.Interrupted(ctx) && onlyCanceled(err):
 				return
 			case errors.Is(err, context.Canceled) && streamsCtx.Err() != nil && ctx.Err() == nil:
 				// A sibling's failure already explains cancellation of this stream.
@@ -84,6 +87,27 @@ func LogProjectServices(ctx context.Context, adapter ServiceLogger, project *con
 	}
 	streams.Wait()
 	return errors.Join(failures...)
+}
+
+// Selection can join a genuine inspection failure with a later cancellation.
+func onlyCanceled(err error) bool {
+	switch wrapped := err.(type) {
+	case interface{ Unwrap() []error }:
+		errs := wrapped.Unwrap()
+		if len(errs) == 0 {
+			return false
+		}
+		for _, cause := range errs {
+			if !onlyCanceled(cause) {
+				return false
+			}
+		}
+		return true
+	case interface{ Unwrap() error }:
+		return onlyCanceled(wrapped.Unwrap())
+	default:
+		return errors.Is(err, context.Canceled)
+	}
 }
 
 // Each Podman stream can split a line across writes. Buffer until a complete

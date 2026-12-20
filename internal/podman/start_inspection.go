@@ -50,8 +50,8 @@ type ContainerMount struct {
 	Propagation string
 }
 
-// StartSettings reads additional startup observations independently. When a
-// field is malformed, it returns an error and leaves that field unset.
+// StartSettings reads additional startup observations independently and returns
+// usable observations alongside any decoding errors.
 func (container ContainerInspection) StartSettings() (StartSettings, error) {
 	var raw struct {
 		Image  json.RawMessage
@@ -63,10 +63,9 @@ func (container ContainerInspection) StartSettings() (StartSettings, error) {
 	}
 
 	var settings StartSettings
-	err := errors.Join(
-		readStartSetting(raw.Image, "Image", &settings.ImageID),
-		readStartSetting(raw.Mounts, "Mounts", &settings.Mounts),
-	)
+	mounts, mountErr := readStartMounts(raw.Mounts)
+	settings.Mounts = mounts
+	err := errors.Join(readStartSetting(raw.Image, "Image", &settings.ImageID), mountErr)
 	var cfg struct {
 		CreateCommand json.RawMessage
 		Cmd           json.RawMessage
@@ -81,6 +80,31 @@ func (container ContainerInspection) StartSettings() (StartSettings, error) {
 		readStartSetting(cfg.CreateCommand, "Config.CreateCommand", &settings.Config.CreateCommand),
 		readStartSetting(cfg.Env, "Config.Env", &settings.Config.Environment),
 	)
+}
+
+func readStartMounts(raw json.RawMessage) ([]ContainerMount, error) {
+	var entries []json.RawMessage
+	if err := readStartSetting(raw, "Mounts", &entries); err != nil || entries == nil {
+		return nil, err
+	}
+	mounts := make([]ContainerMount, len(entries))
+	var findings []error
+	for i, entry := range entries {
+		// Unmarshal retains valid fields on a type error. Read RW separately
+		// so a malformed value cannot become a pointer to false.
+		observation := struct {
+			*ContainerMount
+			RW json.RawMessage
+		}{ContainerMount: &mounts[i]}
+		field := fmt.Sprintf("Mounts[%d]", i)
+		if err := json.Unmarshal(entry, &observation); err != nil {
+			findings = append(findings, fmt.Errorf("could not verify service setting %s from Podman inspection", field))
+		}
+		if err := readStartSetting(observation.RW, field+".RW", &mounts[i].RW); err != nil {
+			findings = append(findings, err)
+		}
+	}
+	return mounts, errors.Join(findings...)
 }
 
 func readStartSetting[T any](raw json.RawMessage, field string, dst *T) error {

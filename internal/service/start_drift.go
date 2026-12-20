@@ -199,25 +199,29 @@ func verifyServiceCommand(ctx context.Context, adapter imageCommandInspector, co
 	return nil
 }
 
-func literalEnvironment(entries []string) (map[string]string, []string) {
-	env := make(map[string]string)
-	var unresolved []string
+type environmentObservation struct {
+	values     map[string]string
+	unresolved []string
+}
+
+func literalEnvironment(entries []string) environmentObservation {
+	env := environmentObservation{values: make(map[string]string)}
 	for _, entry := range entries {
 		key, value, ok := strings.Cut(entry, "=")
 		key = strings.TrimLeft(key, " \t")
 		if ok && key != "" {
-			env[key] = value
+			env.values[key] = value
 			continue
 		}
 		if key == "" {
 			key = "*"
 		}
-		unresolved = append(unresolved, key)
+		env.unresolved = append(env.unresolved, key)
 		// Podman processes entries in order. A later host-derived entry
 		// can override earlier assignments to matching names.
-		maps.DeleteFunc(env, func(name, _ string) bool { return hostEnvironmentMatches(key, name) })
+		maps.DeleteFunc(env.values, func(name, _ string) bool { return hostEnvironmentMatches(key, name) })
 	}
-	return env, unresolved
+	return env
 }
 
 func hostEnvironmentMatches(entry, name string) bool {
@@ -227,13 +231,13 @@ func hostEnvironmentMatches(entry, name string) bool {
 	return entry == name
 }
 
-func environmentDiffers(expected, actual map[string]string, unresolved []string) bool {
-	for key, value := range expected {
-		if got, found := actual[key]; found {
+func environmentDiffers(expected, actual environmentObservation) bool {
+	for key, value := range expected.values {
+		if got, found := actual.values[key]; found {
 			if got != value {
 				return true
 			}
-		} else if !slices.ContainsFunc(unresolved, func(entry string) bool { return hostEnvironmentMatches(entry, key) }) {
+		} else if !slices.ContainsFunc(actual.unresolved, func(entry string) bool { return hostEnvironmentMatches(entry, key) }) {
 			return true
 		}
 	}
@@ -241,23 +245,22 @@ func environmentDiffers(expected, actual map[string]string, unresolved []string)
 }
 
 func verifyEnvironment(observed *[]string, recorded, desired []string, recordedOK bool) error {
-	after, unresolvedAfter := literalEnvironment(desired)
-	var unresolvedBefore []string
+	after := literalEnvironment(desired)
+	var before environmentObservation
 	if recordedOK {
-		var before map[string]string
-		before, unresolvedBefore = literalEnvironment(recorded)
-		if environmentDiffers(after, before, unresolvedBefore) || environmentDiffers(before, after, unresolvedAfter) {
+		before = literalEnvironment(recorded)
+		if environmentDiffers(after, before) || environmentDiffers(before, after) {
 			return drift("service environment")
 		}
 	}
 	if observed == nil {
 		return unverifiable("service environment")
 	}
-	effective, unresolvedEffective := literalEnvironment(*observed)
-	if environmentDiffers(after, effective, unresolvedEffective) {
+	effective := literalEnvironment(*observed)
+	if environmentDiffers(after, effective) {
 		return drift("service environment")
 	}
-	if len(unresolvedAfter)+len(unresolvedBefore)+len(unresolvedEffective) > 0 {
+	if len(after.unresolved)+len(before.unresolved)+len(effective.unresolved) > 0 {
 		return unverifiable("service environment (non-literal entries)")
 	}
 	if !recordedOK {
@@ -311,7 +314,7 @@ func verifyMounts(observed []podman.ContainerMount, recorded, desired []string, 
 		switch {
 		case !beforeOK:
 			findings = append(findings, unverifiable("recorded service mounts with repeated destinations"))
-		case !maps.Equal(before, after):
+		case !maps.EqualFunc(before, after, recordedMountMatches):
 			return drift("service mounts")
 		}
 	}
@@ -335,6 +338,15 @@ func verifyMounts(observed []podman.ContainerMount, recorded, desired []string, 
 		findings = append(findings, unverifiable("additional service mounts"))
 	}
 	return errors.Join(findings...)
+}
+
+func recordedMountMatches(recorded, desired serviceVolume) bool {
+	if desired.bind() && strings.HasPrefix(recorded.source, ".") {
+		// Podman resolves relative bind sources from its working directory.
+		// The effective mount supplies the source for this comparison.
+		recorded.source = desired.source
+	}
+	return recorded == desired
 }
 
 func verifyMount(mount podman.ContainerMount, volume serviceVolume) error {

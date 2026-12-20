@@ -6,13 +6,12 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
-	"regexp"
+
+	"github.com/ogobrecht/apc/internal/names"
 )
 
 const lifecycleDir = ".apc"
 const podLockFile = "pod.lock"
-
-var lifecyclePodName = regexp.MustCompile(`^[a-z0-9_-]+$`)
 
 // Lifecycle holds the per-account lifecycle lock for a configured pod name.
 type Lifecycle struct {
@@ -42,7 +41,7 @@ func WithLifecycle(ctx context.Context, podName string, fn func(Lifecycle) error
 }
 
 func withLifecycle(ctx context.Context, home, podName string, fn func(Lifecycle) error) error {
-	if !lifecyclePodName.MatchString(podName) {
+	if !names.ValidProjectName(podName) {
 		return fmt.Errorf("invalid pod name for lifecycle lock: %q", podName)
 	}
 	entryName := podName

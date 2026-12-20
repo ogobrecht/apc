@@ -157,6 +157,62 @@ func TestLogsSelection(t *testing.T) {
 	}
 }
 
+func TestLogsFollowInterruptBeforeStreaming(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		beforeLoad  bool
+		wantFailure bool
+	}{
+		{name: "configuration load", beforeLoad: true},
+		{name: "container inspection"},
+		{name: "container inspection after another inspection fails", wantFailure: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			dir := setupLogsProject(t, []string{"outside", "web"}, `if [ "$1:$2:$4" = container:inspect:log-fixture-web ]; then
+    kill -INT "$PPID"
+    exec /bin/sleep 30
+fi
+`)
+			deadline, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			ctx, stopSignals := podman.CommandContext(deadline)
+			defer stopSignals()
+			if test.beforeLoad {
+				process, err := os.FindProcess(os.Getpid())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := process.Signal(os.Interrupt); err != nil {
+					t.Fatal(err)
+				}
+				<-ctx.Done()
+			}
+
+			args := []string{"logs", "--follow", "--config", filepath.Join(dir, "project.toml")}
+			if test.wantFailure {
+				args = append(args, "outside")
+			}
+			args = append(args, "web")
+			cmd := cli.NewRootCommand("dev")
+			cmd.SetArgs(args)
+			var stdout, stderr bytes.Buffer
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+			err := cmd.ExecuteContext(ctx)
+			if !podman.Interrupted(ctx) || stdout.Len() != 0 {
+				t.Fatalf("interrupted = %t, stdout = %q, error = %v", podman.Interrupted(ctx), &stdout, err)
+			}
+			if test.wantFailure {
+				if err == nil || !strings.Contains(stderr.String(), "is not a member") {
+					t.Fatalf("error = %v, stderr = %q, want membership failure", err, &stderr)
+				}
+			} else if err != nil || stderr.Len() != 0 {
+				t.Fatalf("Ctrl+C = %v, stderr = %q, want quiet success", err, &stderr)
+			}
+		})
+	}
+}
+
 func TestLogsFollowCancellation(t *testing.T) {
 	const followPodman = `if [ "$1:$2:$3:$4" = container:logs:--follow:-- ]; then
     printf 'streaming %s\n' "$5"

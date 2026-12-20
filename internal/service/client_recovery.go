@@ -99,7 +99,7 @@ func reconcileClientLaunches(ctx context.Context, adapter ClientExecutor, backen
 			return err
 		}
 		check, cancel := context.WithTimeout(ctx, clientRecoveryTimeout)
-		running, err := reconcileClientLaunch(check, adapter, backend, token, launch)
+		running, err := reconcileClientLaunch(check, adapter, token, launch)
 		cancel()
 		if err != nil {
 			fmt.Fprintf(stderr, "Client launch %q (%s) remains unresolved: %v\n", launch.Name, token, err)
@@ -115,10 +115,7 @@ func reconcileClientLaunches(ctx context.Context, adapter ClientExecutor, backen
 	return nil
 }
 
-func reconcileClientLaunch(ctx context.Context, adapter ClientExecutor, backend, token string, launch clientLaunch) (bool, error) {
-	if backend != launch.Backend {
-		return false, errors.New("the selected Podman store has changed")
-	}
+func reconcileClientLaunch(ctx context.Context, adapter ClientExecutor, token string, launch clientLaunch) (bool, error) {
 	id := launch.ID
 	if id == "" {
 		var err error
