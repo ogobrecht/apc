@@ -27,7 +27,7 @@ func TestLogsTerminalColors(t *testing.T) {
     exit 0
 fi
 `
-	coloredName := regexp.MustCompile(`^\x1b\[([0-9]+)m\[([a-z]+)\]\x1b\[39m( +\| .*)$`)
+	coloredName := regexp.MustCompile(`^( *)\x1b\[([0-9]+)m\[([a-z]+)\]\x1b\[39m( \| .*)$`)
 	for _, mode := range []struct {
 		name        string
 		stdoutIsTTY bool
@@ -67,19 +67,18 @@ fi
 						if match == nil {
 							t.Fatalf("%s has a malformed colored prefix: %q", stream.name, line)
 						}
-						color, name, suffix := match[1], match[2], match[3]
+						padding, color, name, suffix := match[1], match[2], match[3], match[4]
 						if prior, ok := colors[name]; ok && prior != color {
 							t.Errorf("Service %q changed color from %s to %s", name, prior, color)
 						}
 						colors[name] = color
-						lines[i] = "[" + name + "]" + suffix
+						lines[i] = padding + "[" + name + "]" + suffix
 					}
 				}
 				var want []string
 				for _, name := range selected {
-					prefix := fmt.Sprintf("%-4s | ", "["+name+"]")
 					for _, message := range stream.messages {
-						want = append(want, prefix+message)
+						want = append(want, fmt.Sprintf("%4s | %s", "["+name+"]", message))
 					}
 				}
 				slices.Sort(lines)

@@ -42,10 +42,10 @@ func LogProjectServices(ctx context.Context, adapter ServiceLogger, project *con
 		return err
 	}
 
-	maxNameWidth := 0
+	nameWidth := 0
 	serviceIndices := make(map[string]int, len(selected))
 	for _, target := range selected {
-		maxNameWidth = max(maxNameWidth, len(target.name))
+		nameWidth = max(nameWidth, len(target.name))
 		if _, seen := serviceIndices[target.name]; !seen {
 			serviceIndices[target.name] = len(serviceIndices)
 		}
@@ -56,12 +56,13 @@ func LogProjectServices(ctx context.Context, adapter ServiceLogger, project *con
 	var streams sync.WaitGroup
 	var outputMu sync.Mutex
 	failures := make([]error, len(selected))
+	const separator = " | "
 	for i, target := range selected {
 		serviceIndex := serviceIndices[target.name]
+		padding := strings.Repeat(" ", nameWidth-len(target.name))
 		bracketedName := "[" + target.name + "]"
-		paddedSeparator := strings.Repeat(" ", maxNameWidth-len(target.name)) + " | "
-		stdoutPrefix := options.StyleName(bracketedName, serviceIndex, false) + paddedSeparator
-		stderrPrefix := options.StyleName(bracketedName, serviceIndex, true) + paddedSeparator
+		stdoutPrefix := padding + options.StyleName(bracketedName, serviceIndex, false) + separator
+		stderrPrefix := padding + options.StyleName(bracketedName, serviceIndex, true) + separator
 		processCtx, stopProcess := context.WithCancel(streamsCtx)
 		stdout := logLineWriter{out: options.Stdout, mu: &outputMu, prefix: stdoutPrefix, stopProcess: stopProcess}
 		stderr := logLineWriter{out: options.Stderr, mu: &outputMu, prefix: stderrPrefix, stopProcess: stopProcess}
