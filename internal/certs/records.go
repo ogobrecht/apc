@@ -5,6 +5,8 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
+
+	"github.com/ogobrecht/apc/internal/projectstate"
 )
 
 const (
@@ -48,11 +50,22 @@ func (w *workflow) loadRecords() (*publication, error) {
 			}
 		}
 	}
-	return w.loadPublication()
+	return loadPublication(w.records, w.root)
 }
 
-func (w *workflow) loadPublication() (*publication, error) {
-	raw, ok := w.records.Recovery[recordKey]
+func readPublication(dir string, root paths) (*publication, error) {
+	snapshot, err := projectstate.Read(dir)
+	if errors.Is(err, projectstate.ErrMissing) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return loadPublication(snapshot.Records, root)
+}
+
+func loadPublication(records projectstate.Records, root paths) (*publication, error) {
+	raw, ok := records.Recovery[recordKey]
 	if !ok {
 		return nil, nil
 	}
@@ -60,18 +73,18 @@ func (w *workflow) loadPublication() (*publication, error) {
 	if err := json.Unmarshal(raw, &pending); err != nil {
 		return nil, errors.New("invalid certificate recovery record")
 	}
-	if err := w.checkPublication(pending); err != nil {
+	if err := pending.validate(root); err != nil {
 		return nil, err
 	}
 	return &pending, nil
 }
 
-func (w *workflow) checkPublication(p publication) error {
+func (p publication) validate(root paths) error {
 	pair := p.paths()
 	if !validPair(pair) {
 		return errors.New("invalid certificate recovery paths")
 	}
-	if p.Service == "" && (pair != w.root || p.Files[certRole].Old != nil || p.Files[keyRole].Old != nil) {
+	if p.Service == "" && (pair != root || p.Files[certRole].Old != nil || p.Files[keyRole].Old != nil) {
 		return errors.New("CA recovery record conflicts with project CA paths")
 	}
 	outputNames := paths{filepath.Base(pair[certRole]), filepath.Base(pair[keyRole])}
@@ -80,7 +93,7 @@ func (w *workflow) checkPublication(p publication) error {
 			outputNames.contains(f.Stage) || p.Files[certRole].Stage == p.Files[keyRole].Stage {
 			return errors.New("invalid staged certificate recovery record")
 		}
-		if p.Service != "" && w.root.contains(f.Path) {
+		if p.Service != "" && root.contains(f.Path) {
 			return errors.New("leaf recovery path conflicts with the project CA")
 		}
 	}

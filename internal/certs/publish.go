@@ -23,7 +23,7 @@ func (w *workflow) publish(p plan, service string, data [2][]byte, ca material) 
 		}
 		pending.Files[role] = next
 	}
-	if err := w.checkPublication(pending); err != nil {
+	if err := pending.validate(w.root); err != nil {
 		return err
 	}
 	if err := setRecord(&w.records.Recovery, pending); err != nil {

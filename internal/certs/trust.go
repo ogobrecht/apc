@@ -12,8 +12,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-
-	"github.com/ogobrecht/apc/internal/projectstate"
 )
 
 // TrustResult records an installation or skip for a current-user store or browser.
@@ -35,20 +33,15 @@ type trustInstaller struct {
 
 // ReadRoot validates an existing project CA without changing certificate files or state.
 func ReadRoot(ctx context.Context, dir string) (*x509.Certificate, error) {
-	w := workflow{ctx: ctx, root: rootPaths(dir), now: time.Now().UTC().Truncate(time.Second)}
-	root, err := w.observe(w.root)
+	now := time.Now().UTC().Truncate(time.Second)
+	root, err := observePair(ctx, rootPaths(dir))
 	if err != nil {
 		return nil, caError(err)
 	}
 	// Maintenance records the intent before publishing either root file and
 	// clears it after both are verified. Read state after observing the files
 	// so a pair seen halfway through publication cannot bypass the intent check.
-	snapshot, err := projectstate.Read(dir)
-	if err != nil && !errors.Is(err, projectstate.ErrMissing) {
-		return nil, fmt.Errorf("check certificate publication state: %w. See the CA recovery procedure in docs/implementation.md", err)
-	}
-	w.records = snapshot.Records
-	pending, err := w.loadPublication()
+	pending, err := readPublication(dir, root.paths)
 	if err != nil {
 		return nil, fmt.Errorf("check certificate publication state: %w. See the CA recovery procedure in docs/implementation.md", err)
 	}
@@ -56,7 +49,7 @@ func ReadRoot(ctx context.Context, dir string) (*x509.Certificate, error) {
 		return nil, errors.New("project CA publication was interrupted. Run `apc certs` to resume it. See the CA recovery procedure in docs/implementation.md")
 	}
 
-	ca, err := w.authority(root)
+	ca, err := root.authority(now)
 	if err != nil {
 		return nil, caError(err)
 	}
@@ -64,7 +57,7 @@ func ReadRoot(ctx context.Context, dir string) (*x509.Certificate, error) {
 		return nil, errors.New("project CA is missing. Run `apc certs` to create it")
 	}
 	if !root.current[keyRole].file.Private {
-		return nil, fmt.Errorf("project CA private key %q has unsafe permissions. See the CA recovery procedure in docs/implementation.md", w.root[keyRole])
+		return nil, fmt.Errorf("project CA private key %q has unsafe permissions. See the CA recovery procedure in docs/implementation.md", root.paths[keyRole])
 	}
 	return ca.cert, nil
 }

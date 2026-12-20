@@ -178,7 +178,7 @@ func (w *workflow) tightenRootKey(root plan) error {
 	if err != nil {
 		return err
 	}
-	current, err := w.observe(root.paths)
+	current, err := observePair(w.ctx, root.paths)
 	if err != nil {
 		return err
 	}

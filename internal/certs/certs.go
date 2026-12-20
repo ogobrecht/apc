@@ -134,11 +134,11 @@ func (w *workflow) maintain(dir, podName string, leaves []Leaf) (*x509.Certifica
 		}
 	}
 
-	root, err := w.observe(w.root)
+	root, err := observePair(w.ctx, w.root)
 	if err != nil {
 		return nil, caError(err)
 	}
-	ca, err := w.authority(root)
+	ca, err := root.authority(w.now)
 	if err != nil {
 		return nil, caError(err)
 	}
@@ -205,7 +205,7 @@ func (w *workflow) maintain(dir, podName string, leaves []Leaf) (*x509.Certifica
 func (w *workflow) preflightLeaves(leaves []Leaf) ([]plan, error) {
 	plans := make([]plan, len(leaves))
 	for i, leaf := range leaves {
-		p, err := w.observe(paths{leaf.Cert, leaf.Key})
+		p, err := observePair(w.ctx, paths{leaf.Cert, leaf.Key})
 		if err != nil {
 			return nil, fmt.Errorf("Service %q: %w", leaf.Service, err)
 		}
@@ -214,10 +214,10 @@ func (w *workflow) preflightLeaves(leaves []Leaf) ([]plan, error) {
 	return plans, nil
 }
 
-func (w *workflow) observe(pair paths) (plan, error) {
+func observePair(ctx context.Context, pair paths) (plan, error) {
 	p := plan{paths: pair}
 	for role, path := range pair {
-		current, err := observe(w.ctx, path, role == keyRole)
+		current, err := observe(ctx, path, role == keyRole)
 		if err != nil {
 			return plan{}, fmt.Errorf("inspect certificate output %q: %w", path, err)
 		}
@@ -226,7 +226,7 @@ func (w *workflow) observe(pair paths) (plan, error) {
 	return p, nil
 }
 
-func (w *workflow) authority(p plan) (material, error) {
+func (p plan) authority(now time.Time) (material, error) {
 	cert, key := p.current[certRole], p.current[keyRole]
 	if cert.file == nil && key.file == nil {
 		return material{}, nil
@@ -235,7 +235,7 @@ func (w *workflow) authority(p plan) (material, error) {
 		return material{}, errors.New("CA certificate and private key are incomplete")
 	}
 	ca := parsePair(cert.file.pem, key.file.pem)
-	if !validCA(ca, w.now) {
+	if !validCA(ca, now) {
 		return material{}, errors.New("CA certificate or private key is invalid, mismatched, or outside its validity period")
 	}
 
