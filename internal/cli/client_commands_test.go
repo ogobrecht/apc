@@ -3,10 +3,8 @@ package cli_test
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"fmt"
 	"os"
-	"os/user"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -14,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ogobrecht/apc/internal/cli"
+	"github.com/ogobrecht/apc/internal/projectstate"
 )
 
 func TestClientCustomCommand(t *testing.T) {
@@ -133,17 +132,12 @@ func setupClientProject(t *testing.T, scenario string) string {
 		t.Skip("requires a shell fixture and Unix process groups")
 	}
 	dir := setupLogsProject(t, nil, "")
-	podName := "apc-client-test-" + strings.ToLower(rand.Text())
-	launchFile := clientLaunchFile(t, podName)
+	podName := "apc-client-test"
+	home := t.TempDir()
+	launchFile := filepath.Join(home, ".apc", podName, "client-launches.json")
+	t.Setenv("APC_TEST_LIFECYCLE_HOME", home)
 	t.Setenv("APC_CLIENT_POD_NAME", podName)
 	t.Setenv("APC_CLIENT_LAUNCH_FILE", launchFile)
-	t.Cleanup(func() {
-		for _, path := range []string{launchFile, filepath.Join(filepath.Dir(launchFile), "pod.lock"), filepath.Dir(launchFile)} {
-			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-				t.Error(err)
-			}
-		}
-	})
 	path := os.Getenv("PATH")
 	t.Setenv("PATH", path+string(os.PathListSeparator)+"/usr/bin"+string(os.PathListSeparator)+"/bin")
 	t.Setenv("APC_CLIENT_SCENARIO", scenario)
@@ -191,7 +185,7 @@ func runFixtureClient(t *testing.T, ctx context.Context, dir string) (int, strin
 	cmd.SetErr(stderr)
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	err = cmd.ExecuteContext(ctx)
+	err = cmd.ExecuteContext(projectstate.WithLifecycleHome(ctx, os.Getenv("APC_TEST_LIFECYCLE_HOME")))
 	return cli.ExitCode(err), stdout.String(), readClientFixture(t, dir, "command-stderr")
 }
 
@@ -227,15 +221,6 @@ func clientLaunchRecords(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return string(data)
-}
-
-func clientLaunchFile(t *testing.T, podName string) string {
-	t.Helper()
-	account, err := user.Current()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return filepath.Join(account.HomeDir, ".apc", podName, "client-launches.json")
 }
 
 func readClientFixture(t *testing.T, dir, name string) string {
@@ -312,7 +297,7 @@ case "$*" in
         [ "$scenario" != unowned ] || managed_by=manual
         [ ! -f infra/state ] || state=$(cat infra/state)
         if [ "$scenario" = missing-infra ]; then infra=$second; fi
-        printf '{"Id":"%s","Name":"log-fixture","InfraContainerID":"%s","Labels":{"managed_by":"%s"},"Containers":[{"Id":"%s","State":"%s"}' "$pod" "$infra" "$managed_by" "$infra" "$state"
+        printf '{"Id":"%s","Name":"log-fixture","State":"%s","InfraContainerID":"%s","Labels":{"managed_by":"%s"},"Containers":[{"Id":"%s","State":"%s"}' "$pod" "$state" "$infra" "$managed_by" "$infra" "$state"
         for d in container next service; do
             [ ! -f "$d/id" ] || printf ',{"Id":"%s"}' "$(cat "$d/id")"
         done
@@ -330,7 +315,10 @@ case "$*" in
     "pod rm --force -- $pod")
         note pod-rm
         rm -rf service
-        if [ "$scenario" = partial-remove ]; then exit 125; fi
+        if [ "$scenario" = partial-remove ]; then
+            printf stopped > infra/state
+            exit 125
+        fi
         rm -rf container infra
         touch removed-pod
         printf '%s\n' "$pod"

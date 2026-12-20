@@ -169,7 +169,8 @@ func (w *workflow) maintain(dir, podName string, leaves []Leaf) (*x509.Certifica
 	for i, leaf := range leaves {
 		dns, ips := desiredSANs(leaf.Service, leaf.SANs)
 		p := plans[i]
-		if reusableLeaf(p.pair(), ca, dns, ips, leaf.KeyAlgorithm, w.now) {
+		previous, recorded := w.leaves[leaf.Service]
+		if (!recorded || previous == p.paths) && reusableLeaf(p.pair(), ca, dns, ips, leaf.KeyAlgorithm, w.now) {
 			continue
 		}
 		data, err := issue(w.now, leaf.Service, dns, ips, leaf.KeyAlgorithm, ca)

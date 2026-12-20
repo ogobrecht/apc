@@ -127,7 +127,7 @@ func mutateProjectPod(ctx context.Context, adapter podLifecycleInspector, projec
 			return err
 		}
 		if err := mutation.apply(ctx, current.ID); err != nil {
-			return errors.Join(err, observePodMutation(ctx, adapter, current.ID, members))
+			return errors.Join(err, observePodMutation(ctx, adapter, current, members))
 		}
 		result.Status = mutation.successStatus
 		return nil
@@ -213,13 +213,17 @@ func checkPodClientState(member podman.ContainerInspection) error {
 
 // Observe the original IDs after a failed mutation. A missing or unreadable
 // member never authorizes another mutation.
-func observePodMutation(ctx context.Context, adapter podLifecycleInspector, podID string, members []podMemberState) error {
+func observePodMutation(ctx context.Context, adapter podLifecycleInspector, pod podman.PodInspection, members []podMemberState) error {
 	check, cancel := context.WithTimeout(context.WithoutCancel(ctx), 12*time.Second)
 	defer cancel()
 
 	var changes []error
-	if _, err := adapter.InspectPod(check, podID); errors.Is(err, podman.ErrPodMissing) {
-		changes = append(changes, fmt.Errorf("verified pod %s is now absent", podID))
+	current, err := adapter.InspectPod(check, pod.ID)
+	switch {
+	case errors.Is(err, podman.ErrPodMissing):
+		changes = append(changes, fmt.Errorf("verified pod %s is now absent", pod.ID))
+	case err == nil && current.ID == pod.ID && pod.State != "" && current.State != "" && current.State != pod.State:
+		changes = append(changes, fmt.Errorf("pod %q (%s) changed state from %s to %s", pod.Name, pod.ID, pod.State, current.State))
 	}
 	for _, before := range members {
 		if check.Err() != nil {
@@ -229,7 +233,7 @@ func observePodMutation(ctx context.Context, adapter podLifecycleInspector, podI
 		switch {
 		case errors.Is(err, podman.ErrContainerMissing):
 			changes = append(changes, fmt.Errorf("pod member %q (%s) is now absent", before.name, before.id))
-		case err == nil && after.ID == before.id && after.PodID == podID:
+		case err == nil && after.ID == before.id && after.PodID == pod.ID:
 			oldState := before.before
 			state, newErr := after.RuntimeState()
 			if oldState.Status == "" || newErr != nil {

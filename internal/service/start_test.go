@@ -14,9 +14,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ogobrecht/apc/internal/config"
 	"github.com/ogobrecht/apc/internal/podman"
+	"github.com/ogobrecht/apc/internal/projectstate"
 )
 
 func TestStartValidatesAllNamesBeforeBackendAccess(t *testing.T) {
@@ -44,6 +46,38 @@ func TestStartPreflightBlocksPreparation(t *testing.T) {
 			container.JSON = settingsJSON(settings)
 			backend.containers["project-b"] = container
 			project.Services["b"] = config.Container{Image: "image:b", Environment: []string{"PASSWORD=private-value"}}
+		}},
+		{"manual command drift", "service command differs", func(project *config.Project, backend *startBackend) {
+			container := backend.containers["project-b"]
+			settings, _ := container.StartSettings()
+			settings.Config.CreateCommand = []string{"podman", "create", "--entrypoint", "shell", "image:b"}
+			container.JSON = settingsJSON(settings)
+			backend.containers["project-b"] = container
+			project.Services["b"] = config.Container{Image: "image:b", Command: []string{"private-value"}}
+		}},
+		{"manual environment drift", "service environment differs", func(project *config.Project, backend *startBackend) {
+			container := backend.containers["project-b"]
+			settings, _ := container.StartSettings()
+			settings.Config.CreateCommand = nil
+			container.JSON = settingsJSON(settings)
+			backend.containers["project-b"] = container
+			project.Services["b"] = config.Container{Image: "image:b", Environment: []string{"PATH=private-value"}}
+		}},
+		{"manual mount drift", "service mount access differs", func(project *config.Project, backend *startBackend) {
+			container := backend.containers["project-b"]
+			settings, _ := container.StartSettings()
+			settings.Config.CreateCommand = nil
+			rw := true
+			settings.Mounts = []podman.ContainerMount{{Type: "volume", Name: "cache", Destination: "/work", RW: &rw}}
+			container.JSON = settingsJSON(settings)
+			backend.containers["project-b"] = container
+			project.Services["b"] = config.Container{Image: "image:b", Volumes: []string{"cache:/work:ro"}}
+		}},
+		{"malformed environment with command drift", "service command differs", func(project *config.Project, backend *startBackend) {
+			container := backend.containers["project-b"]
+			container.JSON = malformedStartEnvironment(container.JSON)
+			backend.containers["project-b"] = container
+			project.Services["b"] = config.Container{Image: "image:b", Command: []string{"private-value"}}
 		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -74,15 +108,88 @@ func TestStartWarnsWhenConfigurationCannotBeVerified(t *testing.T) {
 	container.Config.Labels = nil
 	settings, _ := container.StartSettings()
 	settings.Config.Command = []byte(`"not an argument array"`)
-	container.JSON = settingsJSON(settings)
+	container.JSON = malformedStartEnvironment(settingsJSON(settings))
 	backend.containers["project-a"] = container
 
 	var stderr bytes.Buffer
 	results := selectedStartResults("a")
 	err := startWithLock(t.Context(), backend, project, results, StartOptions{Stderr: &stderr})
-	if err != nil || results[0].Status != "started" || !strings.Contains(stderr.String(), "could not verify service command") {
+	if err != nil || results[0].Status != "started" ||
+		!strings.Contains(stderr.String(), "could not verify service command") ||
+		!strings.Contains(stderr.String(), "Config.Env") || strings.Contains(stderr.String(), "private-value") {
 		t.Fatalf("start = %v, results = %+v, stderr = %q", err, results, stderr.String())
 	}
+}
+
+func malformedStartEnvironment(data []byte) []byte {
+	return bytes.Replace(data, []byte(`"Env":["PATH=/usr/bin"]`), []byte(`"Env":"private-value"`), 1)
+}
+
+func TestStartAndRemoveShareLifecycleLock(t *testing.T) {
+	project, backend := startProjectFixture(t)
+	backend.addContainer("a", "created", project.Services["a"])
+	ctx, cancel := context.WithTimeout(projectstate.WithLifecycleHome(t.Context(), t.TempDir()), 5*time.Second)
+	defer cancel()
+	start := &blockingStartBackend{
+		StartPodman: backend,
+		starting:    make(chan struct{}),
+		resume:      make(chan struct{}),
+	}
+	started := make(chan error, 1)
+	go func() {
+		started <- StartProject(ctx, start, project, []string{"a"}, StartOptions{})
+	}()
+	select {
+	case <-start.starting:
+	case err := <-started:
+		t.Fatalf("start exited before mutating: %v", err)
+	case <-ctx.Done():
+		t.Fatal("start did not reach its final mutation")
+	}
+
+	// A second configuration directory for the same pod must also wait.
+	copiedProject := *project
+	copiedProject.Directory = t.TempDir()
+	remove := &missingPodBackend{}
+	wait, cancelWait := context.WithTimeout(ctx, 100*time.Millisecond)
+	err := RemoveProject(wait, remove, &copiedProject, nil, nil)
+	cancelWait()
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "acquire lifecycle lock") || remove.inspections != 0 {
+		t.Errorf("remove during start: error = %v, pod inspections = %d", err, remove.inspections)
+	}
+
+	close(start.resume)
+	if err := <-started; err != nil {
+		t.Fatalf("start after releasing backend: %v", err)
+	}
+	if err := RemoveProject(ctx, remove, &copiedProject, nil, nil); err != nil || remove.inspections != 1 {
+		t.Errorf("remove after start: error = %v, pod inspections = %d", err, remove.inspections)
+	}
+}
+
+type blockingStartBackend struct {
+	StartPodman
+	starting, resume chan struct{}
+}
+
+func (b *blockingStartBackend) StartContainer(ctx context.Context, target podman.ContainerInspection) error {
+	close(b.starting)
+	select {
+	case <-b.resume:
+		return b.StartPodman.StartContainer(ctx, target)
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+type missingPodBackend struct {
+	RemoveProjectPodman
+	inspections int
+}
+
+func (b *missingPodBackend) InspectPod(context.Context, string) (podman.PodInspection, error) {
+	b.inspections++
+	return podman.PodInspection{}, podman.ErrPodMissing
 }
 
 func TestStartKeepsEarlierMutationsOnFailure(t *testing.T) {

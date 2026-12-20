@@ -20,9 +20,20 @@ type Lifecycle struct {
 	dir   *os.Root
 }
 
+type lifecycleHomeKey struct{}
+
+// WithLifecycleHome supplies a home directory for lifecycle operations in ctx.
+// Callers exercising a workflow in isolation can use a temporary directory.
+func WithLifecycleHome(ctx context.Context, home string) context.Context {
+	return context.WithValue(ctx, lifecycleHomeKey{}, home)
+}
+
 // WithLifecycle serializes cooperating commands for a pod name, including
 // commands using different config directories.
 func WithLifecycle(ctx context.Context, podName string, fn func(Lifecycle) error) error {
+	if home, ok := ctx.Value(lifecycleHomeKey{}).(string); ok {
+		return withLifecycle(ctx, home, podName, fn)
+	}
 	account, err := user.Current()
 	if err != nil {
 		return fmt.Errorf("locate account home for lifecycle lock: %w", err)

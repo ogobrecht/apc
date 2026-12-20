@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/ogobrecht/apc/internal/cli"
+	"github.com/ogobrecht/apc/internal/projectstate"
 )
 
 func TestStopProject(t *testing.T) {
@@ -108,7 +109,7 @@ func TestStopProject(t *testing.T) {
 			cmd.SetArgs(append([]string{"stop", "--config", filepath.Join(dir, "project.toml")}, test.args...))
 			cmd.SetOut(&stdout)
 			cmd.SetErr(&stderr)
-			err := cmd.ExecuteContext(t.Context())
+			err := cmd.ExecuteContext(projectstate.WithLifecycleHome(t.Context(), t.TempDir()))
 			if test.diagnostic == "" {
 				if err != nil || stderr.Len() != 0 {
 					t.Errorf("stop = %v, stderr = %q", err, &stderr)

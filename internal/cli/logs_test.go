@@ -163,18 +163,21 @@ func TestLogsFollowCancellation(t *testing.T) {
     exec /bin/sleep 30
 fi
 `
-	for _, interrupted := range []bool{false, true} {
-		name := "caller cancellation"
-		if interrupted {
-			name = "Ctrl+C"
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, test := range []struct {
+		name                      string
+		interrupted, outputFailed bool
+	}{
+		{name: "caller cancellation"},
+		{name: "Ctrl+C", interrupted: true},
+		{name: "Ctrl+C with output failure", interrupted: true, outputFailed: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
 			dir := setupLogsProject(t, []string{"web", "db"}, followPodman)
 			deadline, stop := context.WithTimeout(t.Context(), 5*time.Second)
 			defer stop()
 			ctx, cancel := context.WithCancel(deadline)
 			defer cancel()
-			if interrupted {
+			if test.interrupted {
 				var stopSignals context.CancelFunc
 				ctx, stopSignals = podman.CommandContext(ctx)
 				defer stopSignals()
@@ -185,7 +188,7 @@ fi
 			out := logWriterFunc(func(data []byte) (int, error) {
 				lines = append(lines, string(data))
 				if len(lines) == 2 {
-					if !interrupted {
+					if !test.interrupted {
 						cancel()
 					} else {
 						process, err := os.FindProcess(os.Getpid())
@@ -194,6 +197,10 @@ fi
 						}
 						if err := process.Signal(os.Interrupt); err != nil {
 							return 0, err
+						}
+						if test.outputFailed {
+							<-ctx.Done()
+							return 0, ctx.Err()
 						}
 					}
 				}
@@ -204,11 +211,16 @@ fi
 			cmd.SetOut(out)
 			cmd.SetErr(&stderr)
 			err := cmd.ExecuteContext(ctx)
-			if interrupted {
+			switch {
+			case test.outputFailed:
+				if !errors.Is(err, context.Canceled) || !strings.Contains(stderr.String(), "write log output") {
+					t.Fatalf("Ctrl+C with output failure = %v, stderr = %q", err, &stderr)
+				}
+			case test.interrupted:
 				if err != nil || stderr.Len() != 0 {
 					t.Fatalf("Ctrl+C = %v, stderr = %q, want quiet success", err, &stderr)
 				}
-			} else {
+			default:
 				if !errors.Is(err, context.Canceled) {
 					t.Fatalf("error = %v, want caller cancellation", err)
 				}

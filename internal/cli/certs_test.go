@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -389,17 +390,22 @@ func TestCertsCustomPathsAndReplacement(t *testing.T) {
 	first := readCertificate(t, cert)
 	originalKey := readCertFixture(t, key)
 
+	newCert := filepath.Join(dir, "elsewhere", "web.crt")
+	newKey := filepath.Join(dir, "elsewhere", "web.key")
+	if err := os.Mkdir(filepath.Dir(newCert), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeCertFixture(t, newCert, readCertFixture(t, cert))
+	writeCertFixture(t, newKey, originalKey)
 	writeCertConfig(t, dir, "[certificates.web]\ncert_path = 'elsewhere/web.crt'\nkey_path = 'elsewhere/web.key'\n")
 	out, _, err := runCerts(t, dir)
 	if err != nil || !strings.Contains(out, "Previous output left untouched") ||
-		!strings.Contains(out, filepath.Base(key)) {
+		!strings.Contains(out, strconv.Quote(cert)) || !strings.Contains(out, strconv.Quote(key)) {
 		t.Fatalf("unexpected path move result: %v\n%s", err, out)
 	}
 	if !first.Equal(readCertificate(t, cert)) || !bytes.Equal(originalKey, readCertFixture(t, key)) {
 		t.Fatal("previous outputs changed")
 	}
-	newCert := filepath.Join(dir, "elsewhere", "web.crt")
-	newKey := filepath.Join(dir, "elsewhere", "web.key")
 	if first.Equal(readCertificate(t, newCert)) {
 		t.Fatal("new paths reused the old certificate")
 	}

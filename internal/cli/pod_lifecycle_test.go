@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ogobrecht/apc/internal/cli"
+	"github.com/ogobrecht/apc/internal/projectstate"
 )
 
 func TestWholePodMissing(t *testing.T) {
@@ -35,7 +36,7 @@ func runWholePod(t *testing.T, ctx context.Context, dir, command string) (string
 	cmd.SetArgs([]string{command, "--config", filepath.Join(dir, "project.toml")})
 	cmd.SetOut(&output)
 	cmd.SetErr(&output)
-	err := cmd.ExecuteContext(ctx)
+	err := cmd.ExecuteContext(projectstate.WithLifecycleHome(ctx, os.Getenv("APC_TEST_LIFECYCLE_HOME")))
 	return strings.ReplaceAll(output.String(), os.Getenv("APC_CLIENT_POD_NAME"), "log-fixture"), err
 }
 
@@ -86,6 +87,9 @@ func TestWholePodPreflightAndMutation(t *testing.T) {
 			}
 			if tt.fail && tt.wantCall != "" && !strings.Contains(output, "backend failed (exit status 125)") {
 				t.Errorf("missing backend error in %q", output)
+			}
+			if tt.scenario == "partial-remove" && !strings.Contains(output, "changed state from running to stopped") {
+				t.Errorf("missing verified pod state change in %q", output)
 			}
 			calls := readClientFixture(t, dir, "calls")
 			if strings.Contains(calls, "exact-pod\n") != tt.exact {

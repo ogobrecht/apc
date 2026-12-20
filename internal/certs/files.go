@@ -26,13 +26,11 @@ type fileContent struct {
 }
 
 func inspect(ctx context.Context, dir *os.Root, name string, key bool) (*fileContent, error) {
-	return inspectOutput(ctx, dir, name, key, nil)
+	return readVerifiedOutput(ctx, dir, name, key, nil)
 }
 
-// inspectOutput can also protect a key after verifying it against the preflight
-// stamp. Change permissions on the checked handle so a path swap cannot
-// redirect the change to a different file.
-func inspectOutput(ctx context.Context, dir *os.Root, name string, key bool, protect *stamp) (*fileContent, error) {
+// readVerifiedOutput reads the entry and optionally acts on its verified open handle.
+func readVerifiedOutput(ctx context.Context, dir *os.Root, name string, key bool, afterRead func(*os.File, *fileContent) error) (*fileContent, error) {
 	before, err := safepath.ExactEntry(dir, name)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -94,14 +92,8 @@ func inspectOutput(ctx context.Context, dir *os.Root, name string, key bool, pro
 		!info.ModTime().Equal(current.ModTime()) || info.Mode() != current.Mode() {
 		return nil, fmt.Errorf("output %q changed while reading", name)
 	}
-	if protect != nil {
-		if !matches(content, protect) {
-			return nil, errors.New("private key changed since validation")
-		}
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		if err := protectKey(file); err != nil {
+	if afterRead != nil {
+		if err := afterRead(file, content); err != nil {
 			return nil, err
 		}
 	}
@@ -172,7 +164,18 @@ func (w *workflow) tightenRootKey(root plan) error {
 	if err := safepath.VerifyParent(path, dir); err != nil {
 		return err
 	}
-	if _, err := inspectOutput(w.ctx, dir, filepath.Base(path), true, &before.file.stamp); err != nil {
+	// Change permissions on the verified handle so swapping the path cannot
+	// redirect the change to a different file.
+	_, err = readVerifiedOutput(w.ctx, dir, filepath.Base(path), true, func(file *os.File, content *fileContent) error {
+		if !matches(content, &before.file.stamp) {
+			return errors.New("private key changed since validation")
+		}
+		if err := w.ctx.Err(); err != nil {
+			return err
+		}
+		return protectKey(file)
+	})
+	if err != nil {
 		return err
 	}
 	current, err := w.observe(root.paths)

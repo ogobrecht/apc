@@ -211,12 +211,8 @@ func inspectStartTarget(ctx context.Context, adapter StartPodman, pod verifiedPo
 	if err != nil {
 		return startTarget{}, err
 	}
-	settings, err := container.StartSettings()
-	if err != nil {
-		err = unverifiable("service configuration")
-	} else {
-		err = verifyServiceSettings(ctx, adapter, settings, desired)
-	}
+	settings, settingsErr := container.StartSettings()
+	err = errors.Join(settingsErr, verifyServiceSettings(ctx, adapter, settings, desired))
 	if ctx.Err() != nil {
 		return startTarget{}, ctx.Err()
 	}

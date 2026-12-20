@@ -106,7 +106,7 @@ func TestNamedRestartAndRemove(t *testing.T) {
 			cmd.SetArgs(append([]string{test.command, "--config", filepath.Join(dir, "project.toml")}, test.args...))
 			cmd.SetOut(&stdout)
 			cmd.SetErr(&stderr)
-			err := cmd.ExecuteContext(t.Context())
+			err := cmd.ExecuteContext(projectstate.WithLifecycleHome(t.Context(), t.TempDir()))
 			if test.wantErr == "" {
 				if err != nil || stderr.Len() != 0 {
 					t.Errorf("%s = %v, stderr = %q", test.command, err, &stderr)
@@ -127,8 +127,9 @@ func TestNamedRestartAndRemove(t *testing.T) {
 
 func TestNamedRemoveWaitsBeforePreflight(t *testing.T) {
 	dir := setupLifecycleProject(t, strings.Repeat("a", 64), strings.Repeat("b", 64), "")
-	err := projectstate.WithLifecycle(t.Context(), "stop-fixture", func(projectstate.Lifecycle) error {
-		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	lifecycleCtx := projectstate.WithLifecycleHome(t.Context(), t.TempDir())
+	err := projectstate.WithLifecycle(lifecycleCtx, "stop-fixture", func(projectstate.Lifecycle) error {
+		ctx, cancel := context.WithTimeout(lifecycleCtx, 100*time.Millisecond)
 		defer cancel()
 		cmd := cli.NewRootCommand("dev")
 		cmd.SetArgs([]string{"remove", "--config", filepath.Join(dir, "project.toml"), "db"})

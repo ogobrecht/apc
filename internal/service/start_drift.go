@@ -122,8 +122,8 @@ func publishAddress(value string) (string, bool) {
 }
 
 // Podman 4.3.1 retains the original argv, including the separator and image
-// spelling. Recognize the create form emitted by APC and fail closed on other
-// forms, which could contain flags changing any of the managed settings.
+// spelling. Recognize the create form emitted by APC. Other forms can still
+// supply effective settings through the structured inspection fields.
 func recordedService(container podman.StartSettings) (config.Container, bool) {
 	args := container.Config.CreateCommand
 	start := slices.Index(args, "create")
@@ -162,21 +162,25 @@ type imageCommandInspector interface {
 
 func verifyServiceSettings(ctx context.Context, adapter imageCommandInspector, container podman.StartSettings, desired config.Container) error {
 	recorded, ok := recordedService(container)
+	var imageErr error
 	if !ok || container.ImageName == "" {
-		return unverifiable("service image reference and creation settings")
-	}
-	if recorded.Image != desired.Image {
-		return drift("service image reference")
+		imageErr = unverifiable("service image reference")
+	} else if recorded.Image != desired.Image {
+		imageErr = drift("service image reference")
 	}
 
 	return errors.Join(
-		verifyServiceCommand(ctx, adapter, container, recorded.Command, desired.Command),
-		verifyEnvironment(container.Config.Environment, recorded.Environment, desired.Environment),
-		verifyMounts(container.Mounts, recorded.Volumes, desired.Volumes),
+		imageErr,
+		verifyServiceCommand(ctx, adapter, container, recorded.Command, desired.Command, ok),
+		verifyEnvironment(container.Config.Environment, recorded.Environment, desired.Environment, ok),
+		verifyMounts(container.Mounts, recorded.Volumes, desired.Volumes, ok),
 	)
 }
 
-func verifyServiceCommand(ctx context.Context, adapter imageCommandInspector, container podman.StartSettings, recorded, desired []string) error {
+func verifyServiceCommand(ctx context.Context, adapter imageCommandInspector, container podman.StartSettings, recorded, desired []string, recordedOK bool) error {
+	if len(desired) == 0 && !recordedOK {
+		return unverifiable("service command with the original image default")
+	}
 	var actual []string
 	if err := json.Unmarshal(container.Config.Command, &actual); err != nil {
 		return unverifiable("service command")
@@ -207,14 +211,19 @@ func literalEnvironment(entries []string) (map[string]string, bool) {
 	return env, true
 }
 
-func verifyEnvironment(observed *[]string, recorded, desired []string) error {
-	before, beforeOK := literalEnvironment(recorded)
+func verifyEnvironment(observed *[]string, recorded, desired []string, recordedOK bool) error {
 	after, afterOK := literalEnvironment(desired)
-	if !beforeOK || !afterOK {
+	if !afterOK {
 		return unverifiable("service environment (non-literal entries)")
 	}
-	if !maps.Equal(before, after) {
-		return drift("service environment")
+	if recordedOK {
+		before, beforeOK := literalEnvironment(recorded)
+		if !beforeOK {
+			return unverifiable("service environment (non-literal entries)")
+		}
+		if !maps.Equal(before, after) {
+			return drift("service environment")
+		}
 	}
 	if observed == nil {
 		return unverifiable("service environment")
@@ -227,6 +236,9 @@ func verifyEnvironment(observed *[]string, recorded, desired []string) error {
 		if actual, found := effective[key]; !found || actual != value {
 			return drift("service environment")
 		}
+	}
+	if !recordedOK {
+		return unverifiable("additional service environment overrides")
 	}
 	return nil
 }
@@ -265,14 +277,19 @@ func volumeSet(values []string) (map[string]serviceVolume, bool) {
 	return result, true
 }
 
-func verifyMounts(observed []podman.ContainerMount, recorded, desired []string) error {
-	before, beforeOK := volumeSet(recorded)
+func verifyMounts(observed []podman.ContainerMount, recorded, desired []string, recordedOK bool) error {
 	after, afterOK := volumeSet(desired)
-	if !beforeOK || !afterOK {
+	if !afterOK {
 		return unverifiable("service mounts with repeated destinations")
 	}
-	if !maps.Equal(before, after) {
-		return drift("service mounts")
+	if recordedOK {
+		before, beforeOK := volumeSet(recorded)
+		if !beforeOK {
+			return unverifiable("service mounts with repeated destinations")
+		}
+		if !maps.Equal(before, after) {
+			return drift("service mounts")
+		}
 	}
 	for _, volume := range after {
 		index := slices.IndexFunc(observed, func(m podman.ContainerMount) bool { return m.Destination == volume.destination })
@@ -313,6 +330,9 @@ func verifyMounts(observed []podman.ContainerMount, recorded, desired []string) 
 		if !readOnly && !*mount.RW {
 			return drift("service mount access")
 		}
+	}
+	if !recordedOK {
+		return unverifiable("additional service mounts")
 	}
 	return nil
 }

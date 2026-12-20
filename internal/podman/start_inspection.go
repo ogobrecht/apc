@@ -54,16 +54,50 @@ type ContainerMount struct {
 	Propagation string
 }
 
-// StartSettings reads the additional fields required for startup without
-// imposing those fields on read-only inspection or log commands.
+// StartSettings reads additional startup observations independently. When a
+// field is malformed, it returns an error and leaves that field unset.
 func (container ContainerInspection) StartSettings() (StartSettings, error) {
-	var settings StartSettings
-	if err := json.Unmarshal(container.JSON, &settings); err != nil {
-		var field *json.UnmarshalTypeError
-		if errors.As(err, &field) {
-			return StartSettings{}, fmt.Errorf("could not verify service setting %s from Podman inspection", field.Field)
-		}
+	var raw struct {
+		Image     json.RawMessage
+		ImageName json.RawMessage
+		State     json.RawMessage
+		Config    json.RawMessage
+		Mounts    json.RawMessage
+	}
+	if err := json.Unmarshal(container.JSON, &raw); err != nil {
 		return StartSettings{}, errors.New("could not verify service settings from Podman inspection")
 	}
-	return settings, nil
+
+	var settings StartSettings
+	err := errors.Join(
+		readStartSetting(raw.Image, "Image", &settings.ImageID),
+		readStartSetting(raw.ImageName, "ImageName", &settings.ImageName),
+		readStartSetting(raw.State, "State", &settings.State),
+		readStartSetting(raw.Mounts, "Mounts", &settings.Mounts),
+	)
+	var cfg struct {
+		CreateCommand json.RawMessage
+		Cmd           json.RawMessage
+		Env           json.RawMessage
+	}
+	if configErr := readStartSetting(raw.Config, "Config", &cfg); configErr != nil {
+		return settings, errors.Join(err, configErr)
+	}
+	settings.Config.Command = cfg.Cmd
+	return settings, errors.Join(
+		err,
+		readStartSetting(cfg.CreateCommand, "Config.CreateCommand", &settings.Config.CreateCommand),
+		readStartSetting(cfg.Env, "Config.Env", &settings.Config.Environment),
+	)
+}
+
+func readStartSetting[T any](raw json.RawMessage, field string, dst *T) error {
+	if len(raw) != 0 {
+		var value T
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return fmt.Errorf("could not verify service setting %s from Podman inspection", field)
+		}
+		*dst = value
+	}
+	return nil
 }

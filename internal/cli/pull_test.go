@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/ogobrecht/apc/internal/cli"
+	"github.com/ogobrecht/apc/internal/projectstate"
 )
 
 func TestPullProject(t *testing.T) {
@@ -300,7 +301,7 @@ exit 125
 	cmd.SetArgs([]string{"start"})
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetErr(stderr)
-	err = cmd.ExecuteContext(t.Context())
+	err = cmd.ExecuteContext(projectstate.WithLifecycleHome(t.Context(), t.TempDir()))
 	if err == nil || !strings.Contains(err.Error(), "host bind source") {
 		t.Fatalf("start error = %v, want the bind check after image preparation", err)
 	}

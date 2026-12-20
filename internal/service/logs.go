@@ -66,17 +66,16 @@ func LogProjectServices(ctx context.Context, adapter ServiceLogger, project *con
 		streams.Go(func() {
 			defer stopProcess()
 			err := adapter.ContainerLogs(processCtx, target.container.ID, options.Follow, &stdout, &stderr)
-			if writeErr := errors.Join(stdout.finish(), stderr.finish()); writeErr != nil {
+			writeErr := errors.Join(stdout.finish(), stderr.finish())
+			switch {
+			case writeErr != nil:
 				err = fmt.Errorf("write log output: %w", writeErr)
-			}
-			if err == nil {
+			case err == nil:
 				return
-			}
-			if options.Follow && podman.Interrupted(ctx) && errors.Is(err, context.Canceled) {
+			case options.Follow && podman.Interrupted(ctx) && errors.Is(err, context.Canceled):
 				return
-			}
-			// A sibling's failure already explains cancellation of this stream.
-			if errors.Is(err, context.Canceled) && streamsCtx.Err() != nil && ctx.Err() == nil {
+			case errors.Is(err, context.Canceled) && streamsCtx.Err() != nil && ctx.Err() == nil:
+				// A sibling's failure already explains cancellation of this stream.
 				return
 			}
 			failures[i] = fmt.Errorf("logs for service %q: %w", target.name, err)
