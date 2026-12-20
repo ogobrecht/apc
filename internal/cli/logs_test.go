@@ -67,16 +67,16 @@ func TestLogsSelection(t *testing.T) {
 		{
 			name:      "mixed lengths align across streams",
 			services:  []string{"web", "db", "worker"},
-			wantOut:   "    [db] | database ready\n   [web] | \n   [web] | final fragment\n   [web] | ready\n[worker] | worker ready\n",
-			wantErr:   []string{"    [db] | database stderr\n", "   [web] | workload stderr\n"},
+			wantOut:   "[db]     | database ready\n[web]    | \n[web]    | final fragment\n[web]    | ready\n[worker] | worker ready\n",
+			wantErr:   []string{"[db]     | database stderr\n", "[web]    | workload stderr\n"},
 			wantCalls: []string{"logs read db-id", "logs read web-id", "logs read worker-id"},
 		},
 		{
 			name:      "filtered selection sets its own width",
 			services:  []string{"web", "db", "worker"},
 			args:      []string{"web", "db"},
-			wantOut:   " [db] | database ready\n[web] | \n[web] | final fragment\n[web] | ready\n",
-			wantErr:   []string{" [db] | database stderr\n", "[web] | workload stderr\n"},
+			wantOut:   "[db]  | database ready\n[web] | \n[web] | final fragment\n[web] | ready\n",
+			wantErr:   []string{"[db]  | database stderr\n", "[web] | workload stderr\n"},
 			wantCalls: []string{"logs read db-id", "logs read web-id"},
 		},
 		{
@@ -287,7 +287,7 @@ fi
 				}
 			}
 			slices.Sort(lines)
-			if want := []string{" [db] | streaming db-id\n", "[web] | streaming web-id\n"}; !slices.Equal(lines, want) {
+			if want := []string{"[db]  | streaming db-id\n", "[web] | streaming web-id\n"}; !slices.Equal(lines, want) {
 				t.Errorf("output = %q, want %q", lines, want)
 			}
 		})

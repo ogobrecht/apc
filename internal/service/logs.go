@@ -61,8 +61,9 @@ func LogProjectServices(ctx context.Context, adapter ServiceLogger, project *con
 		serviceIndex := serviceIndices[target.name]
 		padding := strings.Repeat(" ", nameWidth-len(target.name))
 		bracketedName := "[" + target.name + "]"
-		stdoutPrefix := padding + options.StyleName(bracketedName, serviceIndex, false) + separator
-		stderrPrefix := padding + options.StyleName(bracketedName, serviceIndex, true) + separator
+		suffix := padding + separator
+		stdoutPrefix := options.StyleName(bracketedName, serviceIndex, false) + suffix
+		stderrPrefix := options.StyleName(bracketedName, serviceIndex, true) + suffix
 		processCtx, stopProcess := context.WithCancel(streamsCtx)
 		stdout := logLineWriter{out: options.Stdout, mu: &outputMu, prefix: stdoutPrefix, stopProcess: stopProcess}
 		stderr := logLineWriter{out: options.Stderr, mu: &outputMu, prefix: stderrPrefix, stopProcess: stopProcess}
