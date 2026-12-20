@@ -12,7 +12,8 @@ import (
 	"path/filepath"
 )
 
-const stateFile = "apc.state.json"
+// StateFilename is the workflow snapshot entry beside the configuration.
+const StateFilename = "apc.state.json"
 
 // ErrMissing indicates that no project snapshot has been published.
 var ErrMissing = errors.New("project state is missing")
@@ -37,7 +38,7 @@ func Read(configDir string) (Snapshot, error) {
 }
 
 func readProject(configDir string, load func(*os.Root) (Snapshot, *snapshotFile, error)) (Snapshot, *snapshotFile, error) {
-	path := filepath.Join(configDir, stateFile)
+	path := filepath.Join(configDir, StateFilename)
 	dir, err := openProjectDir(configDir)
 	if err != nil {
 		return Snapshot{}, nil, stateError(path, err)
@@ -88,7 +89,7 @@ func (l *Locked) readCurrent() (Snapshot, *snapshotFile, error) {
 }
 
 func (l *Locked) readCurrentWith(load func(*os.Root) (Snapshot, *snapshotFile, error)) (Snapshot, *snapshotFile, error) {
-	path := filepath.Join(l.dir.Name(), stateFile)
+	path := filepath.Join(l.dir.Name(), StateFilename)
 	if err := l.checkLock(); err != nil {
 		return Snapshot{}, nil, stateError(path, err)
 	}
@@ -155,14 +156,14 @@ func (l *Locked) checkBaseline() (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	if l.baseline == nil || !l.baseline.sameFileAndBytes(current) {
-		return Snapshot{}, stateError(filepath.Join(l.dir.Name(), stateFile), errors.New("snapshot changed since it was read"))
+		return Snapshot{}, stateError(filepath.Join(l.dir.Name(), StateFilename), errors.New("snapshot changed since it was read"))
 	}
 	return snapshot, nil
 }
 
 func (l *Locked) write(snapshot Snapshot, previous *snapshotFile, replace func(*os.Root, string, string) error) error {
 	if err := l.writeSnapshot(snapshot, previous, replace); err != nil {
-		return stateError(filepath.Join(l.dir.Name(), stateFile), fmt.Errorf("publish: %w", err))
+		return stateError(filepath.Join(l.dir.Name(), StateFilename), fmt.Errorf("publish: %w", err))
 	}
 	return nil
 }
@@ -216,7 +217,7 @@ func stageSnapshot(dir *os.Root, data []byte, publish func(string, *snapshotFile
 }
 
 func (l *Locked) publishStagedSnapshot(staged string, source, previous *snapshotFile, replace func(*os.Root, string, string) error) error {
-	return publishStagedFile(l.ctx, l.dir, stateFile, staged, source, previous, l.checkLock, replace)
+	return publishStagedFile(l.ctx, l.dir, StateFilename, staged, source, previous, l.checkLock, replace)
 }
 
 func publishStagedFile(ctx context.Context, dir *os.Root, name, staged string, source, previous *snapshotFile,

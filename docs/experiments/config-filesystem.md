@@ -44,8 +44,8 @@ All five runs passed on each combination below with Go 1.27.4. On all three file
 
 ## Project state filesystem verification
 
-The commands test the current project state layout. Recorded sample paths using
-`.apc/state.json` or `.apc/state.lock` refer to the earlier pre-release layout.
+The commands use `apc.state.json` and `apc.lock` beside the configuration. Paths under
+`.apc/` in the historical results refer to the earlier pre-release layout.
 
 The [project state tests](../../internal/projectstate/process_test.go) launch independent processes to initialize and update a single project through directory aliases. They exercise cancelled waits, caller deadlines, APC's default ten-second deadline, and interruption with a complete staged file both before and after replacement. The owner-exit tests kill the owner after the waiter encounters contention through an alternate path. The same waiter acquires the original lock file and publishes its ownership record, initializing missing state or preserving the existing identity, ownership, and pending recovery record. The default deadline test advances the waiting process's clock while a separate process holds the actual filesystem lock. The tests also keep a read handle open across replacement, check concurrent reads for complete snapshots, and verify that an earlier recovery record survives both interruption cases.
 
@@ -97,21 +97,21 @@ While the holder is still running, start the cancellation check from the waiting
 & .\projectstate.test.exe '-test.run=^TestStatePeer$' '--' probe-cancelled $project peer
 ```
 
-Wait for `ready`, which the waiter prints after its first attempt encounters the held lock. Press `Ctrl+C` in the waiter's terminal before the ten-second deadline. The probe passes only if it encounters contention, observes cancellation, and verifies that the snapshot is the same file with identical bytes or remains absent. Stop the holder with `Ctrl+C`, then publish from the waiting environment and inspect the state. The `peer` ownership record should contain the published project ID.
+Wait for `ready`, which the waiter prints after its first attempt encounters the held lock. Press `Ctrl+C` in the waiter's terminal before the ten-second deadline. The probe passes only if it encounters contention, observes cancellation, and verifies that the snapshot is the same file with identical bytes or remains absent. Stop the holder with `Ctrl+C`, then publish from the waiting environment and inspect the state. The `peer` ownership record should contain the published snapshot ID.
 
 On Unix, the automated suite sends `SIGINT` to the separate waiter after this checkpoint with both missing and published state. It lets the waiter exit while the holder is still running, then terminates the holder and verifies that a new writer can publish through the alternate path. The published case also checks that the original ID and recovery record survive. Use the two-terminal procedure to exercise `Ctrl+C` on Windows.
 
 ```sh
 printf g | /tmp/projectstate.test -test.run='^TestStatePeer$' -- update "$project" peer
-cat "$project/.apc/state.json"
+cat "$project/apc.state.json"
 ```
 
 ```powershell
 'g' | & .\projectstate.test.exe '-test.run=^TestStatePeer$' '--' update $project peer
-Get-Content -LiteralPath (Join-Path $project '.apc/state.json')
+Get-Content -LiteralPath (Join-Path $project 'apc.state.json')
 ```
 
-In both environments, read the published snapshot and confirm the same project ID and `peer` record. The `update` probe requires a fresh ownership key and rejects a repeated key before staging a snapshot. For the initialized-project case, start a holder that publishes a pending recovery record while retaining the lock. Use a fresh recovery key. The holder rejects an existing key and preserves the published snapshot. Run both `probe-blocked` and `probe-cancelled` in the other environment once the holder prints `ready`.
+In both environments, read the published snapshot and confirm the same snapshot ID and `peer` record. The `update` probe requires a fresh ownership key and rejects a repeated key before staging a snapshot. For the initialized-project case, start a holder that publishes a pending recovery record while retaining the lock. Use a fresh recovery key. The holder rejects an existing key and preserves the published snapshot. Run both `probe-blocked` and `probe-cancelled` in the other environment once the holder prints `ready`.
 
 ```sh
 /tmp/projectstate.test -test.run='^TestStatePeer$' -- probe-hold-recovery "$project" downloads
@@ -121,7 +121,7 @@ In both environments, read the published snapshot and confirm the same project I
 & .\projectstate.test.exe '-test.run=^TestStatePeer$' '--' probe-hold-recovery $project downloads
 ```
 
-Check that the published snapshot retains the same project ID and `peer` record and contains `{"phase":"pending"}` under `recovery.downloads`. After the contention check succeeds, stop the holder with `Ctrl+C` and confirm that the recovery record remains visible. Start an unlocked reader in the holder's terminal and wait for `ready`.
+Check that the published snapshot retains the same snapshot ID and `peer` record and contains `{"phase":"pending"}` under `recovery.downloads`. After the contention check succeeds, stop the holder with `Ctrl+C` and confirm that the recovery record remains visible. Start an unlocked reader in the holder's terminal and wait for `ready`.
 
 ```sh
 /tmp/projectstate.test -test.run='^TestStatePeer$' -- probe-read "$project" second-peer
@@ -131,7 +131,7 @@ Check that the published snapshot retains the same project ID and `peer` record 
 & .\projectstate.test.exe '-test.run=^TestStatePeer$' '--' probe-read $project second-peer
 ```
 
-From the other environment, run the publication command with `peer` replaced by `second-peer`. After it succeeds, press Enter in the reader's terminal. Before reporting `ready`, the probe validates the baseline with APC's normal state reader and checks that the retained handle matches the validated file and bytes. After publication, it checks that the original open handle still returns the exact previous bytes. After reopening, it checks that the project ID and all earlier ownership and recovery records are intact and that the `second-peer` ownership record was added. It compares records after applying the writer's JSON compaction and HTML escaping. Repeat both cases with the host and guest roles reversed, using a fresh disposable directory. Record the share provider, filesystem, deadline and cancellation results, outcome after holder exit, and open-reader result in both directions.
+From the other environment, run the publication command with `peer` replaced by `second-peer`. After it succeeds, press Enter in the reader's terminal. Before reporting `ready`, the probe validates the baseline with APC's normal state reader and checks that the retained handle matches the validated file and bytes. After publication, it checks that the original open handle still returns the exact previous bytes. After reopening, it checks that the snapshot ID and all earlier ownership and recovery records are intact and that the `second-peer` ownership record was added. It compares records after applying the writer's JSON compaction and HTML escaping. Repeat both cases with the host and guest roles reversed, using a fresh disposable directory. Record the share provider, filesystem, deadline and cancellation results, outcome after holder exit, and open-reader result in both directions.
 
 #### Waiting writer after owner interruption
 
@@ -145,9 +145,9 @@ Use a fresh disposable project directory. Start `probe-hold "$project" peer` as 
 & .\projectstate.test.exe '-test.run=^TestStatePeer$' '--' probe-wait-owner-exit $project waiting-writer
 ```
 
-Once the writer prints `ready` after encountering contention, confirm that `.apc/state.json` is absent. Interrupt the holder with `Ctrl+C` before the waiter's ten-second deadline. The same waiting process should acquire the lock, initialize the missing state, and publish its `waiting-writer` ownership record. Confirm in both environments that the record matches the published project ID. Before publishing, the waiter requires observed contention and checks under the lock that the snapshot is still absent or is the same file with identical bytes from before the wait.
+Once the writer prints `ready` after encountering contention, confirm that `apc.state.json` is absent. Interrupt the holder with `Ctrl+C` before the waiter's ten-second deadline. The same waiting process should acquire the lock, initialize the missing state, and publish its `waiting-writer` ownership record. Confirm in both environments that the record matches the published snapshot ID. Before publishing, the waiter requires observed contention and checks under the lock that the snapshot is still absent or is the same file with identical bytes from before the wait.
 
-On a fresh fixture, run `update` with the key `earlier-writer`, then use `probe-hold-recovery "$project" downloads` as shown above to publish a pending recovery record and keep the lock held. Before starting the waiter, record the published snapshot's contents and hash. Once the waiter prints `ready`, verify the hash is unchanged and interrupt the holder. In both environments, confirm that the original ID, the `earlier-writer` ownership record, and the pending `downloads` recovery record survived, and that `waiting-writer` contains the original project ID. Repeat both cases with host and guest roles reversed on fresh fixtures.
+On a fresh fixture, run `update` with the key `earlier-writer`, then use `probe-hold-recovery "$project" downloads` as shown above to publish a pending recovery record and keep the lock held. Before starting the waiter, record the published snapshot's contents and hash. Once the waiter prints `ready`, verify the hash is unchanged and interrupt the holder. In both environments, confirm that the original ID, the `earlier-writer` ownership record, and the pending `downloads` recovery record survived, and that `waiting-writer` contains the original snapshot ID. Repeat both cases with host and guest roles reversed on fresh fixtures.
 
 #### Competing writers across the share
 
@@ -171,9 +171,9 @@ Start the second writer from the other environment.
 & .\projectstate.test.exe '-test.run=^TestStatePeer$' '--' probe-wait-update $project second first
 ```
 
-The waiter's last argument is the first writer's ownership key. Use fresh keys for both writers. When the second writer prints `ready` after encountering contention, press Enter in the first writer's terminal before the waiter's ten-second deadline. Both writers should succeed. The waiter checks that the first writer published its ownership record before adding its own. Read `.apc/state.json` in both environments and confirm that the `first` and `second` ownership records both equal `project_id`. The waiter fails before writing if it acquires the lock without contention or if the first writer's publication is missing.
+The waiter's last argument is the first writer's ownership key. Use fresh keys for both writers. When the second writer prints `ready` after encountering contention, press Enter in the first writer's terminal before the waiter's ten-second deadline. Both writers should succeed. The waiter checks that the first writer published its ownership record before adding its own. Read `apc.state.json` in both environments and confirm that the `first` and `second` ownership records both equal `snapshot_id`. The waiter fails before writing if it acquires the lock without contention or if the first writer's publication is missing.
 
-Before repeating with new ownership keys, run `probe-hold-recovery "$project" downloads` as shown above to add a pending recovery record. Wait for `ready` and press Enter to release that lock. The competing waiter checks that the holder's publication retains the project ID and earlier ownership and recovery records it read before waiting. After both writers succeed, confirm in both environments that all four ownership records contain the original project ID and the `downloads` recovery record is still pending. Repeat both stages on a fresh directory with host and guest roles reversed.
+Before repeating with new ownership keys, run `probe-hold-recovery "$project" downloads` as shown above to add a pending recovery record. Wait for `ready` and press Enter to release that lock. The competing waiter checks that the holder's publication retains the snapshot ID and earlier ownership and recovery records it read before waiting. After both writers succeed, confirm in both environments that all four ownership records contain the original snapshot ID and the `downloads` recovery record is still pending. Repeat both stages on a fresh directory with host and guest roles reversed.
 
 #### Interrupted first publication across the share
 
@@ -187,13 +187,13 @@ Use a fresh disposable project directory. Start initialization in the writer's e
 & .\projectstate.test.exe '-test.run=^TestStatePeer$' '--' before-initialize $project peer
 ```
 
-In the reader's environment, verify that `.apc/state.json` is absent and record the `project_id` from the staged `.apc/.state-*` file. Stop the writer with `Ctrl+C` while it is at the checkpoint. Verify that the staged file still contains the same ID and that `state.json` remains absent. Run the `update` command above from the reader's environment. In both environments, check that `state.json` contains a different project ID and that the `peer` ownership record matches that new ID. Repeat with host and guest roles reversed on a fresh fixture.
+In the reader's environment, verify that `apc.state.json` is absent and record the `snapshot_id` from the staged `.state-*` file. Stop the writer with `Ctrl+C` while it is at the checkpoint. Verify that the staged file still contains the same ID and that `apc.state.json` remains absent. Run the `update` command above from the reader's environment. In both environments, check that `apc.state.json` contains a different snapshot ID and that the `peer` ownership record matches that new ID. Repeat with host and guest roles reversed on a fresh fixture.
 
-On another empty fixture, substitute `after-initialize` for `before-initialize`. At `ready`, verify from the reader's environment that `.apc/state.json` contains a complete version 1 snapshot and that no staged `.apc/.state-*` file remains. Record the ID and hash (`cksum` on Unix or `Get-FileHash` in PowerShell). Send `Ctrl+C` to the writer and verify that the published hash is unchanged before retrying. Run `update` from the reader's environment. In both environments, check that the published ID stays the same and that the new ownership record equals that ID. Repeat with the host and guest roles reversed on another empty fixture.
+On another empty fixture, substitute `after-initialize` for `before-initialize`. At `ready`, verify from the reader's environment that `apc.state.json` contains a complete version 1 snapshot and that no staged `.state-*` file remains. Record the ID and hash (`cksum` on Unix or `Get-FileHash` in PowerShell). Send `Ctrl+C` to the writer and verify that the published hash is unchanged before retrying. Run `update` from the reader's environment. In both environments, check that the published ID stays the same and that the new ownership record equals that ID. Repeat with the host and guest roles reversed on another empty fixture.
 
 #### Interrupted updates across the share
 
-Use two initialized fixtures with the pending `downloads` recovery record and at least one ownership record. Prepare each fixture with `update` and `probe-hold-recovery` as shown above. In the reader's environment, record the contents and hash of `.apc/state.json` using `cksum` on Unix or `Get-FileHash` in PowerShell. In the writer's environment, start the before-publication checkpoint on the first fixture.
+Use two initialized fixtures with the pending `downloads` recovery record and at least one ownership record. Prepare each fixture with `update` and `probe-hold-recovery` as shown above. In the reader's environment, record the contents and hash of `apc.state.json` using `cksum` on Unix or `Get-FileHash` in PowerShell. In the writer's environment, start the before-publication checkpoint on the first fixture.
 
 ```sh
 /tmp/projectstate.test -test.run='^TestStatePeer$' -- before-replace "$project" certificates
@@ -203,9 +203,9 @@ Use two initialized fixtures with the pending `downloads` recovery record and at
 & .\projectstate.test.exe '-test.run=^TestStatePeer$' '--' before-replace $project certificates
 ```
 
-Once the writer prints `ready`, compare the published snapshot's hash from the reader's environment with the baseline. Verify that the staged `.apc/.state-*` snapshot contains the same project ID, the earlier ownership records, and both recovery records. Record its hash. Stop the writer with `Ctrl+C` and check both hashes again. The published hash must still match the baseline, and the staged hash must match the hash at `ready`. From the reader's environment, run `update` with a fresh ownership key. Read the resulting snapshot from both environments and confirm that it keeps the original ID, the prior ownership records, and the pending `downloads` record. It must include the fresh ownership record and have no `certificates` recovery record.
+Once the writer prints `ready`, compare the published snapshot's hash from the reader's environment with the baseline. Verify that the staged `.state-*` snapshot contains the same snapshot ID, the earlier ownership records, and both recovery records. Record its hash. Stop the writer with `Ctrl+C` and check both hashes again. The published hash must still match the baseline, and the staged hash must match the hash at `ready`. From the reader's environment, run `update` with a fresh ownership key. Read the resulting snapshot from both environments and confirm that it keeps the original ID, the prior ownership records, and the pending `downloads` record. It must include the fresh ownership record and have no `certificates` recovery record.
 
-Use the second fixture and run the same checkpoint command with `after-replace` in place of `before-replace`. At `ready`, the reader must see the earlier project ID, ownership records, and pending `downloads` record, plus `{"phase":"published"}` under `recovery.certificates`. Verify that the new hash differs from the baseline and that no staged snapshot remains. Stop the writer with `Ctrl+C` and confirm that the hash remains the same as it was at `ready`. From the reader's environment, run `update` with a fresh ownership key. Confirm from both environments that the resulting snapshot contains the new ownership record and retains the original ID, earlier ownership records, and both recovery records. Repeat both checkpoints with host and guest roles reversed using fresh fixtures.
+Use the second fixture and run the same checkpoint command with `after-replace` in place of `before-replace`. At `ready`, the reader must see the earlier snapshot ID, ownership records, and pending `downloads` record, plus `{"phase":"published"}` under `recovery.certificates`. Verify that the new hash differs from the baseline and that no staged snapshot remains. Stop the writer with `Ctrl+C` and confirm that the hash remains the same as it was at `ready`. From the reader's environment, run `update` with a fresh ownership key. Confirm from both environments that the resulting snapshot contains the new ownership record and retains the original ID, earlier ownership records, and both recovery records. Repeat both checkpoints with host and guest roles reversed using fresh fixtures.
 
 Both update checkpoints require a fresh recovery key. They reject a key that already exists, so repeating the probe cannot replace that record or publish an identical snapshot. Pressing Enter at either update checkpoint fails the probe. The snapshot keeps the bytes visible at that checkpoint. The automated tests verify that the writer's exit status matches the requested termination at the update and initialization checkpoints. A separate process then adds a fresh ownership record and verifies that the project retains the recovery records from the last publication.
 

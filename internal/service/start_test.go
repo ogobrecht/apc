@@ -42,8 +42,7 @@ func TestStartPreflightBlocksPreparation(t *testing.T) {
 		{"running drift", "service environment differs", func(project *config.Project, backend *startBackend) {
 			container := backend.containers["project-b"]
 			settings, _ := container.StartSettings()
-			settings.State.Status = "running"
-			container.JSON = settingsJSON(settings)
+			container.JSON = settingsJSON(settings, "running")
 			backend.containers["project-b"] = container
 			project.Services["b"] = config.Container{Image: "image:b", Environment: []string{"PASSWORD=private-value"}}
 		}},
@@ -51,7 +50,7 @@ func TestStartPreflightBlocksPreparation(t *testing.T) {
 			container := backend.containers["project-b"]
 			settings, _ := container.StartSettings()
 			settings.Config.CreateCommand = []string{"podman", "create", "--entrypoint", "shell", "image:b"}
-			container.JSON = settingsJSON(settings)
+			container.JSON = settingsJSON(settings, "created")
 			backend.containers["project-b"] = container
 			project.Services["b"] = config.Container{Image: "image:b", Command: []string{"private-value"}}
 		}},
@@ -59,7 +58,7 @@ func TestStartPreflightBlocksPreparation(t *testing.T) {
 			container := backend.containers["project-b"]
 			settings, _ := container.StartSettings()
 			settings.Config.CreateCommand = nil
-			container.JSON = settingsJSON(settings)
+			container.JSON = settingsJSON(settings, "created")
 			backend.containers["project-b"] = container
 			project.Services["b"] = config.Container{Image: "image:b", Environment: []string{"PATH=private-value"}}
 		}},
@@ -69,9 +68,24 @@ func TestStartPreflightBlocksPreparation(t *testing.T) {
 			settings.Config.CreateCommand = nil
 			rw := true
 			settings.Mounts = []podman.ContainerMount{{Type: "volume", Name: "cache", Destination: "/work", RW: &rw}}
-			container.JSON = settingsJSON(settings)
+			container.JSON = settingsJSON(settings, "created")
 			backend.containers["project-b"] = container
 			project.Services["b"] = config.Container{Image: "image:b", Volumes: []string{"cache:/work:ro"}}
+		}},
+		{"missing mount", "service mounts differs", func(project *config.Project, backend *startBackend) {
+			replaceStartInspection(backend, `"Mounts":[]`)
+			project.Services["b"] = config.Container{Image: "image:b", Volumes: []string{"cache:/work"}}
+		}},
+		{"mount drift alongside unverifiable access", "service volume mounts differs", func(project *config.Project, backend *startBackend) {
+			replaceStartInspection(backend, `"Mounts":[{"Destination":"/a","Type":"volume","Name":"first"},{"Destination":"/b","Type":"volume","Name":"wrong"}]`)
+			project.Services["b"] = config.Container{Image: "image:b", Volumes: []string{"first:/a", "second:/b"}}
+		}},
+		{"image drift without ImageName", "service image reference differs", func(project *config.Project, backend *startBackend) {
+			replaceStartInspection(backend, `"Config":{"CreateCommand":["podman","create","--","image:old"]}`)
+		}},
+		{"mixed environment drift", "service environment differs", func(project *config.Project, backend *startBackend) {
+			replaceStartInspection(backend, `"Config":{"CreateCommand":["podman","create","--env","MODE=dev","--env","TERM","--","image:b"],"Env":["MODE=dev","TERM=xterm"]}`)
+			project.Services["b"] = config.Container{Image: "image:b", Environment: []string{"MODE=private-value", "TERM"}}
 		}},
 		{"malformed environment with command drift", "service command differs", func(project *config.Project, backend *startBackend) {
 			container := backend.containers["project-b"]
@@ -101,6 +115,34 @@ func TestStartPreflightBlocksPreparation(t *testing.T) {
 	}
 }
 
+func replaceStartInspection(backend *startBackend, fields string) {
+	container := backend.containers["project-b"]
+	container.JSON = []byte(`{"State":{"Status":"created"},` + fields + "}")
+	backend.containers["project-b"] = container
+}
+
+func TestStartEnvironmentWithHostOverrides(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		desired     []string
+		expectDrift bool
+	}{
+		{"unrelated wildcard", []string{"MODE=test", "TERM*"}, true},
+		{"later wildcard may override literal", []string{"MODE=test", "MOD*"}, false},
+		{"later literal overrides wildcard", []string{"MOD*", "MODE=test"}, true},
+		{"later bare name may override literal", []string{"MODE=test", "MODE"}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			observed := []string{"MODE=dev", "TERM=xterm"}
+			err := verifyEnvironment(&observed, nil, test.desired, false)
+			var drift configurationDrift
+			if err == nil || errors.As(err, &drift) != test.expectDrift {
+				t.Fatalf("environment verification = %v, want drift = %v", err, test.expectDrift)
+			}
+		})
+	}
+}
+
 func TestStartWarnsWhenConfigurationCannotBeVerified(t *testing.T) {
 	project, backend := startProjectFixture(t)
 	backend.addContainer("a", "created", project.Services["a"])
@@ -108,7 +150,7 @@ func TestStartWarnsWhenConfigurationCannotBeVerified(t *testing.T) {
 	container.Config.Labels = nil
 	settings, _ := container.StartSettings()
 	settings.Config.Command = []byte(`"not an argument array"`)
-	container.JSON = malformedStartEnvironment(settingsJSON(settings))
+	container.JSON = malformedStartEnvironment(settingsJSON(settings, "created"))
 	backend.containers["project-a"] = container
 
 	var stderr bytes.Buffer
@@ -358,15 +400,14 @@ func (b *startBackend) addContainer(name, status string, service config.Containe
 	container := podman.ContainerInspection{
 		Name: b.pod.Name + "-" + name, ID: "id-" + name, PodID: b.pod.ID,
 	}
-	settings := podman.StartSettings{ImageName: service.Image}
-	settings.State.Status = status
+	var settings podman.StartSettings
 	container.Config.Labels = map[string]string{
 		"managed_by": "apc", "apc.role": "service", "apc.name": name,
 	}
 	settings.Config.CreateCommand = []string{"podman", "create", "--", service.Image}
 	settings.Config.Command = []byte(`["image-default"]`)
 	settings.Config.Environment = &[]string{"PATH=/usr/bin"}
-	container.JSON = settingsJSON(settings)
+	container.JSON = settingsJSON(settings, status)
 	b.containers[container.Name] = container
 	b.pod.Containers = append(b.pod.Containers, podman.PodContainer{ID: container.ID})
 }
@@ -416,8 +457,7 @@ func (b *startBackend) StartContainer(_ context.Context, target podman.Container
 	for name, container := range b.containers {
 		if container.ID == id {
 			settings, _ := container.StartSettings()
-			settings.State.Status = "running"
-			container.JSON = settingsJSON(settings)
+			container.JSON = settingsJSON(settings, "running")
 			b.containers[name] = container
 			return nil
 		}
@@ -426,13 +466,17 @@ func (b *startBackend) StartContainer(_ context.Context, target podman.Container
 }
 
 func (b *startBackend) status(name string) string {
-	settings, _ := b.containers[name].StartSettings()
-	return settings.State.Status
+	status, _ := b.containers[name].Status()
+	return status
 }
 
-func settingsJSON(settings podman.StartSettings) []byte {
+func settingsJSON(settings podman.StartSettings, status string) []byte {
+	fixture := struct {
+		podman.StartSettings
+		State map[string]string
+	}{settings, map[string]string{"Status": status}}
 	// Fixtures use only types guaranteed to be JSON encodable.
-	data, err := json.Marshal(settings)
+	data, err := json.Marshal(fixture)
 	if err != nil {
 		panic(err)
 	}

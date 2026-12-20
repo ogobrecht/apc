@@ -29,6 +29,14 @@ func (p publication) paths() paths {
 	return paths{p.Files[certRole].Path, p.Files[keyRole].Path}
 }
 
+func (w *workflow) recordLeafPaths(service string, outputs paths) error {
+	if w.leaves == nil {
+		w.leaves = make(map[string]paths)
+	}
+	w.leaves[service] = outputs
+	return setRecord(&w.records.Ownership, w.leaves)
+}
+
 func (w *workflow) loadRecords() (*publication, error) {
 	if raw, ok := w.records.Ownership[recordKey]; ok {
 		if err := json.Unmarshal(raw, &w.leaves); err != nil || w.leaves == nil {

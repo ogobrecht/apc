@@ -62,8 +62,9 @@ and reissues leaves when their SANs, key algorithm, or output paths change.
 On macOS and Linux, APC tightens an existing valid project CA key to `0600`
 if it grants group or other permissions, then continues with the same CA.
 Delete both `certificates/root-ca.crt` and `certificates/root-ca.key` to reset the CA. APC creates a replacement and reissues the configured leaves as needed. Trust the replacement with `apc certs --install` when you need it.
-Rerun the command after an interruption. APC reports file changes and identifies
-affected Services that may need a reload or restart if running.
+Rerun the command after an interruption. APC reports file changes and former
+certificate paths that are no longer configured. Affected Services may need a
+reload or restart if running.
 
 Set `key_algorithm = "rsa"` for Services that require an RSA leaf key, such as
 ORDS standalone. [ORDS HTTPS example](docs/configuration.md#ords-standalone-https)
@@ -128,7 +129,8 @@ project Downloads, and configured certificates, and checks the host bind sources
 needed for startup. Verified running Services stay running. If startup
 fails after another Service has started, APC reports both results and
 exits unsuccessfully. Confirmed drift calls for explicit removal and
-recreation. APC warns when it cannot verify a configuration setting.
+recreation. This includes a configured mount missing from a complete Podman
+mount list. APC warns when it cannot verify a configuration setting.
 
 On Podman machines, APC starts each verified Service through the guest's
 local Podman CLI after checking the machine, guest account, and container

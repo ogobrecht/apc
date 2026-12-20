@@ -35,8 +35,8 @@ type RemoveProjectPodman interface {
 
 type podMutation struct {
 	allowMissingPod bool
-	clientBackend   func(context.Context) (string, error)
 	successStatus   string
+	preflight       func(context.Context, projectstate.Lifecycle, verifiedPod) ([]podMemberState, error)
 	apply           func(context.Context, string) error
 }
 
@@ -47,8 +47,10 @@ func RestartProject(ctx context.Context, adapter RestartProjectPodman, project *
 	}
 	return mutateProjectPod(ctx, adapter, project, report, podMutation{
 		successStatus: "restarted",
-		clientBackend: adapter.ClientBackend,
-		apply:         adapter.RestartPod,
+		preflight: func(ctx context.Context, lifecycle projectstate.Lifecycle, pod verifiedPod) ([]podMemberState, error) {
+			return preflightPodRestart(ctx, adapter, lifecycle, pod)
+		},
+		apply: adapter.RestartPod,
 	})
 }
 
@@ -81,11 +83,8 @@ func mutateProjectPod(ctx context.Context, adapter podLifecycleInspector, projec
 		if !podman.IsFullID(pod.inspection.ID) {
 			return errors.New("could not verify full project pod ID")
 		}
-		if mutation.clientBackend != nil {
-			if err := checkPendingClientLaunches(ctx, lifecycle, mutation.clientBackend); err != nil {
-				return err
-			}
-			if _, err := inspectPodMembers(ctx, adapter, pod); err != nil {
+		if mutation.preflight != nil {
+			if _, err := mutation.preflight(ctx, lifecycle, pod); err != nil {
 				return err
 			}
 		}
@@ -103,14 +102,9 @@ func mutateProjectPod(ctx context.Context, adapter podLifecycleInspector, projec
 		if err != nil {
 			return err
 		}
-		if mutation.clientBackend != nil {
-			if err := checkPendingClientLaunches(ctx, lifecycle, mutation.clientBackend); err != nil {
-				return err
-			}
-		}
 		var members []podMemberState
-		if mutation.clientBackend != nil {
-			members, err = inspectPodMembers(ctx, adapter, pod)
+		if mutation.preflight != nil {
+			members, err = mutation.preflight(ctx, lifecycle, pod)
 			if err != nil {
 				return err
 			}
@@ -136,6 +130,13 @@ func mutateProjectPod(ctx context.Context, adapter podLifecycleInspector, projec
 		report(result)
 	}
 	return err
+}
+
+func preflightPodRestart(ctx context.Context, adapter RestartProjectPodman, lifecycle projectstate.Lifecycle, pod verifiedPod) ([]podMemberState, error) {
+	if err := checkPendingClientLaunches(ctx, lifecycle, adapter.ClientBackend); err != nil {
+		return nil, err
+	}
+	return inspectPodMembers(ctx, adapter, pod)
 }
 
 func checkPendingClientLaunches(ctx context.Context, lifecycle projectstate.Lifecycle, identifyBackend func(context.Context) (string, error)) error {

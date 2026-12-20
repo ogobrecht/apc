@@ -195,16 +195,7 @@ func (w *workflow) complete(p publication) error {
 	outputs := p.paths()
 	previous := w.leaves[p.Service]
 	if p.Service != "" {
-		if w.leaves == nil {
-			w.leaves = make(map[string]paths)
-		}
-		for name, pair := range w.leaves {
-			if name != p.Service && (pair.contains(outputs[certRole]) || pair.contains(outputs[keyRole])) {
-				delete(w.leaves, name)
-			}
-		}
-		w.leaves[p.Service] = outputs
-		if err := setRecord(&w.records.Ownership, w.leaves); err != nil {
+		if err := w.recordLeafPaths(p.Service, outputs); err != nil {
 			return err
 		}
 	}
@@ -214,7 +205,7 @@ func (w *workflow) complete(p publication) error {
 	}
 	if p.Service != "" {
 		for _, path := range previous {
-			if path != "" && !outputs.contains(path) {
+			if path != "" && !outputs.contains(path) && !w.configuredOutputs[path] {
 				w.emit(Retained, p.Service, path)
 			}
 		}

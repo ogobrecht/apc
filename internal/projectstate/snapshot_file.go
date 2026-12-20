@@ -92,8 +92,8 @@ func (s *snapshotFile) sameFileAndBytes(other *snapshotFile) bool {
 }
 
 func loadSnapshot(dir *os.Root) (Snapshot, *snapshotFile, error) {
-	path := filepath.Join(dir.Name(), stateFile)
-	published, err := readSnapshotFile(dir, stateFile)
+	path := filepath.Join(dir.Name(), StateFilename)
+	published, err := readSnapshotFile(dir, StateFilename)
 	if err != nil {
 		return Snapshot{}, nil, stateError(path, err)
 	}

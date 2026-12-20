@@ -27,14 +27,10 @@ func (pod PodInspection) PublishedPorts() (map[string][]PortBinding, error) {
 	return observation.InfraConfig.PortBindings, nil
 }
 
-// StartSettings contains observations needed for drift and state preflight.
+// StartSettings contains observations needed for configuration drift checks.
 type StartSettings struct {
-	ImageID   string `json:"Image"`
-	ImageName string
-	State     struct {
-		Status string
-	}
-	Config struct {
+	ImageID string `json:"Image"`
+	Config  struct {
 		CreateCommand []string
 		Command       json.RawMessage `json:"Cmd"`
 		Environment   *[]string       `json:"Env"`
@@ -58,11 +54,9 @@ type ContainerMount struct {
 // field is malformed, it returns an error and leaves that field unset.
 func (container ContainerInspection) StartSettings() (StartSettings, error) {
 	var raw struct {
-		Image     json.RawMessage
-		ImageName json.RawMessage
-		State     json.RawMessage
-		Config    json.RawMessage
-		Mounts    json.RawMessage
+		Image  json.RawMessage
+		Config json.RawMessage
+		Mounts json.RawMessage
 	}
 	if err := json.Unmarshal(container.JSON, &raw); err != nil {
 		return StartSettings{}, errors.New("could not verify service settings from Podman inspection")
@@ -71,8 +65,6 @@ func (container ContainerInspection) StartSettings() (StartSettings, error) {
 	var settings StartSettings
 	err := errors.Join(
 		readStartSetting(raw.Image, "Image", &settings.ImageID),
-		readStartSetting(raw.ImageName, "ImageName", &settings.ImageName),
-		readStartSetting(raw.State, "State", &settings.State),
 		readStartSetting(raw.Mounts, "Mounts", &settings.Mounts),
 	)
 	var cfg struct {

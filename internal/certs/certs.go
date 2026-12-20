@@ -73,13 +73,14 @@ func (p plan) pair() material {
 }
 
 type workflow struct {
-	ctx     context.Context
-	lock    *projectstate.Locked
-	records projectstate.Records
-	leaves  map[string]paths
-	root    paths
-	now     time.Time
-	report  func(Event)
+	ctx               context.Context
+	lock              *projectstate.Locked
+	records           projectstate.Records
+	leaves            map[string]paths
+	configuredOutputs map[string]bool
+	root              paths
+	now               time.Time
+	report            func(Event)
 }
 
 func (w *workflow) emit(kind EventKind, service, path string) {
@@ -115,9 +116,14 @@ func Maintain(ctx context.Context, dir, podName string, leaves []Leaf, report fu
 }
 
 func (w *workflow) maintain(dir, podName string, leaves []Leaf) (*x509.Certificate, error) {
+	w.configuredOutputs = make(map[string]bool)
+	for _, leaf := range leaves {
+		w.configuredOutputs[leaf.Cert] = true
+		w.configuredOutputs[leaf.Key] = true
+	}
 	pending, err := w.loadRecords()
 	if err != nil {
-		return nil, fmt.Errorf("read certificate records in %q: %w", filepath.Join(dir, "apc.state.json"), err)
+		return nil, fmt.Errorf("read certificate records in %q: %w", filepath.Join(dir, projectstate.StateFilename), err)
 	}
 	if pending != nil && pending.Service == "" {
 		if err := w.finish(*pending, material{}); err != nil {
@@ -171,6 +177,14 @@ func (w *workflow) maintain(dir, podName string, leaves []Leaf) (*x509.Certifica
 		p := plans[i]
 		previous, recorded := w.leaves[leaf.Service]
 		if (!recorded || previous == p.paths) && reusableLeaf(p.pair(), ca, dns, ips, leaf.KeyAlgorithm, w.now) {
+			if !recorded {
+				if err := w.recordLeafPaths(leaf.Service, p.paths); err != nil {
+					return nil, err
+				}
+				if err := w.lock.Publish(w.records); err != nil {
+					return nil, fmt.Errorf("record reused certificate paths for Service %q: %w", leaf.Service, err)
+				}
+			}
 			continue
 		}
 		data, err := issue(w.now, leaf.Service, dns, ips, leaf.KeyAlgorithm, ca)

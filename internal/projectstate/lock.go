@@ -9,8 +9,10 @@ import (
 	"time"
 )
 
+// LockFilename is the project state lock entry beside the configuration.
+const LockFilename = "apc.lock"
+
 const (
-	lockFile     = "apc.lock"
 	lockTimeout  = 10 * time.Second
 	lockInterval = 20 * time.Millisecond
 )
@@ -24,7 +26,7 @@ func WithLock(ctx context.Context, configDir string, fn func(*Locked) error) err
 }
 
 func withLock(ctx context.Context, configDir string, onContention func(), fn func(*Locked) error) error {
-	path := filepath.Join(configDir, lockFile)
+	path := filepath.Join(configDir, LockFilename)
 	waitCtx, cancel := context.WithTimeout(ctx, lockTimeout)
 	defer cancel()
 	if err := waitCtx.Err(); err != nil {
@@ -36,7 +38,7 @@ func withLock(ctx context.Context, configDir string, onContention func(), fn fun
 		return lockError(path, err)
 	}
 	defer dir.Close()
-	entry, err := regularEntry(dir, lockFile)
+	entry, err := regularEntry(dir, LockFilename)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return lockError(path, err)
 	}
@@ -59,7 +61,7 @@ func withLock(ctx context.Context, configDir string, onContention func(), fn fun
 }
 
 func openLockEntry(dir *os.Root, entry os.FileInfo) (*os.File, error) {
-	return openNamedLockEntry(dir, lockFile, entry)
+	return openNamedLockEntry(dir, LockFilename, entry)
 }
 
 func openNamedLockEntry(dir *os.Root, name string, entry os.FileInfo) (*os.File, error) {
@@ -94,7 +96,7 @@ func (l *Locked) checkLock() error {
 	if err := checkProjectDir(l.dir); err != nil {
 		return err
 	}
-	return checkLockFile(l.dir, lockFile, l.lock, nil)
+	return checkLockFile(l.dir, LockFilename, l.lock, nil)
 }
 
 func checkLockFile(dir *os.Root, name string, file *os.File, observed os.FileInfo) error {

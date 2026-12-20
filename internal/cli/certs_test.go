@@ -498,7 +498,36 @@ func TestCertsRecreateMissingRootPairAndReuseValidPairWithoutState(t *testing.T)
 	if !root.Equal(readCertificate(t, rootCert)) || !leaf.Equal(readCertificate(t, leafPath)) {
 		t.Fatal("valid certificates changed after removing state")
 	}
-	assertMissingFile(t, filepath.Join(dir, "apc.state.json"))
+	writeCertConfig(t, dir, "[certificates.web]\ncert_path = 'certificates/new.crt'\nkey_path = 'certificates/new.key'\n")
+	out, _, err := runCerts(t, dir)
+	if err != nil || !strings.Contains(out, "Previous output left untouched") ||
+		!strings.Contains(out, strconv.Quote(leafPath)) ||
+		!strings.Contains(out, strconv.Quote(filepath.Join(certDir, "leaf-web.key"))) {
+		t.Fatalf("report paths from reused leaf: %v\n%s", err, out)
+	}
+}
+
+func TestCertsReportRetiredKeyWhenAnotherServiceReusesCertificatePath(t *testing.T) {
+	dir := certProjectDir(t)
+	const services = "[services.api]\nimage = 'example/api'\n"
+	writeCertConfig(t, dir, services+"[certificates.web]\n")
+	if _, _, err := runCerts(t, dir); err != nil {
+		t.Fatal(err)
+	}
+	certDir := filepath.Join(dir, "certificates")
+	retiredKey := filepath.Join(certDir, "leaf-web.key")
+	oldKey := readCertFixture(t, retiredKey)
+	writeCertConfig(t, dir, services+
+		"[certificates.api]\ncert_path = 'certificates/leaf-web.crt'\n"+
+		"[certificates.web]\ncert_path = 'certificates/new.crt'\nkey_path = 'certificates/new.key'\n")
+	out, _, err := runCerts(t, dir)
+	if err != nil || !strings.Contains(out, "Previous output left untouched for Service \"web\" at "+strconv.Quote(retiredKey)) ||
+		strings.Contains(out, "Previous output left untouched for Service \"web\" at "+strconv.Quote(filepath.Join(certDir, "leaf-web.crt"))) {
+		t.Fatalf("report retired key: %v\n%s", err, out)
+	}
+	if !bytes.Equal(oldKey, readCertFixture(t, retiredKey)) {
+		t.Fatal("retired key changed")
+	}
 }
 
 func TestCertsTightensPermissionsOnlyForValidRootKey(t *testing.T) {

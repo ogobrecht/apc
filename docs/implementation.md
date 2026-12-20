@@ -16,7 +16,7 @@
 | `internal/config` | Keep discovery, parsing, validation, and export behind one loading entry point and keep configuration types here. The loader owns the original parsed TOML and returns validated runtime configuration only after publishing `apc.json`. |
 | `internal/service` | Coordinate lifecycle operations, resource selection and drift checks, dashboard queries, and custom command execution. Keep operation results here and start custom command orchestration in `commands.go`. |
 | `internal/podman` | Own all Podman CLI interaction and Podman inspection types. |
-| `internal/projectstate` | Own project identity, state validation, atomic publication, and cancellable locking. See [project state](#project-state). |
+| `internal/projectstate` | Own local snapshot identity, state validation, atomic publication, and cancellable locking. See [project state](#project-state). |
 | `internal/certs` | Manage certificate generation, replacement, and trust-store installation. Keep platform-specific trust-store adapters and certificate recovery here. |
 | `internal/downloads` | Manage fetching, archive extraction, managed output replacement, and interruption recovery. |
 
@@ -120,11 +120,11 @@ create arguments alongside the effective command, environment, and mount
 fields. APC checks the original image spelling and compares configured
 settings using these observations. It uses the original image ID when it
 needs the image's command default. For environment drift, it can establish
-the configured values of literal assignments. Bare names and wildcards
-depend on the backend's environment and can cause a later start to refuse
-the container when it cannot verify those settings. Mount checks use
-observed bind paths and volume identities. If a configured option lacks
-corresponding evidence, startup reports that it could not verify the option.
+the configured values of literal assignments when later entries cannot
+override them. Bare names and wildcards depend on the backend's environment.
+APC warns about settings it cannot verify and still rejects confirmed drift.
+Mount checks use observed bind paths and volume identities. A complete mount
+list can confirm that a configured destination is missing.
 
 Startup uses `podman container start --filter 'id=^<full-ID>$'` and requires
 stdout to contain exactly the verified ID. On both tested local Linux engines, a
@@ -277,7 +277,8 @@ from Current User Trusted Root Certification Authorities. Keep
 
 ### Certificate publication and retry
 
-APC records previous leaf paths in `apc.state.json` for reporting. It checks
+APC records leaf paths in `apc.state.json` for reporting, including when it
+reuses a valid pair whose paths have never been recorded. It checks
 path spelling and rejects symlinks, non-regular files, and hard-linked outputs.
 Use the actual directory paths for custom outputs. Private keys use mode
 `0600` on Linux and macOS and a protected current-user ACL on Windows.
@@ -295,9 +296,9 @@ before intent publication are ignored and may be moved aside once APC has
 exited and the state record confirms they are unreferenced.
 
 If a leaf path changes, APC issues a matched pair at the configured paths
-and reports retired paths. A file at a path still in use by the pair can be
-refreshed. Warnings precede replacements, and APC reports when a running
-Service may need a reload or restart.
+and reports former paths that are no longer configured for any Service.
+A file at a configured path can be refreshed. Warnings precede replacements,
+and APC reports when a running Service may need a reload or restart.
 
 ### Manual CA recovery
 

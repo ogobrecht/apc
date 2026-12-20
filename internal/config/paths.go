@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/ogobrecht/apc/internal/projectstate"
 )
 
 type resourcePath struct {
@@ -21,8 +23,8 @@ func (p *Project) validateResources() error {
 		{selectedConfigField, p.Path},
 		{configName, filepath.Join(p.Directory, configName)},
 		{exportName, filepath.Join(p.Directory, exportName)},
-		{"apc.lock", filepath.Join(p.Directory, "apc.lock")},
-		{"apc.state.json", filepath.Join(p.Directory, "apc.state.json")},
+		{projectstate.LockFilename, filepath.Join(p.Directory, projectstate.LockFilename)},
+		{projectstate.StateFilename, filepath.Join(p.Directory, projectstate.StateFilename)},
 		{"root CA certificate", filepath.Join(p.Directory, "certificates", "root-ca.crt")},
 		{"root CA key", filepath.Join(p.Directory, "certificates", "root-ca.key")},
 	}

@@ -14,7 +14,7 @@ func TestWindowsSnapshotSharing(t *testing.T) {
 	const sharingViolation = syscall.Errno(32)
 	dir := t.TempDir()
 	first := initialize(t, dir)
-	path := filepath.Join(dir, stateFile)
+	path := filepath.Join(dir, StateFilename)
 	pending := Records{Recovery: map[string]json.RawMessage{"downloads": json.RawMessage(pendingRecord)}}
 	updated := Records{
 		Recovery:  pending.Recovery,
@@ -36,7 +36,7 @@ func TestWindowsSnapshotSharing(t *testing.T) {
 	t.Run("deny read sharing", func(t *testing.T) {
 		holdSnapshot(t, path, 0)
 		_, err := Read(dir)
-		if !errors.Is(err, sharingViolation) || errors.Is(err, ErrMissing) || !strings.Contains(err.Error(), stateFile) {
+		if !errors.Is(err, sharingViolation) || errors.Is(err, ErrMissing) || !strings.Contains(err.Error(), StateFilename) {
 			t.Fatalf("read = %v, want state file sharing violation distinct from missing state", err)
 		}
 		err = WithLock(t.Context(), dir, func(*Locked) error {

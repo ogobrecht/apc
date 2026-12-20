@@ -261,7 +261,7 @@ func probeReadAcrossPublication(dir, key string, pause func() error) error {
 		return err
 	}
 	defer project.Close()
-	file, err := project.Open(stateFile)
+	file, err := project.Open(StateFilename)
 	if err != nil {
 		return err
 	}
