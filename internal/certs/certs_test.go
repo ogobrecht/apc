@@ -29,7 +29,7 @@ func TestMaintainReusesLegacyRoot(t *testing.T) {
 	// Publish a legacy pair to verify reuse under the current CA policy.
 	if err := projectstate.WithLock(ctx, dir, func(lock *projectstate.Locked) error {
 		w := workflow{ctx: ctx, lock: lock, root: root, now: now}
-		return w.publish(plan{paths: root}, "", legacy, material{})
+		return w.publish(observedPair{paths: root}, "", legacy, material{})
 	}); err != nil {
 		t.Fatalf("publish legacy CA: %v", err)
 	}
@@ -40,14 +40,17 @@ func TestMaintainReusesLegacyRoot(t *testing.T) {
 		Key:          filepath.Join(certDir, "leaf-web.key"),
 		KeyAlgorithm: x509.ECDSA,
 	}}
-	if _, err := Maintain(ctx, dir, "demo", leaves, nil); err != nil {
+	if err := Maintain(ctx, dir, "demo", leaves, nil); err != nil {
 		t.Fatalf("issue leaf under the legacy CA: %v", err)
 	}
-	ca, err := Maintain(ctx, dir, "demo", leaves, func(event Event) {
+	if err := Maintain(ctx, dir, "demo", leaves, func(event Event) {
 		t.Errorf("unexpected certificate event on rerun: %+v", event)
-	})
-	if err != nil {
+	}); err != nil {
 		t.Fatalf("rerun certificate maintenance: %v", err)
+	}
+	ca, err := ReadRoot(ctx, dir)
+	if err != nil {
+		t.Fatalf("read reused CA: %v", err)
 	}
 	if got := ca.Subject.CommonName; got != legacyCommonName {
 		t.Errorf("reused CA Common Name = %q, want %q", got, legacyCommonName)

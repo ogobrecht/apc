@@ -214,7 +214,8 @@ A rootless Linux smoke test with Podman 6.2.1 pulled a local OCI image and extra
 - Regenerate leaf certificates if desired SANs or the selected leaf key
   algorithm change. Recover interrupted publications using the recorded pair
   before applying the current configuration.
-- The `--install` flag installs the verified public root CA into supported current-user trust stores only after certificate generation succeeds. If generation fails, do not attempt installation; clearly report whether generation or installation failed.
+- `apc certs-install-root` uses normal project discovery and `--config`. It validates the existing Project CA pair and key permissions using safe, read-only file checks and installs only the verified public root. An absent pair directs the user to `apc certs`. For an invalid or incomplete pair, unsafe key permissions, or an interrupted CA publication, stop before invoking trust tools and report recovery guidance.
+- Trust installation leaves certificate files, key permissions, and certificate publication state untouched. It reads the publication snapshot to detect a pending root intent, including when both files have already been published. Service certificate health, renewal, and pending leaf publications do not affect installation. `apc start` continues to maintain configured certificates automatically.
 - Follow the mkcert design for platform trust-store integration, using Go standard-library crypto primitives where possible.
 - The first release targets warning-free HTTPS in current Safari, Chrome, Edge, and Firefox on their supported desktop platforms when the CA is installed in the relevant trust stores, the service serves the generated certificate, and the URL matches its SANs. Test trust-store installation and browser acceptance for supported combinations. Clearly report any required browser trust store that cannot be configured; do not claim its installation succeeded.
 - If a supported browser rejects the specified certificate lifetimes, track it as a release blocker.
@@ -222,7 +223,7 @@ A rootless Linux smoke test with Podman 6.2.1 pulled a local OCI image and extra
 - Report leaf files created or changed and remind the user that affected running services may need a reload or restart. Do not automatically restart services.
 - Limit the initial installer to current-user trust. Report each store and scope. If any required store cannot be resolved or updated, report each result and exit with failure while leaving successful installations in place. Provide recovery guidance.
 - Configure required trust stores for detected browsers in scope. Report absent browsers and uninitialized profiles as skips. Document rerunning installation after adding a browser or initializing a profile.
-- `--install` acts on the machine where APC runs. Installing trust on other devices is a documented manual task: copy only the CA certificate, never the CA private key, and install it in the device's relevant trust store.
+- `apc certs-install-root` acts on the machine where APC runs. To install trust on another device, copy only the public CA certificate and install it in that device's relevant trust store.
 
 ### Initial trust-store scope
 
@@ -257,7 +258,7 @@ rejects the certificate.
 
 Close the browser before retrying an NSS database update. Resolve the
 reported errors (such as a missing tool, locked database, authorization,
-or disabled Firefox integration) and rerun `apc certs --install`.
+or disabled Firefox integration) and rerun `apc certs-install-root`.
 Successful imports remain in place. If APC skipped a browser or profile,
 install the browser and launch the profile once before rerunning. Restart
 browsers after trust changes.
@@ -303,7 +304,10 @@ and APC reports when a running Service may need a reload or restart.
 ### Manual CA recovery
 
 1. Stop other APC commands for this project. For a damaged pair, restore the
-   matching root certificate and key if available.
+   matching root certificate and key if available. On Linux and macOS, if a
+   valid key grants group or other permissions, run `apc certs` to repair its
+   mode or set it to `0600` with `chmod 600 certificates/root-ca.key`. On
+   Windows, the key must have a protected current-user ACL.
 2. To generate a replacement, move aside any remaining
    `certificates/root-ca.crt` and `certificates/root-ca.key` from the directory
    containing the selected config. Treat any old key as private.
@@ -313,7 +317,7 @@ and APC reports when a running Service may need a reload or restart.
    Each stage name is relative to the parent directory of its recorded path.
    Remove the pending certificate record only after handling those files.
 4. Run `apc certs`. APC creates a new root CA and updates configured leaves.
-   Use `apc certs --install` where the new root needs to be trusted and retire
+   Use `apc certs-install-root` where the new root needs to be trusted and retire
    the old trust entry separately.
 
 The whole project is intended for local development and prototyping.
@@ -517,9 +521,10 @@ and [Lip Gloss release notes](https://github.com/charmbracelet/lipgloss/releases
   and supported Podman machine shares. Repeat the path-alias and ownership
   conflict checks on each platform.
 - Complete the [remaining native HTTPS checks](experiments/https-trust.md#remaining-native-checks).
-  Verify the installer in the agreed current-user stores on native macOS
-  and Windows, including leaf validation with the installed root from a
-  48-character pod name. Repeat the Linux Edge check with the APC-issued 90-day
+  Verify `apc certs-install-root` in the agreed current-user stores on native
+  macOS and Windows. Confirm that it preserves CA files, private-key permissions,
+  and publication state, and verify leaf validation with the installed root
+  from a 48-character pod name. Repeat the Linux Edge check with the APC-issued 90-day
   leaf. Treat rejection of the specified lifetimes by a supported browser
   as a release blocker.
 - Runtime baseline. The [machine setup and bind-mount probe](experiments/podman-machine-mounts.md) verifies config-relative directory and file binds with spaces and missing-source rejection on rootless Linux Podman 4.3.1 and 6.2.1 through local and remote CLIs. The 6.2.1 service returned the same error for hidden paths as for a missing source. Regular binds and a relative symlink worked under the alternate guest parent. An absolute symlink still pointing into the hidden parent failed.

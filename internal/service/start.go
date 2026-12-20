@@ -245,7 +245,7 @@ func prepareStart(ctx context.Context, adapter StartPodman, project *config.Proj
 		}
 	}
 	if len(project.Certificates) != 0 {
-		if err := MaintainCertificates(ctx, project, CertificateOptions{ReportEvent: options.ReportCertificate}); err != nil {
+		if err := MaintainCertificates(ctx, project, options.ReportCertificate); err != nil {
 			return err
 		}
 	}

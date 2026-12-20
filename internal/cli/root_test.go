@@ -17,7 +17,7 @@ func TestRootCommand(t *testing.T) {
 	const custom = project + "[commands.greet]\ncommand = ['echo', 'hello']\n"
 	const customHeading = "Configured Commands:"
 	const customHelpError = "Cannot list configured custom commands:"
-	builtInHelp := []string{"Usage:", "apc [flags]", "Available Commands:", "  completion ", "  dashboard ", "  help ", "  validate ", "--config", "--version"}
+	builtInHelp := []string{"Usage:", "apc [flags]", "Available Commands:", "  certs-install-root ", "  completion ", "  dashboard ", "  help ", "  validate ", "--config", "--version"}
 	tests := []struct {
 		name            string
 		args            []string
@@ -113,6 +113,15 @@ func TestRootCommand(t *testing.T) {
 			args:         []string{"--help"},
 			files:        map[string]string{"apc.toml": custom + "[commands.dashboard]\ncommand = ['echo']\n"},
 			wantStderr:   "commands.dashboard",
+			wantRootHelp: true,
+		},
+		{
+			name: "trust install command name is reserved",
+			args: []string{"--help"},
+			files: map[string]string{
+				"apc.toml": project + "[commands.certs-install-root]\ncommand = ['echo']\n",
+			},
+			wantStderr:   "commands.certs-install-root: reserved command name",
 			wantRootHelp: true,
 		},
 		{

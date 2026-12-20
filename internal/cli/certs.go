@@ -10,8 +10,7 @@ import (
 )
 
 func newCertsCommand(loadProject func(*cobra.Command) (*config.Project, error)) *cobra.Command {
-	var install bool
-	cmd := &cobra.Command{
+	return &cobra.Command{
 		Use:          "certs",
 		Short:        "Create or refresh project certificates",
 		Args:         cobra.NoArgs,
@@ -22,25 +21,36 @@ func newCertsCommand(loadProject func(*cobra.Command) (*config.Project, error)) 
 				return err
 			}
 			changed := false
-			return service.MaintainCertificates(cmd.Context(), project, service.CertificateOptions{
-				InstallTrust: install,
-				ReportEvent: func(event certs.Event) {
-					changed = true
-					printCertificateEvent(cmd, event)
-				},
-				OnGenerated: func() {
-					if !changed {
-						fmt.Fprintln(cmd.OutOrStdout(), "Project certificates are up to date.")
-					}
-				},
-				ReportTrust: func(result certs.TrustResult) {
-					printTrustResult(cmd, result)
-				},
+			if err := service.MaintainCertificates(cmd.Context(), project, func(event certs.Event) {
+				changed = true
+				printCertificateEvent(cmd, event)
+			}); err != nil {
+				return err
+			}
+			if !changed {
+				fmt.Fprintln(cmd.OutOrStdout(), "Project certificates are up to date.")
+			}
+			return nil
+		},
+	}
+}
+
+func newCertsInstallRootCommand(loadProject func(*cobra.Command) (*config.Project, error)) *cobra.Command {
+	return &cobra.Command{
+		Use:          "certs-install-root",
+		Short:        "Install the existing project root CA in current-user trust stores",
+		Args:         cobra.NoArgs,
+		SilenceUsage: true,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			project, err := loadProject(cmd)
+			if err != nil {
+				return err
+			}
+			return service.InstallProjectRoot(cmd.Context(), project, func(result certs.TrustResult) {
+				printTrustResult(cmd, result)
 			})
 		},
 	}
-	cmd.Flags().BoolVar(&install, "install", false, "Install the project CA in current-user trust stores")
-	return cmd
 }
 
 func printTrustResult(cmd *cobra.Command, result certs.TrustResult) {

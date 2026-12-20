@@ -150,6 +150,8 @@ The example selects `key_algorithm = "rsa"` because ORDS 26.3.2 rejects
 ECDSA leaf keys with `The provided key is not RSA or PKCS8 encoded`. Run
 `apc certs` to issue the RSA leaf and its unencrypted PKCS#8 PEM key using
 the project CA. ORDS 26.3.2 served HTTPS with these APC-generated files.
+Run `apc certs-install-root` to trust the existing Project CA in supported
+current-user stores.
 
 With the example's `./services/ords:/etc/ords/config` mount, set these entries
 in `services/ords/global/settings.xml` inside the existing `<properties>`
@@ -183,7 +185,7 @@ key private and out of version control. Restart the Service with
 - Host ports must be unique across all configured services and clients. Reject duplicate host ports during validation, before any Podman call.
 - Do not reject duplicate container ports solely on that basis: services and clients share the pod network namespace, and actual bind conflicts depend on running workloads. Report runtime bind failures clearly.
 - Combine the port mappings from all configured services and clients and publish the combined list on the pod during pod creation.
-- Interpret volume sources starting with `/`, `.` or `..` as host paths and all other sources as named volumes. Resolve relative host paths against the config directory and validate mount syntax during config validation. Before creating or running an affected container, check that its host bind-mount sources exist and fail clearly if they do not. `validate`, `certs`, and `pull` do not require those sources to exist. Preserve named-volume names. For example, `./apex:/opt/oracle/apex` binds the local `apex` directory, while `oracle-free-data:/opt/oracle/oradata` uses a named volume.
+- Interpret volume sources starting with `/`, `.` or `..` as host paths and all other sources as named volumes. Resolve relative host paths against the config directory and validate mount syntax during config validation. Before creating or running an affected container, check that its host bind-mount sources exist and fail clearly if they do not. `validate`, `certs`, `certs-install-root`, and `pull` do not require those sources to exist. Preserve named-volume names. For example, `./apex:/opt/oracle/apex` binds the local `apex` directory, while `oracle-free-data:/opt/oracle/oradata` uses a named volume.
 - Check download targets and extraction destinations during the [download workflow](implementation.md#downloads-and-pull). Check for missing certificate outputs when [generating certificates](implementation.md#certificates).
 - Reject overlapping download targets, extraction destinations, certificate outputs, `apc.lock`, `apc.state.json`, `apc.toml`, `apc.json`, and the actual selected configuration file when it has a different name. This includes an extraction destination containing the config directory or another managed output. Compare resolved paths and account for aliases before writing or deleting.
 - Do not silently ignore invalid config or mutate the selected configuration file unless a command is explicitly designed to do so.

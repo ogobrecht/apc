@@ -374,7 +374,7 @@ func TestStartRepairsRootKeyPermissions(t *testing.T) {
 		t.Skip("requires Unix key permissions")
 	}
 	project, backend := startProjectFixture(t)
-	if err := MaintainCertificates(t.Context(), project, CertificateOptions{}); err != nil {
+	if err := MaintainCertificates(t.Context(), project, nil); err != nil {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(project.Directory, "certificates")

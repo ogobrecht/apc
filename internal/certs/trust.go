@@ -53,7 +53,7 @@ func InstallTrust(ctx context.Context, root *x509.Certificate, report func(Trust
 		return err
 	}
 	if installer.failures > 0 {
-		return fmt.Errorf("%d trust target(s) failed. Resolve the reported errors and rerun `apc certs --install`. See docs/implementation.md for recovery", installer.failures)
+		return fmt.Errorf("%d trust target(s) failed. Resolve the reported errors and rerun `apc certs-install-root`. See docs/implementation.md for recovery", installer.failures)
 	}
 	return nil
 }

@@ -144,7 +144,7 @@ func observe(ctx context.Context, path string, key bool) (observed, error) {
 	return observed{parent, file}, safepath.VerifyParent(path, dir)
 }
 
-func (w *workflow) tightenRootKey(root plan) error {
+func (w *workflow) tightenRootKey(root observedPair) error {
 	path, before := root.paths[keyRole], root.current[keyRole]
 	dir, err := safepath.OpenParent(path, false)
 	if err != nil {
@@ -178,7 +178,7 @@ func (w *workflow) tightenRootKey(root plan) error {
 	if err != nil {
 		return err
 	}
-	current, err := w.observe(root.paths)
+	current, err := observePair(w.ctx, root.paths)
 	if err != nil {
 		return err
 	}
