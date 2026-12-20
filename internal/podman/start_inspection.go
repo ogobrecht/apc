@@ -27,14 +27,10 @@ func (pod PodInspection) PublishedPorts() (map[string][]PortBinding, error) {
 	return observation.InfraConfig.PortBindings, nil
 }
 
-// StartSettings contains observations needed for drift and state preflight.
+// StartSettings contains observations needed for configuration drift checks.
 type StartSettings struct {
-	ImageID   string `json:"Image"`
-	ImageName string
-	State     struct {
-		Status string
-	}
-	Config struct {
+	ImageID string `json:"Image"`
+	Config  struct {
 		CreateCommand []string
 		Command       json.RawMessage `json:"Cmd"`
 		Environment   *[]string       `json:"Env"`
@@ -54,16 +50,70 @@ type ContainerMount struct {
 	Propagation string
 }
 
-// StartSettings reads the additional fields required for startup without
-// imposing those fields on read-only inspection or log commands.
+// StartSettings reads additional startup observations independently and returns
+// usable observations alongside any decoding errors.
 func (container ContainerInspection) StartSettings() (StartSettings, error) {
-	var settings StartSettings
-	if err := json.Unmarshal(container.JSON, &settings); err != nil {
-		var field *json.UnmarshalTypeError
-		if errors.As(err, &field) {
-			return StartSettings{}, fmt.Errorf("could not verify service setting %s from Podman inspection", field.Field)
-		}
+	var raw struct {
+		Image  json.RawMessage
+		Config json.RawMessage
+		Mounts json.RawMessage
+	}
+	if err := json.Unmarshal(container.JSON, &raw); err != nil {
 		return StartSettings{}, errors.New("could not verify service settings from Podman inspection")
 	}
-	return settings, nil
+
+	var settings StartSettings
+	mounts, mountErr := readStartMounts(raw.Mounts)
+	settings.Mounts = mounts
+	err := errors.Join(readStartSetting(raw.Image, "Image", &settings.ImageID), mountErr)
+	var cfg struct {
+		CreateCommand json.RawMessage
+		Cmd           json.RawMessage
+		Env           json.RawMessage
+	}
+	if configErr := readStartSetting(raw.Config, "Config", &cfg); configErr != nil {
+		return settings, errors.Join(err, configErr)
+	}
+	settings.Config.Command = cfg.Cmd
+	return settings, errors.Join(
+		err,
+		readStartSetting(cfg.CreateCommand, "Config.CreateCommand", &settings.Config.CreateCommand),
+		readStartSetting(cfg.Env, "Config.Env", &settings.Config.Environment),
+	)
+}
+
+func readStartMounts(raw json.RawMessage) ([]ContainerMount, error) {
+	var entries []json.RawMessage
+	if err := readStartSetting(raw, "Mounts", &entries); err != nil || entries == nil {
+		return nil, err
+	}
+	mounts := make([]ContainerMount, len(entries))
+	var findings []error
+	for i, entry := range entries {
+		// Unmarshal retains valid fields on a type error. Read RW separately
+		// so a malformed value cannot become a pointer to false.
+		observation := struct {
+			*ContainerMount
+			RW json.RawMessage
+		}{ContainerMount: &mounts[i]}
+		field := fmt.Sprintf("Mounts[%d]", i)
+		if err := json.Unmarshal(entry, &observation); err != nil {
+			findings = append(findings, fmt.Errorf("could not verify service setting %s from Podman inspection", field))
+		}
+		if err := readStartSetting(observation.RW, field+".RW", &mounts[i].RW); err != nil {
+			findings = append(findings, err)
+		}
+	}
+	return mounts, errors.Join(findings...)
+}
+
+func readStartSetting[T any](raw json.RawMessage, field string, dst *T) error {
+	if len(raw) != 0 {
+		var value T
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return fmt.Errorf("could not verify service setting %s from Podman inspection", field)
+		}
+		*dst = value
+	}
+	return nil
 }

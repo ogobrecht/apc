@@ -95,7 +95,7 @@ func (w *workflow) finish(p publication, ca material) error {
 	if _, err := w.publicationPair(p, true); err != nil {
 		return err
 	}
-	return w.complete(p, pair)
+	return w.complete(p)
 }
 
 func (w *workflow) publicationPair(p publication, requirePublished bool) (material, error) {
@@ -191,20 +191,13 @@ func (w *workflow) commitOutput(service string, next update, key bool) error {
 	return nil
 }
 
-func (w *workflow) complete(p publication, pair material) error {
+func (w *workflow) complete(p publication) error {
 	outputs := p.paths()
-	previous := w.owners.Leaves[p.Service]
-	if p.Service == "" {
-		w.owners.CA = &caOwner{
-			Paths:       outputs,
-			Parents:     [2]string{p.Files[certRole].Parent, p.Files[keyRole].Parent},
-			Fingerprint: sha256.Sum256(pair.cert.Raw),
+	previous := w.leaves[p.Service]
+	if p.Service != "" {
+		if err := w.recordLeafPaths(p.Service, outputs); err != nil {
+			return err
 		}
-	} else {
-		w.owners.recordLeaf(p)
-	}
-	if err := setRecord(&w.records.Ownership, w.owners); err != nil {
-		return err
 	}
 	delete(w.records.Recovery, recordKey)
 	if err := w.lock.Publish(w.records); err != nil {
@@ -212,7 +205,7 @@ func (w *workflow) complete(p publication, pair material) error {
 	}
 	if p.Service != "" {
 		for _, path := range previous {
-			if path != "" && !outputs.contains(path) {
+			if path != "" && !outputs.contains(path) && !w.configuredOutputs[path] {
 				w.emit(Retained, p.Service, path)
 			}
 		}

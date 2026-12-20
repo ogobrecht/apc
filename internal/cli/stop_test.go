@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/ogobrecht/apc/internal/cli"
+	"github.com/ogobrecht/apc/internal/projectstate"
 )
 
 func TestStopProject(t *testing.T) {
@@ -62,25 +63,25 @@ func TestStopProject(t *testing.T) {
 			output: "Service \"db\": missing pod\nService \"web\": missing pod\n", calls: podCall + "pod exists stop-fixture\n",
 		},
 		{
-			name: "existing pod requires project identity", variant: "missing-identity", args: []string{"db"},
-			output: dbSkipped, calls: podCall, diagnostic: "project state is missing",
+			name: "existing pod without state", variant: "missing-identity", args: []string{"db"},
+			output: dbStopped, calls: podCall + dbCall + stopDB,
 		},
 		{
 			name: "foreign pod", variant: "foreign-pod", args: []string{"db"},
-			output: dbSkipped, calls: podCall, diagnostic: "ownership conflict",
+			output: dbSkipped, calls: podCall, diagnostic: "managed_by=apc label",
 		},
 		{
-			name: "last selected service has wrong ownership", variant: "foreign", args: []string{"db", "web"},
-			output: dbSkipped + webFailed, calls: podCall + dbCall + webCall, diagnostic: "ownership conflict",
+			name: "service labels do not restrict stop", variant: "foreign", args: []string{"db", "web"},
+			output: dbStopped + "Service \"web\": already stopped\n", calls: podCall + dbCall + webCall + stopDB,
 		},
 		{
-			name: "preflight continues after an ownership conflict", variant: "foreign", args: []string{"web", "worker", "db"},
+			name: "preflight continues after a membership conflict", variant: "outside", args: []string{"web", "worker", "db"},
 			output: webFailed + "Service \"worker\": missing container\n" + dbSkipped,
-			calls:  podCall + webCall + workerCalls + dbCall, diagnostic: "ownership conflict",
+			calls:  podCall + webCall + workerCalls + dbCall, diagnostic: "is not a member",
 		},
 		{
 			name: "last selected service is outside pod", variant: "outside", args: []string{"db", "web"},
-			output: dbSkipped + webFailed, calls: podCall + dbCall + webCall, diagnostic: "membership",
+			output: dbSkipped + webFailed, calls: podCall + dbCall + webCall, diagnostic: "is not a member",
 		},
 		{
 			name: "last selected service has unknown state", variant: "bad-state", args: []string{"db", "web"},
@@ -108,7 +109,7 @@ func TestStopProject(t *testing.T) {
 			cmd.SetArgs(append([]string{"stop", "--config", filepath.Join(dir, "project.toml")}, test.args...))
 			cmd.SetOut(&stdout)
 			cmd.SetErr(&stderr)
-			err := cmd.ExecuteContext(t.Context())
+			err := cmd.ExecuteContext(projectstate.WithLifecycleHome(t.Context(), t.TempDir()))
 			if test.diagnostic == "" {
 				if err != nil || stderr.Len() != 0 {
 					t.Errorf("stop = %v, stderr = %q", err, &stderr)
@@ -124,7 +125,7 @@ func TestStopProject(t *testing.T) {
 				t.Errorf("Podman calls = %q, %v, want %q", calls, err, test.calls)
 			}
 			if test.variant == "missing-pod" || test.variant == "missing-identity" {
-				if _, err := os.Stat(filepath.Join(dir, ".apc", "state.json")); !os.IsNotExist(err) {
+				if _, err := os.Stat(filepath.Join(dir, "apc.state.json")); !os.IsNotExist(err) {
 					t.Errorf("stop published project identity or state check failed: %v", err)
 				}
 			}
@@ -153,21 +154,16 @@ image = 'fixture/web'
 [services.worker]
 image = 'fixture/worker'
 `, 0o600)
-	if variant != "missing-identity" && variant != "missing-pod" {
-		if err := os.Mkdir(filepath.Join(dir, ".apc"), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		write(".apc/state.json", `{"version":1,"project_id":"`+projectID+`"}`, 0o600)
-	}
 	if variant != "missing-pod" {
-		owner := projectID
+		managedBy := "apc"
 		if variant == "foreign-pod" {
-			owner = "foreign-project"
+			managedBy = "manual"
 		}
 		write("stop-fixture.json", fmt.Sprintf(
-			`{"Id":%q,"Name":"stop-fixture","Labels":{"managed_by":"apc","apc.project_id":%q},"Containers":[{"Id":%q},{"Id":%q}]}`,
-			podID, owner, dbID, webID), 0o600)
+			`{"Id":%q,"Name":"stop-fixture","Labels":{"managed_by":%q},"Containers":[{"Id":%q},{"Id":%q}]}`,
+			podID, managedBy, dbID, webID), 0o600)
 	}
+
 	container := func(name, id, pod, role, status string) {
 		write("stop-fixture-"+name+".json", fmt.Sprintf(
 			`{"Id":%q,"Name":"stop-fixture-%s","Pod":%q,"Config":{"Labels":{"managed_by":"apc","apc.project_id":%q,"apc.role":%q,"apc.name":%q}},"State":{"Status":%q}}`,

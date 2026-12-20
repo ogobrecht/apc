@@ -26,13 +26,9 @@ func TestMaintainReusesLegacyRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Publish the legacy pair with the ownership record required for reuse.
+	// Publish a legacy pair to verify reuse under the current CA policy.
 	if err := projectstate.WithLock(ctx, dir, func(lock *projectstate.Locked) error {
-		snapshot, err := lock.Initialize()
-		if err != nil {
-			return err
-		}
-		w := workflow{ctx: ctx, lock: lock, records: snapshot.Records, root: root, now: now}
+		w := workflow{ctx: ctx, lock: lock, root: root, now: now}
 		return w.publish(plan{paths: root}, "", legacy, material{})
 	}); err != nil {
 		t.Fatalf("publish legacy CA: %v", err)

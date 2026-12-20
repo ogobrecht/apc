@@ -30,7 +30,7 @@ func TestGuestServiceTemplateUsesPodmanInspectFields(t *testing.T) {
 	if err := format.Execute(&output, observation); err != nil {
 		t.Fatal(err)
 	}
-	want := fmt.Sprintf(`"%s" "project-db" "%s" "apc" "project-id" "service" "db"`, target.ID, target.PodID)
+	want := fmt.Sprintf(`"%s" "project-db" "%s"`, target.ID, target.PodID)
 	if output.String() != want {
 		t.Fatalf("inspect output = %q, want %q", output.String(), want)
 	}
@@ -92,20 +92,20 @@ func TestServiceMutationVerifiesAndMutatesInGuest(t *testing.T) {
 		{name: "wrong guest account", change: "user", want: "verify guest account"},
 		{name: "wrong guest UID", change: "uid", want: "verify guest account"},
 		{name: "wrong guest store", change: "store", want: "verify guest store"},
-		{name: "wrong pod membership", change: "pod", want: "verify the owned Service container"},
-		{name: "wrong ownership", change: "labels", want: "verify the owned Service container"},
-		{name: "full ID is a replacement name", change: "replacement", want: "verify the owned Service container"},
-		{name: "vanished before inspect", change: "absent", want: "verify the owned Service container"},
+		{name: "wrong pod membership", change: "pod", want: "verify the selected Service container"},
+		{name: "no ownership labels", change: "labels", mutates: true},
+		{name: "full ID is a replacement name", change: "replacement", want: "verify the selected Service container"},
+		{name: "vanished before inspect", change: "absent", want: "verify the selected Service container"},
 		{name: "vanished after inspect", change: "vanished", mutates: true, want: "did not report starting the verified container ID"},
 		{name: "unexpected mutation output", change: "output", mutates: true, want: "did not report starting the verified container ID"},
 		{name: "stop through guest", operation: "stop", mutates: true},
-		{name: "stop refuses guest replacement", operation: "stop", change: "replacement", want: "verify the owned Service container"},
+		{name: "stop refuses guest replacement", operation: "stop", change: "replacement", want: "verify the selected Service container"},
 		{name: "stop target vanishes after guest inspection", operation: "stop", change: "vanished", mutates: true, want: "did not report stopping the verified container ID"},
 		{name: "stop reports a different ID", operation: "stop", change: "output", mutates: true, want: "did not report stopping the verified container ID"},
 		{name: "restart through guest", operation: "restart", mutates: true},
 		{name: "restart target vanishes after guest inspection", operation: "restart", change: "vanished", mutates: true, want: "did not report restarting the verified container ID"},
 		{name: "remove through guest", operation: "rm", mutates: true},
-		{name: "remove refuses guest replacement", operation: "rm", change: "replacement", want: "verify the owned Service container"},
+		{name: "remove refuses guest replacement", operation: "rm", change: "replacement", want: "verify the selected Service container"},
 		{name: "remove target vanishes after guest inspection", operation: "rm", change: "vanished", mutates: true, want: "did not report removing the verified container ID"},
 		{name: "remove reports a different ID", operation: "rm", change: "output", mutates: true, want: "did not report removing the verified container ID"},
 	} {
@@ -154,8 +154,8 @@ case "$*" in
 "container inspect --format "*" -- $ID")
 	case "$CHANGE" in
 	pod) printf '%s\n' "$IDENTITY" | sed "s/$POD_ID/$OTHER_ID/" ;;
-	labels) printf '%s\n' "$IDENTITY" | sed 's/"project-id"/"other-project"/' ;;
-	replacement) printf '"%s" "%s" "%s" "apc" "project-id" "service" "db"\n' "$OTHER_ID" "$ID" "$POD_ID" ;;
+	labels) printf '%s\n' "$IDENTITY" ;;
+	replacement) printf '"%s" "%s" "%s"\n' "$OTHER_ID" "$ID" "$POD_ID" ;;
 	absent) exit 125 ;;
 	*) printf '%s\n' "$IDENTITY" ;;
 	esac ;;
@@ -182,7 +182,7 @@ esac
 					"GUEST_USER="+user, "GUEST_UID="+uid, "ID="+target.ID, "POD_ID="+target.PodID,
 					"OTHER_ID="+strings.Repeat("c", 64), "CALLS="+calls,
 					"STORE="+fmt.Sprintf(`"guest" "/graph's root" "/run root" %t`, rootless),
-					"IDENTITY="+fmt.Sprintf(`"%s" "project-db" "%s" "apc" "project-id" "service" "db"`, target.ID, target.PodID),
+					"IDENTITY="+fmt.Sprintf(`"%s" "project-db" "%s"`, target.ID, target.PodID),
 				)
 				return cmd
 			})
@@ -263,7 +263,7 @@ esac
 				cmd.Env = append(os.Environ(),
 					"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"), "ID="+target.ID,
 					`STORE="guest" "/graph's root" "/run root" true`, "FORMAT="+clientMutationFormat,
-					"IDENTITY="+fmt.Sprintf(`"%s" "project-db" "%s" "apc" "project-id" "client" "db" "%s"`, target.ID, target.PodID, token),
+					"IDENTITY="+fmt.Sprintf(`"%s" "project-db" "%s" "%s"`, target.ID, target.PodID, token),
 				)
 				return cmd
 			})

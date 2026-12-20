@@ -85,11 +85,11 @@ func TestInspectPod(t *testing.T) {
 		{name: "inspection fails for an existing pod", config: config, state: state, backend: "present", wantError: "fixture inspection failed", wantCalls: inspectAndExistsCalls},
 		{name: "backend failure", config: config, state: state, backend: "unavailable", wantError: "fixture backend unavailable", wantCalls: inspectAndExistsCalls},
 		{
-			name:      "conflicting project ID",
+			name:      "old project ID label is ignored",
 			config:    config,
 			state:     state,
 			output:    strings.Replace(object, projectID, strings.Repeat("a", 32), 1),
-			wantError: "ownership conflict",
+			wantJSON:  strings.Replace(wantJSON, projectID, strings.Repeat("a", 32), 1),
 			wantCalls: inspectCall,
 		},
 		{
@@ -97,7 +97,7 @@ func TestInspectPod(t *testing.T) {
 			config:    config,
 			state:     state,
 			output:    strings.Replace(object, `,"managed_by":"apc"`, "", 1),
-			wantError: "ownership conflict",
+			wantError: "conflicts with the project pod",
 			wantCalls: inspectCall,
 		},
 		{
@@ -105,11 +105,11 @@ func TestInspectPod(t *testing.T) {
 			config:    config,
 			state:     state,
 			output:    strings.Replace(object, `"Name":"`+inspectPodName+`"`, `"Name":"other"`, 1),
-			wantError: "ownership conflict",
+			wantError: "conflicts with the project pod",
 			wantCalls: inspectCall,
 		},
-		{name: "missing state", config: config, output: object, wantError: "project state is missing", wantCalls: inspectCall},
-		{name: "corrupt state", config: config, state: "{", output: object, wantError: "state.json", wantCalls: inspectCall},
+		{name: "missing state", config: config, output: object, wantJSON: wantJSON, wantCalls: inspectCall},
+		{name: "corrupt state", config: config, state: "{", output: object, wantJSON: wantJSON, wantCalls: inspectCall},
 		{name: "malformed inspection", config: config, state: state, output: object + "{", wantError: "decode pod inspection", wantCalls: inspectCall},
 		{name: "multiple results", config: config, state: state, output: "[" + object + "," + object + "]", wantError: "expected one", wantCalls: inspectCall},
 	} {
@@ -122,11 +122,8 @@ func TestInspectPod(t *testing.T) {
 				}
 			}
 			write("project.toml", tt.config, 0o600)
-			statePath := filepath.Join(".apc", "state.json")
+			const statePath = "apc.state.json"
 			if tt.state != "" {
-				if err := os.Mkdir(filepath.Join(dir, ".apc"), 0o700); err != nil {
-					t.Fatal(err)
-				}
 				write(statePath, tt.state, 0o600)
 			}
 			write("pod.json", tt.output, 0o600)
@@ -161,14 +158,10 @@ func TestInspectPod(t *testing.T) {
 				t.Errorf("Podman calls = %q, %v, want %q", calls, err, tt.wantCalls)
 			}
 			if tt.state == "" {
-				if _, err := os.Stat(filepath.Join(dir, ".apc")); !errors.Is(err, os.ErrNotExist) {
-					t.Errorf("expected no state directory, got %v", err)
+				if _, err := os.Stat(filepath.Join(dir, statePath)); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("expected no state file, got %v", err)
 				}
 			} else {
-				entries, err := os.ReadDir(filepath.Join(dir, ".apc"))
-				if err != nil || len(entries) != 1 || entries[0].Name() != "state.json" {
-					t.Errorf("unexpected state directory contents: %v, %v", entries, err)
-				}
 				snapshot, err := os.ReadFile(filepath.Join(dir, statePath))
 				if err != nil || string(snapshot) != tt.state {
 					t.Errorf("state changed: %q, %v", snapshot, err)

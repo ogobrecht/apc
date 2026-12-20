@@ -59,9 +59,12 @@ Services listed in `[certificates]`. You can run it before creating the
 project pod. APC issues 90-day leaves and renews them when you run `apc certs`
 with 30 days or less remaining. It also refreshes invalid or missing leaf files
 and reissues leaves when their SANs, key algorithm, or output paths change.
-On upgrade, the command replaces older long-lived leaves using the existing project CA.
-Rerun the command after an interruption. APC reports file changes and identifies
-affected Services that may need a reload or restart if running.
+On macOS and Linux, APC tightens an existing valid project CA key to `0600`
+if it grants group or other permissions, then continues with the same CA.
+Delete both `certificates/root-ca.crt` and `certificates/root-ca.key` to reset the CA. APC creates a replacement and reissues the configured leaves as needed. Trust the replacement with `apc certs --install` when you need it.
+Rerun the command after an interruption. APC reports file changes and former
+certificate paths that are no longer configured. Affected Services may need a
+reload or restart if running.
 
 Set `key_algorithm = "rsa"` for Services that require an RSA leaf key, such as
 ORDS standalone. [ORDS HTTPS example](docs/configuration.md#ords-standalone-https)
@@ -121,11 +124,13 @@ Run `apc start` to start all configured Services, or use
 `apc start web db` to select Services. APC creates the project pod and any
 missing selected containers, then starts the selected containers that are
 stopped. Pod ports come from all configured Services and Clients. Before
-startup, APC checks ownership and configuration drift, prepares missing
-selected images and project Downloads, and checks the host bind sources
+startup, APC checks configuration drift, prepares missing selected images,
+project Downloads, and configured certificates, and checks the host bind sources
 needed for startup. Verified running Services stay running. If startup
 fails after another Service has started, APC reports both results and
-exits unsuccessfully.
+exits unsuccessfully. Confirmed drift calls for explicit removal and
+recreation. This includes a configured mount missing from a complete Podman
+mount list. APC warns when it cannot verify a configuration setting.
 
 On Podman machines, APC starts each verified Service through the guest's
 local Podman CLI after checking the machine, guest account, and container
@@ -133,7 +138,7 @@ store against the selected SSH connection.
 
 Run `apc stop` to stop all configured Services, or use `apc stop web db`
 to stop selected Services. APC checks the project pod and every selected
-container's ownership and membership before stopping any Service. APC
+container's name and pod membership before stopping any Service. APC
 reports a result for each Service, including successful no-ops for missing
 or already-stopped containers. The project pod stays available for
 `apc start`.
@@ -146,18 +151,24 @@ Both commands check the entire selection before making changes and report
 a result for each Service. If a mutation fails, completed changes remain
 in place and APC exits unsuccessfully.
 
-With no Service names, `apc restart` starts or restarts the entire pod, and
-`apc remove` stops and removes it while preserving named volumes. APC
-checks ownership, every pod member, and pending Client launches. Both
-commands reject unknown members and running Clients. Restart also rejects
-inactive Clients, which removal can clean up. While either command runs,
-avoid changing the pod or its members directly with Podman. APC serializes
-lifecycle operations across project copies that share the same project ID
-under the same OS account.
+APC selects a pod by `pod.name` and the `managed_by=apc` label in the selected
+Podman store. Config copies using the same name can work with the same pod.
+Use a different pod name to run a separate playground in that store.
+
+With no Service names, `apc restart` starts or restarts the entire pod.
+`apc remove` stops and removes the pod, including manually added containers
+and active Clients, while preserving named volumes. Restart reports active,
+leftover, or unresolved Clients and stops before mutation. While either
+command runs, avoid changing the pod or its members directly with Podman.
+
+The shared lifecycle lock is `~/.apc/<pod.name>/pod.lock`. Certificate and
+download recovery uses `apc.lock` and `apc.state.json` beside the selected
+TOML file. Ignore the config-local files in git. See [lifecycle
+coordination](docs/implementation.md#lifecycle-coordination) for cleanup.
 
 Run `apc inspect` to print an indented JSON array of the project's Service
 containers, or pass names with `apc inspect web db` to inspect a selection.
-APC verifies each container's ownership and membership in the project pod.
+APC verifies each container's name and pod membership in the project pod.
 With no names, APC reports missing containers on stderr and succeeds if at
 least one Service can be inspected and no inspection fails. A named selection
 requires every selected container to exist. Use `apc inspect --pod` to print
@@ -175,7 +186,7 @@ See the [HTTPS dashboard demo](docs/implementation.md#dashboard-demo).
 Run `apc logs` to read logs from all configured Service containers, or use
 `apc logs web db` to select Services. Use `apc logs -f web` or
 `apc logs --follow web` to keep streaming until the stream ends or you press
-`Ctrl+C`. Each line starts with a right-aligned `[service]` and a ` | `
+`Ctrl+C` for a quiet exit. Each line starts with a right-aligned `[service]` and a ` | `
 separator. APC gives each bracketed name a consistent color on terminal
 output and preserves Podman's stdout and stderr streams. Logs use
 the same container verification and missing-Service rules as inspection. If

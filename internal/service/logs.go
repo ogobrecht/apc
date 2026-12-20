@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/ogobrecht/apc/internal/config"
+	"github.com/ogobrecht/apc/internal/podman"
 )
 
 // ServiceLogger verifies containers and streams their logs from the selected backend.
@@ -31,6 +32,9 @@ type LogOptions struct {
 // LogProjectServices verifies the full selection before starting any log streams.
 func LogProjectServices(ctx context.Context, adapter ServiceLogger, project *config.Project, names []string, options LogOptions) error {
 	selected, skipped, err := selectServices(ctx, adapter, project, names)
+	if options.Follow && FollowInterrupted(ctx, err) {
+		return nil
+	}
 	for _, name := range skipped {
 		options.Skipped(name)
 	}
@@ -65,14 +69,16 @@ func LogProjectServices(ctx context.Context, adapter ServiceLogger, project *con
 		streams.Go(func() {
 			defer stopProcess()
 			err := adapter.ContainerLogs(processCtx, target.container.ID, options.Follow, &stdout, &stderr)
-			if writeErr := errors.Join(stdout.finish(), stderr.finish()); writeErr != nil {
+			writeErr := errors.Join(stdout.finish(), stderr.finish())
+			switch {
+			case writeErr != nil:
 				err = fmt.Errorf("write log output: %w", writeErr)
-			}
-			if err == nil {
+			case err == nil:
 				return
-			}
-			// A sibling's failure already explains cancellation of this stream.
-			if errors.Is(err, context.Canceled) && streamsCtx.Err() != nil && ctx.Err() == nil {
+			case options.Follow && FollowInterrupted(ctx, err):
+				return
+			case streamsCtx.Err() != nil && ctx.Err() == nil && onlyCanceled(err):
+				// A sibling's failure already explains cancellation of this stream.
 				return
 			}
 			failures[i] = fmt.Errorf("logs for service %q: %w", target.name, err)
@@ -81,6 +87,33 @@ func LogProjectServices(ctx context.Context, adapter ServiceLogger, project *con
 	}
 	streams.Wait()
 	return errors.Join(failures...)
+}
+
+// FollowInterrupted reports whether Ctrl+C ended follow mode without a
+// separate failure.
+func FollowInterrupted(ctx context.Context, err error) bool {
+	return podman.Interrupted(ctx) && (err == nil || onlyCanceled(err))
+}
+
+// Selection can join a genuine inspection failure with a later cancellation.
+func onlyCanceled(err error) bool {
+	switch wrapped := err.(type) {
+	case interface{ Unwrap() []error }:
+		errs := wrapped.Unwrap()
+		if len(errs) == 0 {
+			return false
+		}
+		for _, cause := range errs {
+			if !onlyCanceled(cause) {
+				return false
+			}
+		}
+		return true
+	case interface{ Unwrap() error }:
+		return onlyCanceled(wrapped.Unwrap())
+	default:
+		return errors.Is(err, context.Canceled)
+	}
 }
 
 // Each Podman stream can split a line across writes. Buffer until a complete

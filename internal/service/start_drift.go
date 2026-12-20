@@ -3,7 +3,9 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/netip"
 	"path/filepath"
@@ -15,12 +17,27 @@ import (
 	"github.com/ogobrecht/apc/internal/podman"
 )
 
-func drift(setting string) error {
-	return fmt.Errorf("%s differs from the configuration; explicitly remove and recreate the resource", setting)
+type configurationDrift string
+
+func (d configurationDrift) Error() string {
+	return string(d) + " differs from the configuration; explicitly remove and recreate the resource"
 }
+
+func drift(setting string) error { return configurationDrift(setting) }
 
 func unverifiable(setting string) error {
 	return fmt.Errorf("could not verify %s from Podman inspection", setting)
+}
+
+func reportUnverified(stderr io.Writer, target string, err error) error {
+	var mismatch configurationDrift
+	if errors.As(err, &mismatch) {
+		return fmt.Errorf("%s: %w", target, err)
+	}
+	if stderr != nil {
+		fmt.Fprintf(stderr, "Warning: %s: %v\n", target, err)
+	}
+	return nil
 }
 
 type publishKey struct {
@@ -105,8 +122,8 @@ func publishAddress(value string) (string, bool) {
 }
 
 // Podman 4.3.1 retains the original argv, including the separator and image
-// spelling. Recognize the create form emitted by APC and fail closed on other
-// forms, which could contain flags changing any of the managed settings.
+// spelling. Recognize the create form emitted by APC. Other forms can still
+// supply effective settings through the structured inspection fields.
 func recordedService(container podman.StartSettings) (config.Container, bool) {
 	args := container.Config.CreateCommand
 	start := slices.Index(args, "create")
@@ -145,66 +162,109 @@ type imageCommandInspector interface {
 
 func verifyServiceSettings(ctx context.Context, adapter imageCommandInspector, container podman.StartSettings, desired config.Container) error {
 	recorded, ok := recordedService(container)
-	if !ok || container.ImageName == "" {
-		return unverifiable("service image reference and creation settings")
-	}
-	if recorded.Image != desired.Image {
-		return drift("service image reference")
+	var imageErr error
+	if !ok {
+		imageErr = unverifiable("service image reference")
+	} else if recorded.Image != desired.Image {
+		imageErr = drift("service image reference")
 	}
 
+	return errors.Join(
+		imageErr,
+		verifyServiceCommand(ctx, adapter, container, recorded.Command, desired.Command, ok),
+		verifyEnvironment(container.Config.Environment, recorded.Environment, desired.Environment, ok),
+		verifyMounts(container.Mounts, recorded.Volumes, desired.Volumes, ok),
+	)
+}
+
+func verifyServiceCommand(ctx context.Context, adapter imageCommandInspector, container podman.StartSettings, recorded, desired []string, recordedOK bool) error {
+	if len(desired) == 0 && !recordedOK {
+		return unverifiable("service command with the original image default")
+	}
 	var actual []string
 	if err := json.Unmarshal(container.Config.Command, &actual); err != nil {
 		return unverifiable("service command")
 	}
-	expected := desired.Command
-	if len(expected) == 0 && len(recorded.Command) != 0 {
+	expected := desired
+	if len(expected) == 0 && len(recorded) != 0 {
 		var err error
 		expected, err = adapter.ImageCommand(ctx, container.ImageID)
 		if err != nil {
 			return unverifiable("service command with the original image default")
 		}
 	}
-	if (len(desired.Command) != 0 || len(recorded.Command) != 0) && !slices.Equal(actual, expected) {
+	if (len(desired) != 0 || len(recorded) != 0) && !slices.Equal(actual, expected) {
 		return drift("service command")
 	}
-	if err := verifyEnvironment(container.Config.Environment, recorded.Environment, desired.Environment); err != nil {
-		return err
-	}
-	return verifyMounts(container.Mounts, recorded.Volumes, desired.Volumes)
+	return nil
 }
 
-func literalEnvironment(entries []string) (map[string]string, bool) {
-	env := make(map[string]string)
+type environmentObservation struct {
+	values     map[string]string
+	unresolved []string
+}
+
+func literalEnvironment(entries []string) environmentObservation {
+	env := environmentObservation{values: make(map[string]string)}
 	for _, entry := range entries {
 		key, value, ok := strings.Cut(entry, "=")
-		if !ok || key == "" {
-			return nil, false
+		key = strings.TrimLeft(key, " \t")
+		if ok && key != "" {
+			env.values[key] = value
+			continue
 		}
-		env[key] = value
+		if key == "" {
+			key = "*"
+		}
+		env.unresolved = append(env.unresolved, key)
+		// Podman processes entries in order. A later host-derived entry
+		// can override earlier assignments to matching names.
+		maps.DeleteFunc(env.values, func(name, _ string) bool { return hostEnvironmentMatches(key, name) })
 	}
-	return env, true
+	return env
 }
 
-func verifyEnvironment(observed *[]string, recorded, desired []string) error {
-	before, beforeOK := literalEnvironment(recorded)
-	after, afterOK := literalEnvironment(desired)
-	if !beforeOK || !afterOK {
-		return unverifiable("service environment (non-literal entries)")
+func hostEnvironmentMatches(entry, name string) bool {
+	if prefix, wildcard := strings.CutSuffix(entry, "*"); wildcard {
+		return strings.HasPrefix(name, prefix)
 	}
-	if !maps.Equal(before, after) {
-		return drift("service environment")
+	return entry == name
+}
+
+func environmentDiffers(expected, actual environmentObservation) bool {
+	for key, value := range expected.values {
+		if got, found := actual.values[key]; found {
+			if got != value {
+				return true
+			}
+		} else if !slices.ContainsFunc(actual.unresolved, func(entry string) bool { return hostEnvironmentMatches(entry, key) }) {
+			return true
+		}
+	}
+	return false
+}
+
+func verifyEnvironment(observed *[]string, recorded, desired []string, recordedOK bool) error {
+	after := literalEnvironment(desired)
+	var before environmentObservation
+	if recordedOK {
+		before = literalEnvironment(recorded)
+		if environmentDiffers(after, before) || environmentDiffers(before, after) {
+			return drift("service environment")
+		}
 	}
 	if observed == nil {
 		return unverifiable("service environment")
 	}
-	effective, ok := literalEnvironment(*observed)
-	if !ok {
-		return unverifiable("service environment")
+	effective := literalEnvironment(*observed)
+	if environmentDiffers(after, effective) {
+		return drift("service environment")
 	}
-	for key, value := range after {
-		if actual, found := effective[key]; !found || actual != value {
-			return drift("service environment")
-		}
+	if len(after.unresolved)+len(before.unresolved)+len(effective.unresolved) > 0 {
+		return unverifiable("service environment (non-literal entries)")
+	}
+	if !recordedOK {
+		return unverifiable("additional service environment overrides")
 	}
 	return nil
 }
@@ -243,54 +303,90 @@ func volumeSet(values []string) (map[string]serviceVolume, bool) {
 	return result, true
 }
 
-func verifyMounts(observed []podman.ContainerMount, recorded, desired []string) error {
-	before, beforeOK := volumeSet(recorded)
+func verifyMounts(observed []podman.ContainerMount, recorded, desired []string, recordedOK bool) error {
 	after, afterOK := volumeSet(desired)
-	if !beforeOK || !afterOK {
+	if !afterOK {
 		return unverifiable("service mounts with repeated destinations")
 	}
-	if !maps.Equal(before, after) {
-		return drift("service mounts")
-	}
-	for _, volume := range after {
-		index := slices.IndexFunc(observed, func(m podman.ContainerMount) bool { return m.Destination == volume.destination })
-		if index < 0 || observed[index].RW == nil {
-			return unverifiable("service mounts")
-		}
-		mount := observed[index]
-		if volume.bind() {
-			if mount.Type != "bind" || mount.Source != volume.source {
-				return drift("service bind mounts")
-			}
-		} else if mount.Type != "volume" || mount.Name == "" || (volume.source != "" && mount.Name != volume.source) {
-			return drift("service volume mounts")
-		}
-		readOnly := false
-		for option := range strings.SplitSeq(volume.options, ",") {
-			switch option {
-			case "":
-			case "ro":
-				readOnly = true
-				if *mount.RW {
-					return drift("service mount access")
-				}
-			case "z", "Z":
-				if mount.Mode != option {
-					return unverifiable("service mount relabel option")
-				}
-			case "shared", "rshared", "slave", "rslave", "private", "rprivate", "unbindable", "runbindable":
-				if mount.Propagation != option {
-					return unverifiable("service mount propagation")
-				}
-			default:
-				if !slices.Contains(mount.Options, option) {
-					return unverifiable("service mount option")
-				}
-			}
-		}
-		if !readOnly && !*mount.RW {
-			return drift("service mount access")
+	var findings []error
+	if recordedOK {
+		before, beforeOK := volumeSet(recorded)
+		switch {
+		case !beforeOK:
+			findings = append(findings, unverifiable("recorded service mounts with repeated destinations"))
+		case !maps.EqualFunc(before, after, recordedMountMatches):
+			return drift("service mounts")
 		}
 	}
-	return nil
+	complete := observed != nil && !slices.ContainsFunc(observed, func(m podman.ContainerMount) bool { return m.Destination == "" })
+	var missingEvidence bool
+	for _, destination := range slices.Sorted(maps.Keys(after)) {
+		index := slices.IndexFunc(observed, func(m podman.ContainerMount) bool { return m.Destination == destination })
+		switch {
+		case index >= 0:
+			findings = append(findings, verifyMount(observed[index], after[destination]))
+		case complete:
+			return drift("service mounts")
+		default:
+			missingEvidence = true
+		}
+	}
+	if missingEvidence {
+		findings = append(findings, unverifiable("service mounts"))
+	}
+	if !recordedOK {
+		findings = append(findings, unverifiable("additional service mounts"))
+	}
+	return errors.Join(findings...)
+}
+
+func recordedMountMatches(recorded, desired serviceVolume) bool {
+	if desired.bind() && strings.HasPrefix(recorded.source, ".") {
+		// Podman resolves relative bind sources from its working directory.
+		// The effective mount supplies the source for this comparison.
+		recorded.source = desired.source
+	}
+	return recorded == desired
+}
+
+func verifyMount(mount podman.ContainerMount, volume serviceVolume) error {
+	var findings []error
+	kind, source := "volume", mount.Name
+	if volume.bind() {
+		kind, source = "bind", mount.Source
+	}
+	switch {
+	case mount.Type != "" && mount.Type != kind:
+		return drift("service " + kind + " mounts")
+	case mount.Type == "" || source == "":
+		findings = append(findings, unverifiable("service "+kind+" mounts"))
+	case volume.source != "" && source != volume.source:
+		return drift("service " + kind + " mounts")
+	}
+	options := strings.Split(volume.options, ",")
+	expectedRW := !slices.Contains(options, "ro")
+	switch {
+	case mount.RW == nil:
+		findings = append(findings, unverifiable("service mount access"))
+	case *mount.RW != expectedRW:
+		return drift("service mount access")
+	}
+	for _, option := range options {
+		switch option {
+		case "", "ro":
+		case "z", "Z":
+			if mount.Mode != option {
+				findings = append(findings, unverifiable("service mount relabel option"))
+			}
+		case "shared", "rshared", "slave", "rslave", "private", "rprivate", "unbindable", "runbindable":
+			if mount.Propagation != option {
+				findings = append(findings, unverifiable("service mount propagation"))
+			}
+		default:
+			if !slices.Contains(mount.Options, option) {
+				findings = append(findings, unverifiable("service mount option"))
+			}
+		}
+	}
+	return errors.Join(findings...)
 }

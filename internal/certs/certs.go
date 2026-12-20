@@ -3,11 +3,11 @@ package certs
 
 import (
 	"context"
-	"crypto/sha256"
 	"crypto/x509"
 	"errors"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/ogobrecht/apc/internal/projectstate"
@@ -36,6 +36,8 @@ const (
 	Retained
 	// Reload reports a Service whose certificate pair was published.
 	Reload
+	// KeyPermissionsTightened reports a project CA key whose mode was set to 0600.
+	KeyPermissionsTightened
 )
 
 // Event reports a file or Service affected by certificate maintenance.
@@ -45,7 +47,7 @@ type Event struct {
 	Service string
 }
 
-// These indexes are also persisted as leaf output roles.
+// These indexes identify the certificate and key in a recorded pair.
 const (
 	certRole = iota
 	keyRole
@@ -71,13 +73,14 @@ func (p plan) pair() material {
 }
 
 type workflow struct {
-	ctx     context.Context
-	lock    *projectstate.Locked
-	records projectstate.Records
-	owners  ownership
-	root    paths
-	now     time.Time
-	report  func(Event)
+	ctx               context.Context
+	lock              *projectstate.Locked
+	records           projectstate.Records
+	leaves            map[string]paths
+	configuredOutputs map[string]bool
+	root              paths
+	now               time.Time
+	report            func(Event)
 }
 
 func (w *workflow) emit(kind EventKind, service, path string) {
@@ -113,9 +116,14 @@ func Maintain(ctx context.Context, dir, podName string, leaves []Leaf, report fu
 }
 
 func (w *workflow) maintain(dir, podName string, leaves []Leaf) (*x509.Certificate, error) {
+	w.configuredOutputs = make(map[string]bool)
+	for _, leaf := range leaves {
+		w.configuredOutputs[leaf.Cert] = true
+		w.configuredOutputs[leaf.Key] = true
+	}
 	pending, err := w.loadRecords()
 	if err != nil {
-		return nil, fmt.Errorf("read certificate records in %q: %w", filepath.Join(dir, ".apc", "state.json"), err)
+		return nil, fmt.Errorf("read certificate records in %q: %w", filepath.Join(dir, projectstate.StateFilename), err)
 	}
 	if pending != nil && pending.Service == "" {
 		if err := w.finish(*pending, material{}); err != nil {
@@ -131,6 +139,16 @@ func (w *workflow) maintain(dir, podName string, leaves []Leaf) (*x509.Certifica
 	if err != nil {
 		return nil, caError(err)
 	}
+	if key := root.current[keyRole]; ca.cert != nil && !key.file.Private {
+		if runtime.GOOS == "windows" {
+			return nil, caError(errors.New("CA private key has unsafe permissions"))
+		}
+		path := root.paths[keyRole]
+		if err := w.tightenRootKey(root); err != nil {
+			return nil, fmt.Errorf("project CA: tighten private key permissions on %q: %w. Check the key and set its mode to 0600 (chmod 600), then retry", path, err)
+		}
+		w.emit(KeyPermissionsTightened, "", path)
+	}
 	if pending != nil && pending.Service != "" {
 		if ca.cert == nil {
 			return nil, caError(errors.New("the project CA is missing during leaf recovery"))
@@ -145,11 +163,6 @@ func (w *workflow) maintain(dir, podName string, leaves []Leaf) (*x509.Certifica
 		return nil, err
 	}
 	if ca.cert == nil {
-		snapshot, err := w.lock.Initialize()
-		if err != nil {
-			return nil, err
-		}
-		w.records = snapshot.Records
 		data, err := issueRoot(w.now, podName)
 		if err != nil {
 			return nil, caError(err)
@@ -162,7 +175,16 @@ func (w *workflow) maintain(dir, podName string, leaves []Leaf) (*x509.Certifica
 	for i, leaf := range leaves {
 		dns, ips := desiredSANs(leaf.Service, leaf.SANs)
 		p := plans[i]
-		if w.owners.Leaves[leaf.Service] == p.paths && reusableLeaf(p.pair(), ca, dns, ips, leaf.KeyAlgorithm, w.now) {
+		previous, recorded := w.leaves[leaf.Service]
+		if (!recorded || previous == p.paths) && reusableLeaf(p.pair(), ca, dns, ips, leaf.KeyAlgorithm, w.now) {
+			if !recorded {
+				if err := w.recordLeafPaths(leaf.Service, p.paths); err != nil {
+					return nil, err
+				}
+				if err := w.lock.Publish(w.records); err != nil {
+					return nil, fmt.Errorf("record reused certificate paths for Service %q: %w", leaf.Service, err)
+				}
+			}
 			continue
 		}
 		data, err := issue(w.now, leaf.Service, dns, ips, leaf.KeyAlgorithm, ca)
@@ -184,14 +206,6 @@ func (w *workflow) preflightLeaves(leaves []Leaf) ([]plan, error) {
 		if err != nil {
 			return nil, fmt.Errorf("Service %q: %w", leaf.Service, err)
 		}
-		for role, current := range p.current {
-			if current.file == nil {
-				continue
-			}
-			if err := w.checkOwner(p.paths[role], leaf.Service, role, current.parent); err != nil {
-				return nil, err
-			}
-		}
 		plans[i] = p
 	}
 	return plans, nil
@@ -211,26 +225,20 @@ func (w *workflow) observe(pair paths) (plan, error) {
 
 func (w *workflow) authority(p plan) (material, error) {
 	cert, key := p.current[certRole], p.current[keyRole]
-	owner := w.owners.CA
-	if owner == nil {
-		if cert.file != nil || key.file != nil {
-			return material{}, errors.New("CA material exists without a matching ownership record")
-		}
+	if cert.file == nil && key.file == nil {
 		return material{}, nil
 	}
 	if cert.file == nil || key.file == nil {
-		return material{}, errors.New("recorded CA material is missing or incomplete")
+		return material{}, errors.New("CA certificate and private key are incomplete")
 	}
-	ca := p.pair()
+	ca := parsePair(cert.file.pem, key.file.pem)
 	if !validCA(ca, w.now) {
-		return material{}, errors.New("CA certificate or private key is invalid, mismatched, expired, or has unsafe key permissions")
+		return material{}, errors.New("CA certificate or private key is invalid, mismatched, or outside its validity period")
 	}
-	if owner.Paths != p.paths || owner.Parents != [2]string{cert.parent, key.parent} || owner.Fingerprint != sha256.Sum256(ca.cert.Raw) {
-		return material{}, errors.New("CA material does not match the project ownership record")
-	}
+
 	return ca, nil
 }
 
 func caError(err error) error {
-	return fmt.Errorf("project CA: %w. Restore the original CA files and ownership record or follow the manual CA recovery procedure in docs/implementation.md", err)
+	return fmt.Errorf("project CA: %w. Restore the matching files or move both root-ca.crt and root-ca.key aside before retrying; see the CA recovery procedure in docs/implementation.md", err)
 }

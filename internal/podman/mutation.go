@@ -47,11 +47,10 @@ func (cli CLI) RemoveContainer(ctx context.Context, target ContainerInspection) 
 	return cli.mutateService(ctx, target, "rm", "removing", "--force")
 }
 
-// mutateService requires an inspection already checked for project ownership
-// and pod membership.
+// mutateService requires an inspection already checked for pod membership.
 func (cli CLI) mutateService(ctx context.Context, target ContainerInspection, operation, activity string, options ...string) error {
 	action := operation + " container"
-	args, err := cli.engineMutationArgs(ctx, target, operation, options...)
+	args, err := cli.engineMutationArgs(ctx, target, "", operation, options...)
 	if err != nil {
 		return err
 	}
@@ -66,7 +65,7 @@ func (cli CLI) mutateService(ctx context.Context, target ContainerInspection, op
 	return nil
 }
 
-func (cli CLI) engineMutationArgs(ctx context.Context, target ContainerInspection, operation string, options ...string) ([]string, error) {
+func (cli CLI) engineMutationArgs(ctx context.Context, target ContainerInspection, invocation, operation string, options ...string) ([]string, error) {
 	if !target.HasFullID() {
 		return nil, fmt.Errorf("%s container: could not verify container ID", operation)
 	}
@@ -81,7 +80,7 @@ func (cli CLI) engineMutationArgs(ctx context.Context, target ContainerInspectio
 	if !*backend.Host.ServiceIsRemote {
 		return args, nil
 	}
-	return cli.guestMutationArgs(ctx, backend, target, args)
+	return cli.guestMutationArgs(ctx, backend, target, invocation, args)
 }
 
 func exactIDFilter(id string) string { return "id=^" + id + "$" }
@@ -189,7 +188,7 @@ func (cli CLI) selectedMachine(ctx context.Context, backend backendInfo) (select
 	return selectedMachine{name: machine, user: user, uid: uid, socket: endpoint.Path}, nil
 }
 
-func (cli CLI) guestMutationArgs(ctx context.Context, backend backendInfo, target ContainerInspection, args []string) ([]string, error) {
+func (cli CLI) guestMutationArgs(ctx context.Context, backend backendInfo, target ContainerInspection, invocation string, args []string) ([]string, error) {
 	machine, err := cli.selectedMachine(ctx, backend)
 	if err != nil {
 		return nil, err
@@ -197,22 +196,14 @@ func (cli CLI) guestMutationArgs(ctx context.Context, backend backendInfo, targe
 	if backend.Host.Hostname == "" || backend.Store.GraphRoot == "" || backend.Store.RunRoot == "" {
 		return nil, errors.New("could not verify the selected Podman store")
 	}
-	labels := target.Config.Labels
-	role := labels["apc.role"]
-	if !IsFullID(target.PodID) || target.Name == "" || labels["managed_by"] != "apc" ||
-		(role != "service" && role != "client") || labels["apc.project_id"] == "" || labels["apc.name"] == "" {
-		return nil, errors.New("could not verify the selected container ownership for guest mutation")
+	if !IsFullID(target.PodID) || target.Name == "" {
+		return nil, errors.New("could not verify the selected container identity for guest mutation")
 	}
 	format := serviceFormat
-	identity := fmt.Sprintf(mutationIdentityFormat, target.ID, target.Name, target.PodID,
-		labels["managed_by"], labels["apc.project_id"], role, labels["apc.name"])
-	if role == "client" {
-		token := labels[ClientInvocationLabel]
-		if !clientToken.MatchString(token) {
-			return nil, errors.New("could not verify the selected Client invocation for guest mutation")
-		}
+	identity := fmt.Sprintf(mutationIdentityFormat, target.ID, target.Name, target.PodID)
+	if invocation != "" {
 		format = clientMutationFormat
-		identity += fmt.Sprintf(" %q", token)
+		identity += fmt.Sprintf(" %q", invocation)
 	}
 	shellArgs := []string{"sh", "-c", verifyGuestMutation, "apc", machine.user, machine.uid,
 		backend.storeIdentity(), identity, target.ID, storeFormat, format}
@@ -259,10 +250,8 @@ var sshUser = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]*\$?$`)
 
 const storeFields = "%q %q %q %t"
 const storeFormat = `{{printf "` + storeFields + `" .Host.Hostname .Store.GraphRoot .Store.RunRoot .Host.Security.Rootless}}`
-const mutationIdentityFormat = "%q %q %q %q %q %q %q"
-const mutationFields = `.ID .Name .Pod ` +
-	`(index .Config.Labels "managed_by") (index .Config.Labels "apc.project_id") ` +
-	`(index .Config.Labels "apc.role") (index .Config.Labels "apc.name")`
+const mutationIdentityFormat = "%q %q %q"
+const mutationFields = `.ID .Name .Pod`
 const serviceFormat = `{{printf "` + mutationIdentityFormat + `" ` + mutationFields + `}}`
 const clientMutationFormat = `{{printf "` + mutationIdentityFormat + ` %q" ` + mutationFields +
 	` (index .Config.Labels "` + ClientInvocationLabel + `")}}`

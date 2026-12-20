@@ -67,5 +67,7 @@ func printCertificateEvent(cmd *cobra.Command, event certs.Event) {
 		fmt.Fprintf(out, "Previous output left untouched for Service %q at %q\n", event.Service, event.Path)
 	case certs.Reload:
 		fmt.Fprintf(out, "If Service %q is running, it may need a reload or restart to use its certificate.\n", event.Service)
+	case certs.KeyPermissionsTightened:
+		fmt.Fprintf(out, "Tightened permissions on project CA key %q to 0600.\n", event.Path)
 	}
 }

@@ -2,173 +2,127 @@ package projectstate
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"os/user"
+	"path/filepath"
+
+	"github.com/ogobrecht/apc/internal/names"
 )
 
-const lifecycleDir = ".apc-lifecycle"
+const lifecycleDir = ".apc"
+const podLockFile = "pod.lock"
 
-var errLifecycleIdentityChanged = errors.New("project identity changed while acquiring lifecycle lock")
-
-// Lifecycle holds the per-account lifecycle lock for a project identity.
+// Lifecycle holds the per-account lifecycle lock for a configured pod name.
 type Lifecycle struct {
-	ID        string
-	published bool
-	configDir string
-	home      string
-	lock      *os.File
+	check func() error
+	dir   *os.Root
 }
 
-// HasIdentity reports whether the project had a published identity on entry.
-func (l Lifecycle) HasIdentity() bool { return l.published }
+type lifecycleHomeKey struct{}
 
-// Initialize publishes the reserved identity after the caller has ruled out
-// adoption. A cooperating state writer can win first, in which case preflight
-// will be retried under the published identity's lifecycle lock.
-func (l Lifecycle) Initialize(ctx context.Context) error {
-	return WithLock(ctx, l.configDir, func(lock *Locked) error {
-		snapshot, err := lock.initializeID(l.ID, (*os.Root).Rename)
-		if err != nil {
-			return err
-		}
-		if snapshot.ID != l.ID {
-			return errLifecycleIdentityChanged
-		}
-		return nil
-	})
+// WithLifecycleHome supplies a home directory for lifecycle operations in ctx.
+// Callers exercising a workflow in isolation can use a temporary directory.
+func WithLifecycleHome(ctx context.Context, home string) context.Context {
+	return context.WithValue(ctx, lifecycleHomeKey{}, home)
 }
 
-// WithLifecycle serializes cooperating lifecycle operations from before
-// preflight through the final mutation, including across copies of a project.
-func WithLifecycle(ctx context.Context, configDir string, fn func(Lifecycle) error) error {
+// WithLifecycle serializes cooperating commands for a pod name, including
+// commands using different config directories.
+func WithLifecycle(ctx context.Context, podName string, fn func(Lifecycle) error) error {
+	if home, ok := ctx.Value(lifecycleHomeKey{}).(string); ok {
+		return withLifecycle(ctx, home, podName, fn)
+	}
 	account, err := user.Current()
 	if err != nil {
 		return fmt.Errorf("locate account home for lifecycle lock: %w", err)
 	}
-	return withLifecycle(ctx, account.HomeDir, configDir, fn)
+	return withLifecycle(ctx, account.HomeDir, podName, fn)
 }
 
-func withLifecycle(ctx context.Context, home, configDir string, fn func(Lifecycle) error) error {
-	withIdentityLock := func(observedID string) error {
-		lifecycle := Lifecycle{ID: observedID, published: observedID != "", configDir: configDir, home: home}
-		if !lifecycle.published {
-			lifecycle.ID = newID()
-		}
-		return namedLifecycleLock(ctx, home, lifecycle.ID+".lock", func(file *os.File) error {
-			lifecycle.lock = file
-			current, err := Read(configDir)
-			if err != nil && !errors.Is(err, ErrMissing) {
-				return err
-			}
-			if current.ID != observedID {
-				return errLifecycleIdentityChanged
-			}
-			return fn(lifecycle)
-		})
+func withLifecycle(ctx context.Context, home, podName string, fn func(Lifecycle) error) error {
+	if !names.MatchesProjectNamePattern(podName) {
+		return fmt.Errorf("invalid pod name for lifecycle lock: %q", podName)
 	}
-	for ctx.Err() == nil {
-		snapshot, err := Read(configDir)
-		switch {
-		case errors.Is(err, ErrMissing):
-			// Serialize first starts until there is an ID that can be used
-			// by both the original directory and any copies.
-			err = namedLifecycleLock(ctx, home, "initialize.lock", func(*os.File) error {
-				snapshot, err := Read(configDir)
-				if err != nil && !errors.Is(err, ErrMissing) {
-					return err
-				}
-				return withIdentityLock(snapshot.ID)
-			})
-		case err == nil:
-			err = withIdentityLock(snapshot.ID)
-		}
-		if !errors.Is(err, errLifecycleIdentityChanged) {
-			return err
-		}
+	entryName := podName
+	if !filepath.IsLocal(entryName) {
+		// Windows reserves device names such as con and nul.
+		entryName = "." + entryName
 	}
-	return ctx.Err()
-}
-
-func namedLifecycleLock(ctx context.Context, home, name string, fn func(*os.File) error) error {
-	file, err := acquireLifecycleLock(ctx, home, name)
+	err := withPodLock(ctx, home, entryName, fn)
 	if err != nil {
-		return fmt.Errorf("acquire lifecycle lock %q: %w", name, err)
+		return fmt.Errorf("pod lifecycle %q: %w", podName, err)
 	}
-	defer file.Close()
-	return fn(file)
+	return nil
 }
 
-func openLifecycleDir(home string, create bool) (*os.Root, *os.Root, error) {
+func withPodLock(ctx context.Context, home, entryName string, fn func(Lifecycle) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	parent, err := os.OpenRoot(home)
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
-	dir, err := openLifecycleDirEntry(parent, create)
+	defer parent.Close()
+	base, err := openManagedDir(parent, lifecycleDir)
 	if err != nil {
-		parent.Close()
-		return nil, nil, err
+		return err
 	}
-	return parent, dir, nil
+	defer base.Close()
+	dir, err := openManagedDir(base, entryName)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+
+	entry, err := regularEntry(dir, podLockFile)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	file, err := openNamedLockEntry(dir, podLockFile, entry)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	check := func() error {
+		if err := checkDirectoryEntry(parent, base, lifecycleDir, nil); err != nil {
+			return err
+		}
+		if err := checkDirectoryEntry(base, dir, entryName, nil); err != nil {
+			return err
+		}
+		return checkLockFile(dir, podLockFile, file, nil)
+	}
+	wait, cancel := context.WithTimeout(ctx, lockTimeout)
+	defer cancel()
+	if err := waitForLock(wait, file, check, nil); err != nil {
+		return fmt.Errorf("acquire lifecycle lock: %w", err)
+	}
+	if err := check(); err != nil {
+		return err
+	}
+	return fn(Lifecycle{dir: dir, check: check})
 }
 
-func openLifecycleDirEntry(parent *os.Root, create bool) (*os.Root, error) {
-	if create {
-		if err := parent.Mkdir(lifecycleDir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-			return nil, err
-		}
+func openManagedDir(parent *os.Root, name string) (*os.Root, error) {
+	if err := parent.Mkdir(name, 0o700); err != nil && !os.IsExist(err) {
+		return nil, err
 	}
-	entry, err := parent.Lstat(lifecycleDir)
+	entry, err := parent.Lstat(name)
 	if err != nil {
 		return nil, err
 	}
 	if !entry.IsDir() {
-		return nil, errors.New("expected a lifecycle lock directory entry")
+		return nil, fmt.Errorf("expected directory entry %q", name)
 	}
-	dir, err := parent.OpenRoot(lifecycleDir)
+	dir, err := parent.OpenRoot(name)
 	if err != nil {
 		return nil, err
 	}
-	if err := checkDirectoryEntry(parent, dir, lifecycleDir, entry); err != nil {
+	if err := checkDirectoryEntry(parent, dir, name, entry); err != nil {
 		dir.Close()
 		return nil, err
 	}
 	return dir, nil
-}
-
-func acquireLifecycleLock(ctx context.Context, home, name string) (*os.File, error) {
-	parent, dir, err := openLifecycleDir(home, true)
-	if err != nil {
-		return nil, err
-	}
-	defer parent.Close()
-	defer dir.Close()
-	info, err := regularEntry(dir, name)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	}
-	file, err := openNamedLockEntry(dir, name, info)
-	if err != nil {
-		return nil, err
-	}
-	check := func() error { return checkLifecycleLock(parent, dir, name, file) }
-	wait, cancel := context.WithTimeout(ctx, lockTimeout)
-	defer cancel()
-	err = waitForLock(wait, file, check, nil)
-	if err == nil {
-		err = check()
-	}
-	if err != nil {
-		file.Close()
-		return nil, err
-	}
-	return file, nil
-}
-
-func checkLifecycleLock(parent, dir *os.Root, name string, file *os.File) error {
-	if err := checkDirectoryEntry(parent, dir, lifecycleDir, nil); err != nil {
-		return err
-	}
-	return checkLockFile(dir, name, file, nil)
 }

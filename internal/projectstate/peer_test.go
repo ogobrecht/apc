@@ -11,7 +11,6 @@ import (
 	"maps"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"testing"
 )
 
@@ -97,7 +96,7 @@ func TestStatePeer(t *testing.T) {
 					return err
 				}
 			}
-			snapshot, err := locked.Initialize()
+			snapshot, err := locked.initialize((*os.Root).Rename)
 			if err != nil {
 				return err
 			}
@@ -145,7 +144,7 @@ func probeWaitingWriter(ctx context.Context, dir, mode, key, holderKey string) e
 			if !ownerSnapshot.sameFileAndBytes(locked.baseline) {
 				return errors.New("project state changed while waiting for the owner to exit")
 			}
-			snapshot, err = locked.Initialize()
+			snapshot, err = locked.initialize((*os.Root).Rename)
 		}
 		if err != nil {
 			return err
@@ -158,7 +157,7 @@ func readHolderPublication(locked *Locked, baseline Snapshot, holderKey string) 
 	snapshot, err := locked.Read()
 	switch {
 	case err == nil && baseline.ID != "" && snapshot.ID != baseline.ID:
-		return Snapshot{}, errors.New("project identity changed while waiting for the holder's publication")
+		return Snapshot{}, errors.New("snapshot identity changed while waiting for the holder's publication")
 	case errors.Is(err, ErrMissing), err == nil && string(snapshot.Ownership[holderKey]) != fmt.Sprintf("%q", snapshot.ID):
 		return Snapshot{}, fmt.Errorf("holder's ownership record %q is missing or invalid", holderKey)
 	case err != nil:
@@ -262,7 +261,7 @@ func probeReadAcrossPublication(dir, key string, pause func() error) error {
 		return err
 	}
 	defer project.Close()
-	file, err := project.Open(filepath.Join(stateDir, stateFile))
+	file, err := project.Open(StateFilename)
 	if err != nil {
 		return err
 	}

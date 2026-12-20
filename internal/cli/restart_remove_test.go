@@ -72,17 +72,17 @@ func TestNamedRestartAndRemove(t *testing.T) {
 		},
 		{
 			name: "remove name conflict when pod is absent", command: "remove", variant: "missing-pod", args: []string{"db"},
-			output: "Service \"db\": failed preflight\n", calls: absentPod + db, wantErr: "ownership conflict",
+			output: "Service \"db\": failed preflight\n", calls: absentPod + db, wantErr: "is not a member",
 		},
 		{
-			name: "remove rejects an ownership conflict before mutating", command: "remove", variant: "foreign", args: []string{"db", "web", "worker"},
-			output: "Service \"db\": skipped\nService \"web\": failed preflight\nService \"worker\": missing container\n",
-			calls:  pod + db + web + worker, wantErr: "ownership conflict",
+			name: "remove ignores service ownership labels", command: "remove", variant: "foreign", args: []string{"db", "web", "worker"},
+			output: "Service \"db\": removed\nService \"web\": removed\nService \"worker\": missing container\n",
+			calls:  pod + db + web + worker + removeDB + removeWeb,
 		},
 		{
 			name: "remove rejects a container outside the pod", command: "remove", variant: "outside", args: []string{"db", "web"},
 			output: "Service \"db\": skipped\nService \"web\": failed preflight\n",
-			calls:  pod + db + web, wantErr: "membership",
+			calls:  pod + db + web, wantErr: "is not a member",
 		},
 		{
 			name: "remove reports disappearance after preflight", command: "remove", variant: "vanished", args: []string{"db", "web"},
@@ -106,7 +106,7 @@ func TestNamedRestartAndRemove(t *testing.T) {
 			cmd.SetArgs(append([]string{test.command, "--config", filepath.Join(dir, "project.toml")}, test.args...))
 			cmd.SetOut(&stdout)
 			cmd.SetErr(&stderr)
-			err := cmd.ExecuteContext(t.Context())
+			err := cmd.ExecuteContext(projectstate.WithLifecycleHome(t.Context(), t.TempDir()))
 			if test.wantErr == "" {
 				if err != nil || stderr.Len() != 0 {
 					t.Errorf("%s = %v, stderr = %q", test.command, err, &stderr)
@@ -127,8 +127,9 @@ func TestNamedRestartAndRemove(t *testing.T) {
 
 func TestNamedRemoveWaitsBeforePreflight(t *testing.T) {
 	dir := setupLifecycleProject(t, strings.Repeat("a", 64), strings.Repeat("b", 64), "")
-	err := projectstate.WithLifecycle(t.Context(), dir, func(projectstate.Lifecycle) error {
-		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	lifecycleCtx := projectstate.WithLifecycleHome(t.Context(), t.TempDir())
+	err := projectstate.WithLifecycle(lifecycleCtx, "stop-fixture", func(projectstate.Lifecycle) error {
+		ctx, cancel := context.WithTimeout(lifecycleCtx, 100*time.Millisecond)
 		defer cancel()
 		cmd := cli.NewRootCommand("dev")
 		cmd.SetArgs([]string{"remove", "--config", filepath.Join(dir, "project.toml"), "db"})

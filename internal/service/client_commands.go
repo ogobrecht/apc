@@ -31,7 +31,7 @@ type ClientExecutor interface {
 type clientInvocation struct {
 	adapter   ClientExecutor
 	lifecycle projectstate.Lifecycle
-	directory string
+	podName   string
 	token     string
 	launch    clientLaunch
 	target    podman.ContainerInspection
@@ -43,9 +43,9 @@ func runClientCommand(ctx context.Context, adapter ClientExecutor, project *conf
 	defer cancelAttach()
 	var code int
 	var invocation clientInvocation
-	err := projectstate.WithLifecycle(ctx, project.Directory, func(lifecycle projectstate.Lifecycle) error {
+	err := projectstate.WithLifecycle(ctx, project.Pod.Name, func(lifecycle projectstate.Lifecycle) error {
 		invocation = clientInvocation{
-			adapter: adapter, lifecycle: lifecycle, directory: project.Directory,
+			adapter: adapter, lifecycle: lifecycle, podName: project.Pod.Name,
 			launch: clientLaunch{Client: clientName},
 		}
 		if err := invocation.prepare(ctx, project, argv, streams); err != nil {
@@ -89,9 +89,6 @@ func (inv *clientInvocation) prepare(ctx context.Context, project *config.Projec
 	}
 	if err := checkClientPod(pod.inspection); err != nil {
 		return err
-	}
-	if pod.projectID != inv.lifecycle.ID {
-		return errors.New("project identity changed during Client preflight")
 	}
 	backend, err := inv.adapter.ClientBackend(ctx)
 	if err != nil {
@@ -165,7 +162,7 @@ func (inv *clientInvocation) create(ctx context.Context, pod verifiedPod, client
 			return errors.Join(err, inv.clearLaunchRecord(ctx))
 		}
 		id, createErr := inv.adapter.CreateClient(ctx, inv.launch.PodID, inv.launch.Name,
-			clientLabels(inv.lifecycle.ID, inv.launch.Client, inv.token), client.Image, argv, client.Environment, client.Volumes, tty)
+			clientLabels(inv.launch.Client, inv.token), client.Image, argv, client.Environment, client.Volumes, tty)
 		switch {
 		case errors.Is(createErr, podman.ErrClientNameConflict):
 			if err := inv.clearLaunchRecord(ctx); err != nil {
@@ -187,7 +184,7 @@ func (inv *clientInvocation) checkCurrentPod(ctx context.Context, pod verifiedPo
 	if current.ID != pod.inspection.ID || current.InfraContainerID != pod.inspection.InfraContainerID {
 		return errors.New("verified project pod changed during Client launch")
 	}
-	if _, err := checkPodOwnership(current, pod.inspection.Name, inv.lifecycle.ID); err != nil {
+	if _, err := checkProjectPod(current, pod.inspection.Name); err != nil {
 		return err
 	}
 	if err := checkClientPod(current); err != nil {
@@ -304,10 +301,7 @@ func (inv *clientInvocation) removeFinishedClient(ctx context.Context, target po
 	if launchPending {
 		return inv.adapter.RemoveClient(ctx, target)
 	}
-	return projectstate.WithLifecycle(ctx, inv.directory, func(lifecycle projectstate.Lifecycle) error {
-		if lifecycle.ID != inv.lifecycle.ID {
-			return errors.New("project identity changed before Client cleanup")
-		}
+	return projectstate.WithLifecycle(ctx, inv.podName, func(_ projectstate.Lifecycle) error {
 		return inv.adapter.RemoveClient(ctx, target)
 	})
 }
@@ -331,7 +325,7 @@ func (inv *clientInvocation) cleanBeforeStart(ctx context.Context) error {
 }
 
 func (inv *clientInvocation) inspect(ctx context.Context, id string) (podman.ContainerInspection, podman.ClientState, error) {
-	return inspectClient(ctx, inv.adapter, inv.lifecycle.ID, inv.token, inv.launch, id)
+	return inspectClient(ctx, inv.adapter, inv.token, inv.launch, id)
 }
 
 func (inv *clientInvocation) persistLaunchRecord(ctx context.Context) error {

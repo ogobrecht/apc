@@ -182,12 +182,6 @@ func (f Fetcher) extractLocked(ctx context.Context, x extraction, result *Result
 		return err
 	}
 
-	if snapshot.ID == "" {
-		snapshot, err = x.lock.Initialize()
-		if err != nil {
-			return err
-		}
-	}
 	entries := replacementEntries{destination: previous, stage: staged}
 	if err := x.verify(parent, next, entries); err != nil {
 		return err

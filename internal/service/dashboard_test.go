@@ -59,17 +59,10 @@ func TestDashboardObservations(t *testing.T) {
 	if got.PodErr != nil || got.PodStatus != "missing" || backend.containerCalls != 0 {
 		t.Fatalf("absent pod = %+v; container lookups = %d", got, backend.containerCalls)
 	}
-	if _, err := os.Stat(filepath.Join(dir, ".apc")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(dir, "apc.state.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("dashboard created project state: %v", err)
 	}
 
-	if err := os.Mkdir(filepath.Join(dir, ".apc"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	state := `{"version":1,"project_id":"` + backend.pod.Labels["apc.project_id"] + `"}`
-	if err := os.WriteFile(filepath.Join(dir, ".apc", "state.json"), []byte(state), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	backend.podErr = nil
 	backend.pod.State = "Running"
 	got = query.Refresh(t.Context())
@@ -94,11 +87,11 @@ func TestDashboardObservations(t *testing.T) {
 		t.Fatalf("conflicting member = %+v", got)
 	}
 
-	backend.pod.Labels["apc.project_id"] = "different"
+	backend.pod.Labels["managed_by"] = "manual"
 	got = query.Refresh(t.Context())
 	assertDashboardRows(t, got, PortsView)
 	if got.Views[PortsView].Err == nil {
-		t.Fatal("expected a port observation error for a pod with conflicting ownership")
+		t.Fatal("expected a port observation error for a pod missing the APC label")
 	}
 }
 

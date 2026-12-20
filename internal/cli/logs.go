@@ -17,6 +17,9 @@ func newLogsCommand(loadProject func(*cobra.Command) (*config.Project, error), a
 		RunE: func(cmd *cobra.Command, args []string) error {
 			project, err := loadProject(cmd)
 			if err != nil {
+				if follow && service.FollowInterrupted(cmd.Context(), err) {
+					return nil
+				}
 				return err
 			}
 			stdout, stderr := cmd.OutOrStdout(), cmd.ErrOrStderr()
