@@ -24,20 +24,21 @@ func TestCertificateCommandArguments(t *testing.T) {
 	}
 }
 
-func fakeLinuxTrustTools(t *testing.T) (home, bin, log string) {
+func fakeLinuxTrustTools(t *testing.T) (home, importLog string) {
 	t.Helper()
 	if runtime.GOOS != "linux" {
 		t.Skip("uses a Linux browser and NSS fixture")
 	}
 	home = t.TempDir()
-	bin = filepath.Join(home, "bin")
+	bin := filepath.Join(home, "bin")
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_DATA_HOME", filepath.Join(home, "data"))
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
 	t.Setenv("XDG_DATA_DIRS", filepath.Join(home, "desktop"))
 	t.Setenv("PATH", bin)
-	log = filepath.Join(home, "imports")
-	t.Setenv("APC_TEST_IMPORTS", log)
+	importLog = filepath.Join(home, "imports")
+	t.Setenv("APC_TEST_IMPORTS", importLog)
+	t.Setenv("APC_TEST_RETRY", "")
 	for _, name := range []string{"bin", ".pki/nssdb", "data/pki/nssdb", ".mozilla/firefox/fresh", "config/mozilla/firefox/failed"} {
 		if err := os.MkdirAll(filepath.Join(home, name), 0o700); err != nil {
 			t.Fatal(err)
@@ -68,7 +69,7 @@ fi
 			t.Fatal(err)
 		}
 	}
-	return home, bin, log
+	return home, importLog
 }
 
 func installRoot(t *testing.T, dir string) (string, string, error) {
@@ -77,7 +78,7 @@ func installRoot(t *testing.T, dir string) (string, string, error) {
 }
 
 func TestCertsInstallRootLinux(t *testing.T) {
-	home, bin, log := fakeLinuxTrustTools(t)
+	home, importLog := fakeLinuxTrustTools(t)
 	discovered := certProjectDir(t)
 	writeCertFixture(t, filepath.Join(discovered, "apc.toml"), readCertFixture(t, filepath.Join(discovered, "project.toml")))
 	t.Chdir(discovered)
@@ -87,21 +88,21 @@ func TestCertsInstallRootLinux(t *testing.T) {
 	assertMissingFile(t, filepath.Join(discovered, "certificates"))
 	assertMissingFile(t, filepath.Join(discovered, projectstate.StateFilename))
 	assertMissingFile(t, filepath.Join(discovered, projectstate.LockFilename))
-	assertMissingFile(t, log)
+	assertMissingFile(t, importLog)
 
 	dir := certProjectDir(t)
 	writeCertConfig(t, dir, "[certificates.web]\n")
 	if _, _, err := runCerts(t, dir); err != nil {
 		t.Fatal(err)
 	}
-	assertMissingFile(t, log)
+	assertMissingFile(t, importLog)
 	certDir := filepath.Join(dir, "certificates")
 	badLeaf := filepath.Join(certDir, "leaf-web.crt")
 	writeCertFixture(t, badLeaf, []byte("invalid leaf"))
 	leafKey := filepath.Join(certDir, "leaf-web.key")
 	removeCertFixture(t, leafKey)
 	expectPublicRoot(t, dir)
-	assertUnchanged := preserveCertificateFiles(t, dir)
+	assertUnchanged := snapshotCertificateFiles(t, dir)
 
 	out, diagnostics, err := installRoot(t, dir)
 	if err == nil || !strings.Contains(err.Error(), "install project CA") || !strings.Contains(err.Error(), "rerun `apc certs-install-root`") {
@@ -114,23 +115,20 @@ func TestCertsInstallRootLinux(t *testing.T) {
 			t.Errorf("missing %q in reports\n%s\n%s", message, out, diagnostics)
 		}
 	}
-	imports, err := os.ReadFile(log)
-	if err != nil {
-		t.Fatal(err)
-	}
+	imports := readCertFixture(t, importLog)
 	want := "sql:" + filepath.Join(home, ".pki/nssdb") + "\nsql:" + filepath.Join(home, "config/mozilla/firefox/failed") + "\n"
 	if string(imports) != want {
 		t.Fatalf("wrong stores: %q, want %q", imports, want)
 	}
 	t.Setenv("APC_TEST_RETRY", "1")
-	if err := os.WriteFile(filepath.Join(bin, "microsoft-edge"), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+	if err := os.WriteFile(filepath.Join(home, "bin", "microsoft-edge"), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	// Discovery also works with a valid pair when publication state is absent.
 	writeCertFixture(t, filepath.Join(dir, "apc.toml"), readCertFixture(t, filepath.Join(dir, "project.toml")))
 	removeCertFixture(t, filepath.Join(dir, projectstate.StateFilename))
 	removeCertFixture(t, filepath.Join(dir, projectstate.LockFilename))
-	assertUnchanged = preserveCertificateFiles(t, dir)
+	assertUnchanged = snapshotCertificateFiles(t, dir)
 	t.Chdir(dir)
 	out, diagnostics, err = runCertificateCommand(t, "certs-install-root")
 	if err != nil {
@@ -142,9 +140,9 @@ func TestCertsInstallRootLinux(t *testing.T) {
 	assertUnchanged()
 	assertMissingFile(t, leafKey)
 	assertMissingFile(t, filepath.Join(dir, projectstate.LockFilename))
-	imports, err = os.ReadFile(log)
-	if err != nil || string(imports) != want+want {
-		t.Fatalf("retry should still import once into each store: %q, error %v", imports, err)
+	imports = readCertFixture(t, importLog)
+	if string(imports) != want+want {
+		t.Fatalf("retry should still import once into each store: %q", imports)
 	}
 }
 
@@ -181,19 +179,19 @@ func TestCertsInstallRootRejectsInvalidInputs(t *testing.T) {
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			_, _, log := fakeLinuxTrustTools(t)
+			_, importLog := fakeLinuxTrustTools(t)
 			dir := certProjectDir(t)
 			if _, _, err := runCerts(t, dir); err != nil {
 				t.Fatal(err)
 			}
 			certDir := filepath.Join(dir, "certificates")
 			tt.change(t, dir, filepath.Join(certDir, "root-ca.crt"), filepath.Join(certDir, "root-ca.key"))
-			assertUnchanged := preserveCertificateFiles(t, dir)
+			assertUnchanged := snapshotCertificateFiles(t, dir)
 			if _, _, err := installRoot(t, dir); err == nil || !strings.Contains(err.Error(), tt.diagnostic) ||
 				!strings.Contains(err.Error(), "CA recovery") {
 				t.Fatalf("expected %q and CA recovery guidance, got %v", tt.diagnostic, err)
 			}
-			assertMissingFile(t, log)
+			assertMissingFile(t, importLog)
 			assertUnchanged()
 		})
 	}
@@ -202,7 +200,7 @@ func TestCertsInstallRootRejectsInvalidInputs(t *testing.T) {
 func TestCertsInstallRootDuringInterruptedPublication(t *testing.T) {
 	for _, filename := range []string{"root-ca.crt", "root-ca.key", "leaf-web.crt"} {
 		t.Run(filename, func(t *testing.T) {
-			_, _, log := fakeLinuxTrustTools(t)
+			_, importLog := fakeLinuxTrustTools(t)
 			t.Setenv("APC_TEST_RETRY", "1")
 			dir := certProjectDir(t)
 			writeCertConfig(t, dir, "[certificates.web]\n")
@@ -215,14 +213,14 @@ func TestCertsInstallRootDuringInterruptedPublication(t *testing.T) {
 				removeCertFixture(t, stages[0])
 			}
 			expectPublicRoot(t, dir)
-			assertUnchanged := preserveCertificateFiles(t, dir)
+			assertUnchanged := snapshotCertificateFiles(t, dir)
 
 			_, _, err := installRoot(t, dir)
 			if filename == "leaf-web.crt" {
 				if err != nil {
 					t.Fatalf("interrupted leaf publication should allow root trust installation: %v", err)
 				}
-				if len(readCertFixture(t, log)) == 0 {
+				if len(readCertFixture(t, importLog)) == 0 {
 					t.Fatal("expected at least one trust import")
 				}
 			} else {
@@ -230,7 +228,7 @@ func TestCertsInstallRootDuringInterruptedPublication(t *testing.T) {
 					!strings.Contains(err.Error(), "Run `apc certs`") {
 					t.Fatalf("expected interrupted root publication guidance, got %v", err)
 				}
-				assertMissingFile(t, log)
+				assertMissingFile(t, importLog)
 			}
 			assertUnchanged()
 		})
@@ -243,7 +241,8 @@ func expectPublicRoot(t *testing.T, dir string) {
 	t.Setenv("APC_TEST_PUBLIC_ROOT", strings.TrimSuffix(string(root), "\n"))
 }
 
-func preserveCertificateFiles(t *testing.T, dir string) func() {
+// snapshotCertificateFiles returns a check for changes to certificate files and project state.
+func snapshotCertificateFiles(t *testing.T, dir string) func() {
 	t.Helper()
 	certDir := filepath.Join(dir, "certificates")
 	type savedFile struct {

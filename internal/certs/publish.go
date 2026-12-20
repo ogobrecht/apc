@@ -11,7 +11,7 @@ import (
 	"github.com/ogobrecht/apc/internal/safepath"
 )
 
-func (w *workflow) publish(p plan, service string, data [2][]byte, ca material) error {
+func (w *workflow) publish(p observedPair, service string, data [2][]byte, ca material) error {
 	pending := publication{Service: service}
 	for role, path := range p.paths {
 		if err := w.lock.Check(); err != nil {
@@ -80,7 +80,7 @@ func (w *workflow) finish(p publication, ca material) error {
 	if err != nil {
 		return err
 	}
-	if p.Service == "" {
+	if p.isRoot() {
 		if !validCA(pair, w.now) {
 			return errors.New("staged CA certificate and key are invalid or mismatched")
 		}
@@ -194,7 +194,7 @@ func (w *workflow) commitOutput(service string, next update, key bool) error {
 func (w *workflow) complete(p publication) error {
 	outputs := p.paths()
 	previous := w.leaves[p.Service]
-	if p.Service != "" {
+	if !p.isRoot() {
 		if err := w.recordLeafPaths(p.Service, outputs); err != nil {
 			return err
 		}
@@ -203,7 +203,7 @@ func (w *workflow) complete(p publication) error {
 	if err := w.lock.Publish(w.records); err != nil {
 		return err
 	}
-	if p.Service != "" {
+	if !p.isRoot() {
 		for _, path := range previous {
 			if path != "" && !outputs.contains(path) && !w.configuredOutputs[path] {
 				w.emit(Retained, p.Service, path)

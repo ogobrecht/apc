@@ -27,6 +27,10 @@ type update struct {
 	New    stamp  `json:"new"`
 }
 
+func (p publication) isRoot() bool {
+	return p.Service == ""
+}
+
 func (p publication) paths() paths {
 	return paths{p.Files[certRole].Path, p.Files[keyRole].Path}
 }
@@ -84,16 +88,19 @@ func (p publication) validate(root paths) error {
 	if !validPair(pair) {
 		return errors.New("invalid certificate recovery paths")
 	}
-	if p.Service == "" && (pair != root || p.Files[certRole].Old != nil || p.Files[keyRole].Old != nil) {
+	if p.isRoot() && (pair != root || p.Files[certRole].Old != nil || p.Files[keyRole].Old != nil) {
 		return errors.New("CA recovery record conflicts with project CA paths")
+	}
+	if p.Files[certRole].Stage == p.Files[keyRole].Stage {
+		return errors.New("invalid staged certificate recovery record")
 	}
 	outputNames := paths{filepath.Base(pair[certRole]), filepath.Base(pair[keyRole])}
 	for role, f := range p.Files {
 		if !validStageName(f.Stage) || f.Parent == "" || f.New.ID == "" || (role == keyRole && !f.New.Private) ||
-			outputNames.contains(f.Stage) || p.Files[certRole].Stage == p.Files[keyRole].Stage {
+			outputNames.contains(f.Stage) {
 			return errors.New("invalid staged certificate recovery record")
 		}
-		if p.Service != "" && root.contains(f.Path) {
+		if !p.isRoot() && root.contains(f.Path) {
 			return errors.New("leaf recovery path conflicts with the project CA")
 		}
 	}

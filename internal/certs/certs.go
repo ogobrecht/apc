@@ -59,12 +59,12 @@ func (p paths) contains(path string) bool {
 	return p[certRole] == path || p[keyRole] == path
 }
 
-type plan struct {
+type observedPair struct {
 	paths   paths
 	current [2]observed
 }
 
-func (p plan) pair() material {
+func (p observedPair) leafMaterial() material {
 	cert, key := p.current[certRole].file, p.current[keyRole].file
 	if cert == nil || key == nil || !key.Private {
 		return material{}
@@ -86,13 +86,6 @@ type workflow struct {
 func (w *workflow) emit(kind EventKind, service, path string) {
 	if w.report != nil {
 		w.report(Event{Kind: kind, Service: service, Path: path})
-	}
-}
-
-func rootPaths(dir string) paths {
-	return paths{
-		filepath.Join(dir, "certificates", "root-ca.crt"),
-		filepath.Join(dir, "certificates", "root-ca.key"),
 	}
 }
 
@@ -122,7 +115,7 @@ func (w *workflow) maintain(dir, podName string, leaves []Leaf) error {
 	if err != nil {
 		return fmt.Errorf("read certificate records in %q: %w", filepath.Join(dir, projectstate.StateFilename), err)
 	}
-	if pending != nil && pending.Service == "" {
+	if pending != nil && pending.isRoot() {
 		if err := w.finish(*pending, material{}); err != nil {
 			return caError(err)
 		}
@@ -146,7 +139,7 @@ func (w *workflow) maintain(dir, podName string, leaves []Leaf) error {
 		}
 		w.emit(KeyPermissionsTightened, "", path)
 	}
-	if pending != nil && pending.Service != "" {
+	if pending != nil && !pending.isRoot() {
 		if ca.cert == nil {
 			return caError(errors.New("the project CA is missing during leaf recovery"))
 		}
@@ -173,7 +166,7 @@ func (w *workflow) maintain(dir, podName string, leaves []Leaf) error {
 		dns, ips := desiredSANs(leaf.Service, leaf.SANs)
 		p := plans[i]
 		previous, recorded := w.leaves[leaf.Service]
-		if (!recorded || previous == p.paths) && reusableLeaf(p.pair(), ca, dns, ips, leaf.KeyAlgorithm, w.now) {
+		if (!recorded || previous == p.paths) && reusableLeaf(p.leafMaterial(), ca, dns, ips, leaf.KeyAlgorithm, w.now) {
 			if !recorded {
 				if err := w.recordLeafPaths(leaf.Service, p.paths); err != nil {
 					return err
@@ -196,8 +189,8 @@ func (w *workflow) maintain(dir, podName string, leaves []Leaf) error {
 }
 
 // preflightLeaves checks all configured outputs before issuing any new pairs.
-func (w *workflow) preflightLeaves(leaves []Leaf) ([]plan, error) {
-	plans := make([]plan, len(leaves))
+func (w *workflow) preflightLeaves(leaves []Leaf) ([]observedPair, error) {
+	plans := make([]observedPair, len(leaves))
 	for i, leaf := range leaves {
 		p, err := observePair(w.ctx, paths{leaf.Cert, leaf.Key})
 		if err != nil {
@@ -208,34 +201,14 @@ func (w *workflow) preflightLeaves(leaves []Leaf) ([]plan, error) {
 	return plans, nil
 }
 
-func observePair(ctx context.Context, pair paths) (plan, error) {
-	p := plan{paths: pair}
+func observePair(ctx context.Context, pair paths) (observedPair, error) {
+	p := observedPair{paths: pair}
 	for role, path := range pair {
 		current, err := observe(ctx, path, role == keyRole)
 		if err != nil {
-			return plan{}, fmt.Errorf("inspect certificate output %q: %w", path, err)
+			return observedPair{}, fmt.Errorf("inspect certificate output %q: %w", path, err)
 		}
 		p.current[role] = current
 	}
 	return p, nil
-}
-
-func (p plan) authority(now time.Time) (material, error) {
-	cert, key := p.current[certRole], p.current[keyRole]
-	if cert.file == nil && key.file == nil {
-		return material{}, nil
-	}
-	if cert.file == nil || key.file == nil {
-		return material{}, errors.New("CA certificate and private key are incomplete")
-	}
-	ca := parsePair(cert.file.pem, key.file.pem)
-	if !validCA(ca, now) {
-		return material{}, errors.New("CA certificate or private key is invalid, mismatched, or outside its validity period")
-	}
-
-	return ca, nil
-}
-
-func caError(err error) error {
-	return fmt.Errorf("project CA: %w. Restore the matching files or move both root-ca.crt and root-ca.key aside before retrying; see the CA recovery procedure in docs/implementation.md", err)
 }

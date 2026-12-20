@@ -29,7 +29,7 @@ func TestMaintainReusesLegacyRoot(t *testing.T) {
 	// Publish a legacy pair to verify reuse under the current CA policy.
 	if err := projectstate.WithLock(ctx, dir, func(lock *projectstate.Locked) error {
 		w := workflow{ctx: ctx, lock: lock, root: root, now: now}
-		return w.publish(plan{paths: root}, "", legacy, material{})
+		return w.publish(observedPair{paths: root}, "", legacy, material{})
 	}); err != nil {
 		t.Fatalf("publish legacy CA: %v", err)
 	}
