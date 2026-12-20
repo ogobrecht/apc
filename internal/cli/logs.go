@@ -1,12 +1,9 @@
 package cli
 
 import (
-	"context"
-	"errors"
 	"fmt"
 
 	"github.com/ogobrecht/apc/internal/config"
-	"github.com/ogobrecht/apc/internal/podman"
 	"github.com/ogobrecht/apc/internal/service"
 	"github.com/spf13/cobra"
 )
@@ -20,7 +17,7 @@ func newLogsCommand(loadProject func(*cobra.Command) (*config.Project, error), a
 		RunE: func(cmd *cobra.Command, args []string) error {
 			project, err := loadProject(cmd)
 			if err != nil {
-				if follow && podman.Interrupted(cmd.Context()) && errors.Is(err, context.Canceled) {
+				if follow && service.FollowInterrupted(cmd.Context(), err) {
 					return nil
 				}
 				return err

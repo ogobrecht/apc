@@ -32,7 +32,7 @@ func (p *Project) validate(reserved []string) error {
 	if p.Version != 1 {
 		return fmt.Errorf("version: must be 1")
 	}
-	if !names.ValidProjectName(p.Pod.Name) || p.Pod.Name == "infra" {
+	if !names.MatchesProjectNamePattern(p.Pod.Name) || p.Pod.Name == "infra" {
 		return fmt.Errorf("pod.name: must match [a-z0-9_-]+ and must differ from infra")
 	}
 	for _, label := range []string{"managed_by", "apc.project_id", "apc.role", "apc.name"} {
@@ -99,7 +99,7 @@ func (p *Project) validateCommands(reserved []string) error {
 	for _, name := range sortedKeys(p.Commands) {
 		command := p.Commands[name]
 		field := childPath("commands", name)
-		if !names.ValidProjectName(name) {
+		if !names.MatchesProjectNamePattern(name) {
 			return fmt.Errorf("%s: name must match [a-z0-9_-]+", field)
 		}
 		if slices.Contains(reserved, name) {

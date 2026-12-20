@@ -41,7 +41,7 @@ func WithLifecycle(ctx context.Context, podName string, fn func(Lifecycle) error
 }
 
 func withLifecycle(ctx context.Context, home, podName string, fn func(Lifecycle) error) error {
-	if !names.ValidProjectName(podName) {
+	if !names.MatchesProjectNamePattern(podName) {
 		return fmt.Errorf("invalid pod name for lifecycle lock: %q", podName)
 	}
 	entryName := podName

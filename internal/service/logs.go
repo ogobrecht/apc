@@ -32,7 +32,7 @@ type LogOptions struct {
 // LogProjectServices verifies the full selection before starting any log streams.
 func LogProjectServices(ctx context.Context, adapter ServiceLogger, project *config.Project, names []string, options LogOptions) error {
 	selected, skipped, err := selectServices(ctx, adapter, project, names)
-	if options.Follow && podman.Interrupted(ctx) && onlyCanceled(err) {
+	if options.Follow && FollowInterrupted(ctx, err) {
 		return nil
 	}
 	for _, name := range skipped {
@@ -75,9 +75,9 @@ func LogProjectServices(ctx context.Context, adapter ServiceLogger, project *con
 				err = fmt.Errorf("write log output: %w", writeErr)
 			case err == nil:
 				return
-			case options.Follow && podman.Interrupted(ctx) && onlyCanceled(err):
+			case options.Follow && FollowInterrupted(ctx, err):
 				return
-			case errors.Is(err, context.Canceled) && streamsCtx.Err() != nil && ctx.Err() == nil:
+			case streamsCtx.Err() != nil && ctx.Err() == nil && onlyCanceled(err):
 				// A sibling's failure already explains cancellation of this stream.
 				return
 			}
@@ -87,6 +87,12 @@ func LogProjectServices(ctx context.Context, adapter ServiceLogger, project *con
 	}
 	streams.Wait()
 	return errors.Join(failures...)
+}
+
+// FollowInterrupted reports whether Ctrl+C ended follow mode without a
+// separate failure.
+func FollowInterrupted(ctx context.Context, err error) bool {
+	return podman.Interrupted(ctx) && (err == nil || onlyCanceled(err))
 }
 
 // Selection can join a genuine inspection failure with a later cancellation.
