@@ -96,11 +96,10 @@ func rootPaths(dir string) paths {
 	}
 }
 
-// Maintain creates or refreshes certificates under the project state lock and returns the verified public root.
+// Maintain creates or refreshes certificates under the project state lock.
 // It uses the validated pod name for the Common Name of a newly issued root.
-func Maintain(ctx context.Context, dir, podName string, leaves []Leaf, report func(Event)) (*x509.Certificate, error) {
-	var rootCertificate *x509.Certificate
-	err := projectstate.WithLock(ctx, dir, func(lock *projectstate.Locked) error {
+func Maintain(ctx context.Context, dir, podName string, leaves []Leaf, report func(Event)) error {
+	return projectstate.WithLock(ctx, dir, func(lock *projectstate.Locked) error {
 		snapshot, err := lock.Read()
 		if err != nil && !errors.Is(err, projectstate.ErrMissing) {
 			return err
@@ -109,16 +108,11 @@ func Maintain(ctx context.Context, dir, podName string, leaves []Leaf, report fu
 			ctx: ctx, lock: lock, records: snapshot.Records, root: rootPaths(dir),
 			now: time.Now().UTC().Truncate(time.Second), report: report,
 		}
-		rootCertificate, err = w.maintain(dir, podName, leaves)
-		return err
+		return w.maintain(dir, podName, leaves)
 	})
-	if err != nil {
-		return nil, err
-	}
-	return rootCertificate, nil
 }
 
-func (w *workflow) maintain(dir, podName string, leaves []Leaf) (*x509.Certificate, error) {
+func (w *workflow) maintain(dir, podName string, leaves []Leaf) error {
 	w.configuredOutputs = make(map[string]bool)
 	for _, leaf := range leaves {
 		w.configuredOutputs[leaf.Cert] = true
@@ -126,52 +120,52 @@ func (w *workflow) maintain(dir, podName string, leaves []Leaf) (*x509.Certifica
 	}
 	pending, err := w.loadRecords()
 	if err != nil {
-		return nil, fmt.Errorf("read certificate records in %q: %w", filepath.Join(dir, projectstate.StateFilename), err)
+		return fmt.Errorf("read certificate records in %q: %w", filepath.Join(dir, projectstate.StateFilename), err)
 	}
 	if pending != nil && pending.Service == "" {
 		if err := w.finish(*pending, material{}); err != nil {
-			return nil, caError(err)
+			return caError(err)
 		}
 	}
 
 	root, err := observePair(w.ctx, w.root)
 	if err != nil {
-		return nil, caError(err)
+		return caError(err)
 	}
 	ca, err := root.authority(w.now)
 	if err != nil {
-		return nil, caError(err)
+		return caError(err)
 	}
 	if key := root.current[keyRole]; ca.cert != nil && !key.file.Private {
 		if runtime.GOOS == "windows" {
-			return nil, caError(errors.New("CA private key has unsafe permissions"))
+			return caError(errors.New("CA private key has unsafe permissions"))
 		}
 		path := root.paths[keyRole]
 		if err := w.tightenRootKey(root); err != nil {
-			return nil, fmt.Errorf("project CA: tighten private key permissions on %q: %w. Check the key and set its mode to 0600 (chmod 600), then retry", path, err)
+			return fmt.Errorf("project CA: tighten private key permissions on %q: %w. Check the key and set its mode to 0600 (chmod 600), then retry", path, err)
 		}
 		w.emit(KeyPermissionsTightened, "", path)
 	}
 	if pending != nil && pending.Service != "" {
 		if ca.cert == nil {
-			return nil, caError(errors.New("the project CA is missing during leaf recovery"))
+			return caError(errors.New("the project CA is missing during leaf recovery"))
 		}
 		if err := w.finish(*pending, ca); err != nil {
-			return nil, fmt.Errorf("resume certificate publication for Service %q: %w", pending.Service, err)
+			return fmt.Errorf("resume certificate publication for Service %q: %w", pending.Service, err)
 		}
 	}
 
 	plans, err := w.preflightLeaves(leaves)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if ca.cert == nil {
 		data, err := issueRoot(w.now, podName)
 		if err != nil {
-			return nil, caError(err)
+			return caError(err)
 		}
 		if err := w.publish(root, "", data, material{}); err != nil {
-			return nil, caError(err)
+			return caError(err)
 		}
 		ca = parsePair(data[certRole], data[keyRole])
 	}
@@ -182,23 +176,23 @@ func (w *workflow) maintain(dir, podName string, leaves []Leaf) (*x509.Certifica
 		if (!recorded || previous == p.paths) && reusableLeaf(p.pair(), ca, dns, ips, leaf.KeyAlgorithm, w.now) {
 			if !recorded {
 				if err := w.recordLeafPaths(leaf.Service, p.paths); err != nil {
-					return nil, err
+					return err
 				}
 				if err := w.lock.Publish(w.records); err != nil {
-					return nil, fmt.Errorf("record reused certificate paths for Service %q: %w", leaf.Service, err)
+					return fmt.Errorf("record reused certificate paths for Service %q: %w", leaf.Service, err)
 				}
 			}
 			continue
 		}
 		data, err := issue(w.now, leaf.Service, dns, ips, leaf.KeyAlgorithm, ca)
 		if err != nil {
-			return nil, fmt.Errorf("issue certificate for Service %q: %w", leaf.Service, err)
+			return fmt.Errorf("issue certificate for Service %q: %w", leaf.Service, err)
 		}
 		if err := w.publish(p, leaf.Service, data, ca); err != nil {
-			return nil, fmt.Errorf("publish certificates for Service %q: %w", leaf.Service, err)
+			return fmt.Errorf("publish certificates for Service %q: %w", leaf.Service, err)
 		}
 	}
-	return ca.cert, nil
+	return nil
 }
 
 // preflightLeaves checks all configured outputs before issuing any new pairs.

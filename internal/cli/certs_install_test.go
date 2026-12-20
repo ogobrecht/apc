@@ -207,6 +207,13 @@ func TestCertsInstallRootDuringInterruptedPublication(t *testing.T) {
 			dir := certProjectDir(t)
 			writeCertConfig(t, dir, "[certificates.web]\n")
 			interruptCertsAfter(t, dir, "Created ", filename)
+			if filename == "leaf-web.crt" {
+				stages, err := filepath.Glob(filepath.Join(dir, "certificates", ".apc-cert-*"))
+				if err != nil || len(stages) != 1 {
+					t.Fatalf("expected one staged leaf key, got %v, error %v", stages, err)
+				}
+				removeCertFixture(t, stages[0])
+			}
 			expectPublicRoot(t, dir)
 			assertUnchanged := preserveCertificateFiles(t, dir)
 
@@ -256,12 +263,15 @@ func preserveCertificateFiles(t *testing.T, dir string) func() {
 		}
 		files[path] = savedFile{info, readCertFixture(t, path)}
 	}
-	state := filepath.Join(dir, projectstate.StateFilename)
-	info, err := os.Stat(state)
-	if err == nil {
-		files[state] = savedFile{info, readCertFixture(t, state)}
-	} else if !os.IsNotExist(err) {
-		t.Fatal(err)
+	stateEntries := []string{projectstate.StateFilename, projectstate.LockFilename}
+	for _, name := range stateEntries {
+		path := filepath.Join(dir, name)
+		info, err := os.Stat(path)
+		if err == nil {
+			files[path] = savedFile{info, readCertFixture(t, path)}
+		} else if !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
 	}
 	return func() {
 		t.Helper()
@@ -275,8 +285,11 @@ func preserveCertificateFiles(t *testing.T, dir string) func() {
 				t.Errorf("trust installation changed %q", path)
 			}
 		}
-		if _, exists := files[state]; !exists {
-			assertMissingFile(t, state)
+		for _, name := range stateEntries {
+			path := filepath.Join(dir, name)
+			if _, exists := files[path]; !exists {
+				assertMissingFile(t, path)
+			}
 		}
 		after, err := os.ReadDir(certDir)
 		if err != nil || len(after) != len(entries) {

@@ -28,7 +28,7 @@ func MaintainCertificates(ctx context.Context, project *config.Project, report f
 			KeyAlgorithm: algorithm,
 		})
 	}
-	if _, err := certs.Maintain(ctx, project.Directory, project.Pod.Name, leaves, report); err != nil {
+	if err := certs.Maintain(ctx, project.Directory, project.Pod.Name, leaves, report); err != nil {
 		return fmt.Errorf("generate project certificates: %w", err)
 	}
 	return nil
