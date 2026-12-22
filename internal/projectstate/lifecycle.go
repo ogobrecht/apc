@@ -113,6 +113,10 @@ func openManagedDir(parent *os.Root, name string) (*os.Root, error) {
 	if err != nil {
 		return nil, err
 	}
+	return openManagedDirEntry(parent, name, entry)
+}
+
+func openManagedDirEntry(parent *os.Root, name string, entry os.FileInfo) (*os.Root, error) {
 	if !entry.IsDir() {
 		return nil, fmt.Errorf("expected directory entry %q", name)
 	}

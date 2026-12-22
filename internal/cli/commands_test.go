@@ -89,7 +89,7 @@ command = ['./missing']
 				t.Fatal(err)
 			}
 			if tt.blockExport {
-				if err := os.Mkdir("apc.json", 0o700); err != nil {
+				if err := os.MkdirAll(".apc/config.json", 0o700); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -112,7 +112,7 @@ func TestHostCommandProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat("apc.json"); err != nil {
+	if _, err := os.Stat(".apc/config.json"); err != nil {
 		t.Fatal(err)
 	}
 	input, err := io.ReadAll(os.Stdin)

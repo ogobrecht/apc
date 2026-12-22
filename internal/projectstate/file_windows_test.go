@@ -14,7 +14,7 @@ func TestWindowsSnapshotSharing(t *testing.T) {
 	const sharingViolation = syscall.Errno(32)
 	dir := t.TempDir()
 	first := initialize(t, dir)
-	path := filepath.Join(dir, StateFilename)
+	path := filepath.Join(dir, DirectoryName, StateFilename)
 	pending := Records{Recovery: map[string]json.RawMessage{"downloads": json.RawMessage(pendingRecord)}}
 	updated := Records{
 		Recovery:  pending.Recovery,

@@ -39,8 +39,11 @@ func TestValidateCommand(t *testing.T) {
 			if err := os.WriteFile(configPath, []byte(config+tt.suffix), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			const statePath = "apc.state.json"
+			const statePath = ".apc/state.json"
 			if tt.corrupt {
+				if err := os.Mkdir(".apc", 0o700); err != nil {
+					t.Fatal(err)
+				}
 				if err := os.WriteFile(statePath, []byte("{"), 0o600); err != nil {
 					t.Fatal(err)
 				}
@@ -52,20 +55,20 @@ func TestValidateCommand(t *testing.T) {
 			cmd.SetOut(&bytes.Buffer{})
 			cmd.SetErr(&stderr)
 			err := cmd.Execute()
-			_, exportErr := os.Stat("apc.json")
+			_, exportErr := os.Stat(".apc/config.json")
 			if tt.wantError != "" {
 				if err == nil || !strings.Contains(stderr.String(), tt.wantError) {
 					t.Fatalf("got error %v and stderr %q, want %q", err, &stderr, tt.wantError)
 				}
 				if !errors.Is(exportErr, os.ErrNotExist) {
-					t.Fatalf("expected apc.json to be absent, got %v", exportErr)
+					t.Fatalf("expected .apc/config.json to be absent, got %v", exportErr)
 				}
 			} else {
 				if err != nil {
 					t.Fatal(err)
 				}
 				if exportErr != nil {
-					t.Fatalf("expected apc.json to exist, got %v", exportErr)
+					t.Fatalf("expected .apc/config.json to exist, got %v", exportErr)
 				}
 			}
 			if tt.corrupt {
@@ -76,7 +79,7 @@ func TestValidateCommand(t *testing.T) {
 			} else if _, err := os.Stat(statePath); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("unexpected project state status: %v", err)
 			}
-			if _, err := os.Stat("apc.lock"); !errors.Is(err, os.ErrNotExist) {
+			if _, err := os.Stat(".apc/lock"); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("unexpected project lock status: %v", err)
 			}
 		})

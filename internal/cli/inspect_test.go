@@ -122,8 +122,11 @@ func TestInspectPod(t *testing.T) {
 				}
 			}
 			write("project.toml", tt.config, 0o600)
-			const statePath = "apc.state.json"
+			const statePath = ".apc/state.json"
 			if tt.state != "" {
+				if err := os.Mkdir(filepath.Join(dir, ".apc"), 0o700); err != nil {
+					t.Fatal(err)
+				}
 				write(statePath, tt.state, 0o600)
 			}
 			write("pod.json", tt.output, 0o600)

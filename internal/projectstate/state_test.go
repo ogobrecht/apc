@@ -105,6 +105,9 @@ func initialize(t *testing.T, dir string) Snapshot {
 
 func writeFile(t *testing.T, path, content string) {
 	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +115,7 @@ func writeFile(t *testing.T, path, content string) {
 
 func TestPublishIndentsState(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, StateFilename)
+	path := filepath.Join(dir, DirectoryName, StateFilename)
 	writeFile(t, path, `{"version":1,"snapshot_id":"0123456789abcdef0123456789abcdef","recovery":{"downloads":{"phase":"pending"}}}`)
 
 	if err := WithLock(t.Context(), dir, func(locked *Locked) error {
@@ -161,6 +164,7 @@ func TestInvalidStateIsPreserved(t *testing.T) {
 		{"future version", `{"version":2,"future_field":{"data":true}}`, "unsupported state version 2; a newer APC may be needed"},
 		{"future version outside integer range", `{"version":9223372036854775808}`, "unsupported state version 9223372036854775808; a newer APC may be needed"},
 		{"missing ID", `{"version":1}`, "snapshot_id"},
+		{"pre-release state", `{"version":1,"project_id":"` + id + `"}`, "snapshot_id"},
 		{"uppercase ID", `{"version":1,"snapshot_id":"0123456789abcdef0123456789ABCDEF"}`, "snapshot_id"},
 		{"duplicate ID", `{"version":1,"snapshot_id":"` + id + `","snapshot_id":"` + id + `"}`, "repeated field"},
 		{"unknown field", `{"version":1,"snapshot_id":"` + id + `","future_record":true}`, "unexpected field"},
@@ -174,7 +178,7 @@ func TestInvalidStateIsPreserved(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
-			path := filepath.Join(dir, StateFilename)
+			path := filepath.Join(dir, DirectoryName, StateFilename)
 			writeFile(t, path, tt.data)
 			_, err := Read(dir)
 			assertStateDiagnostic(t, err, tt.diagnostic)
@@ -192,7 +196,7 @@ func TestInvalidStateIsPreserved(t *testing.T) {
 
 func TestReadUnicodeRecordKeys(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, StateFilename)
+	path := filepath.Join(dir, DirectoryName, StateFilename)
 	writeFile(t, path, `{"version":1,"snapshot_id":"0123456789abcdef0123456789abcdef",
 		"recovery":{"\uD83D\uDE00":true,"\ufffd":false,"\\ud800":null,"�":true}}`)
 	// Escaped and literal forms of the same valid key still count as duplicates.
@@ -216,7 +220,7 @@ func TestUnreadableStateIsDistinctFromMissing(t *testing.T) {
 		t.Skip("requires Unix file permissions")
 	}
 	dir := t.TempDir()
-	path := filepath.Join(dir, StateFilename)
+	path := filepath.Join(dir, DirectoryName, StateFilename)
 	writeFile(t, path, "{}")
 	if err := os.Chmod(path, 0); err != nil {
 		t.Fatal(err)
@@ -234,7 +238,10 @@ func TestStatePathMustBeRegularAndUnaliased(t *testing.T) {
 	for _, name := range []string{"directory", "dangling symlink", "hard link"} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
-			path := filepath.Join(dir, StateFilename)
+			path := filepath.Join(dir, DirectoryName, StateFilename)
+			if err := os.Mkdir(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
 			diagnostic := "expected a regular file"
 			switch name {
 			case "directory":
@@ -390,7 +397,7 @@ func TestOpenLockRejectsReplacementAfterInspection(t *testing.T) {
 func TestReadRejectsSnapshotSymlinkIntroducedAfterInspection(t *testing.T) {
 	dir := t.TempDir()
 	snapshot := initialize(t, dir)
-	root, err := os.OpenRoot(dir)
+	root, err := os.OpenRoot(filepath.Join(dir, DirectoryName))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -422,7 +429,7 @@ func TestReadRejectsSnapshotSymlinkIntroducedAfterInspection(t *testing.T) {
 func TestReadRetriesTransientSnapshotOpenFailures(t *testing.T) {
 	dir := t.TempDir()
 	first := initialize(t, dir)
-	root, err := os.OpenRoot(dir)
+	root, err := os.OpenRoot(filepath.Join(dir, DirectoryName))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -503,7 +510,7 @@ func TestOpenStateDirectoryDisplacement(t *testing.T) {
 func TestFailedPublicationPreservesSnapshot(t *testing.T) {
 	dir := t.TempDir()
 	first := initialize(t, dir)
-	path := filepath.Join(dir, StateFilename)
+	path := filepath.Join(dir, DirectoryName, StateFilename)
 	before, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -538,7 +545,7 @@ func TestPublicationPreservesSnapshotChangedSinceRead(t *testing.T) {
 			if name != "initialization" {
 				initialize(t, dir)
 			}
-			path := filepath.Join(dir, StateFilename)
+			path := filepath.Join(dir, DirectoryName, StateFilename)
 			const replacement = `{"version":2,"future_record":true}`
 			err := WithLock(t.Context(), dir, func(locked *Locked) error {
 				pending, previous, err := locked.readCurrent()
@@ -573,7 +580,7 @@ func TestPublicationPreservesSnapshotChangedSinceRead(t *testing.T) {
 func TestPublishRejectsRecordsPreparedFromReplacedSnapshot(t *testing.T) {
 	dir := t.TempDir()
 	initial := initialize(t, dir)
-	path := filepath.Join(dir, StateFilename)
+	path := filepath.Join(dir, DirectoryName, StateFilename)
 	replacement := `{"version":1,"snapshot_id":"` + initial.ID + `","recovery":{"downloads":{"phase":"pending"}}}`
 
 	err := WithLock(t.Context(), dir, func(locked *Locked) error {
@@ -620,7 +627,7 @@ func TestPublishAdvancesBaselineUnderSameLock(t *testing.T) {
 func TestInitializeRejectsSnapshotLostUnderSameLock(t *testing.T) {
 	dir := t.TempDir()
 	initialize(t, dir)
-	path := filepath.Join(dir, StateFilename)
+	path := filepath.Join(dir, DirectoryName, StateFilename)
 	before, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -649,7 +656,7 @@ func TestInitializeRejectsSnapshotLostUnderSameLock(t *testing.T) {
 func TestInitializeRejectsSnapshotAppearingUnderSameLock(t *testing.T) {
 	dir := t.TempDir()
 	other := initialize(t, t.TempDir())
-	path := filepath.Join(dir, StateFilename)
+	path := filepath.Join(dir, DirectoryName, StateFilename)
 	replacement := `{"version":1,"snapshot_id":"` + other.ID + `","recovery":{"downloads":{"phase":"pending"}}}`
 
 	err := WithLock(t.Context(), dir, func(locked *Locked) error {
@@ -679,7 +686,7 @@ func TestLockedReadRejectsChangedSnapshotIdentity(t *testing.T) {
 	dir := t.TempDir()
 	initial := initialize(t, dir)
 	other := initialize(t, t.TempDir())
-	path := filepath.Join(dir, StateFilename)
+	path := filepath.Join(dir, DirectoryName, StateFilename)
 	replacement := `{"version":1,"snapshot_id":"` + other.ID + `","recovery":{"downloads":{"phase":"pending"}}}`
 
 	err := WithLock(t.Context(), dir, func(locked *Locked) error {
@@ -704,7 +711,7 @@ func TestLockedReadRejectsChangedSnapshotIdentity(t *testing.T) {
 func TestPublicationPreservesSameSizeEditWithRestoredModTime(t *testing.T) {
 	dir := t.TempDir()
 	initialize(t, dir)
-	path := filepath.Join(dir, StateFilename)
+	path := filepath.Join(dir, DirectoryName, StateFilename)
 	stamp := time.Unix(1_700_000_000, 0)
 	if err := os.Chtimes(path, stamp, stamp); err != nil {
 		t.Fatal(err)
@@ -737,14 +744,14 @@ func TestPublicationPreservesSameSizeEditWithRestoredModTime(t *testing.T) {
 func TestPublicationUsesClosedStagedSnapshotTimestamp(t *testing.T) {
 	dir := t.TempDir()
 	initial := initialize(t, dir)
-	path := filepath.Join(dir, StateFilename)
+	path := filepath.Join(dir, DirectoryName, StateFilename)
 	err := WithLock(t.Context(), dir, func(locked *Locked) error {
 		_, previous, err := locked.readCurrent()
 		if err != nil {
 			return err
 		}
 		const staged = ".state-test"
-		stagedPath := filepath.Join(dir, staged)
+		stagedPath := filepath.Join(dir, DirectoryName, staged)
 		data := `{"version":1,"snapshot_id":"` + initial.ID + `","recovery":{"downloads":{"phase":"pending"}}}`
 		writeFile(t, stagedPath, data)
 		info, err := locked.dir.Lstat(staged)
@@ -784,7 +791,7 @@ func TestPublicationRejectsChangedStagedSnapshot(t *testing.T) {
 		t.Run(change, func(t *testing.T) {
 			dir := t.TempDir()
 			initialize(t, dir)
-			path := filepath.Join(dir, StateFilename)
+			path := filepath.Join(dir, DirectoryName, StateFilename)
 			original, err := os.ReadFile(path)
 			if err != nil {
 				t.Fatal(err)
@@ -795,7 +802,7 @@ func TestPublicationRejectsChangedStagedSnapshot(t *testing.T) {
 					return err
 				}
 				const staged = ".state-test"
-				stagedPath := filepath.Join(dir, staged)
+				stagedPath := filepath.Join(dir, DirectoryName, staged)
 				writeFile(t, stagedPath, string(original))
 				info, err := locked.dir.Lstat(staged)
 				if err != nil {
@@ -839,7 +846,7 @@ func TestPublicationRejectsDisappearingSnapshot(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				writeFile(t, filepath.Join(dir, staged), string(previous.data))
+				writeFile(t, filepath.Join(dir, DirectoryName, staged), string(previous.data))
 				info, err := locked.dir.Lstat(staged)
 				if err != nil {
 					return err
@@ -871,7 +878,7 @@ func TestInvalidRecordKeysPreserveSnapshot(t *testing.T) {
 		t.Run(category, func(t *testing.T) {
 			dir := t.TempDir()
 			first := initialize(t, dir)
-			path := filepath.Join(dir, StateFilename)
+			path := filepath.Join(dir, DirectoryName, StateFilename)
 			before, err := os.ReadFile(path)
 			if err != nil {
 				t.Fatal(err)
@@ -907,7 +914,7 @@ func TestExcessiveSnapshotNestingPreservesState(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(dir, StateFilename)
+	path := filepath.Join(dir, DirectoryName, StateFilename)
 	before, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -939,8 +946,8 @@ func TestPrecancelledAcquisitionCreatesNothing(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected cancellation, got %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, LockFilename)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("acquisition created the lock file: %v", err)
+	if _, err := os.Stat(filepath.Join(dir, DirectoryName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("acquisition created the state directory: %v", err)
 	}
 }
 
@@ -956,6 +963,8 @@ func TestReadRejectsDisplacementDuringValidation(t *testing.T) {
 			project := newStateProject(t)
 			if tt.wantErr == nil {
 				initialize(t, project)
+			} else if err := os.Mkdir(filepath.Join(project, DirectoryName), 0o700); err != nil {
+				t.Fatal(err)
 			}
 			var replacement Snapshot
 			snapshot, file, err := readProject(project, func(dir *os.Root) (Snapshot, *snapshotFile, error) {

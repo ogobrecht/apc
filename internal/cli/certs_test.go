@@ -496,7 +496,7 @@ func TestCertsRecreateMissingRootPairAndReuseValidPairWithoutState(t *testing.T)
 		t.Fatal("expected a replacement CA and a leaf signed by it")
 	}
 
-	removeCertFixture(t, filepath.Join(dir, "apc.state.json"))
+	removeCertFixture(t, filepath.Join(dir, ".apc/state.json"))
 	if _, _, err := runCerts(t, dir); err != nil {
 		t.Fatal(err)
 	}

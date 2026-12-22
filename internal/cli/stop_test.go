@@ -125,7 +125,7 @@ func TestStopProject(t *testing.T) {
 				t.Errorf("Podman calls = %q, %v, want %q", calls, err, test.calls)
 			}
 			if test.variant == "missing-pod" || test.variant == "missing-identity" {
-				if _, err := os.Stat(filepath.Join(dir, "apc.state.json")); !os.IsNotExist(err) {
+				if _, err := os.Stat(filepath.Join(dir, ".apc/state.json")); !os.IsNotExist(err) {
 					t.Errorf("stop published project identity or state check failed: %v", err)
 				}
 			}

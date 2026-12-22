@@ -19,12 +19,14 @@ type resourcePath struct {
 const selectedConfigField = "selected configuration"
 
 func (p *Project) validateResources() error {
+	apcDir := filepath.Join(p.Directory, projectstate.DirectoryName)
 	paths := []resourcePath{
 		{selectedConfigField, p.Path},
 		{configName, filepath.Join(p.Directory, configName)},
-		{exportName, filepath.Join(p.Directory, exportName)},
-		{projectstate.LockFilename, filepath.Join(p.Directory, projectstate.LockFilename)},
-		{projectstate.StateFilename, filepath.Join(p.Directory, projectstate.StateFilename)},
+		{projectstate.DirectoryName + "/" + exportName, filepath.Join(apcDir, exportName)},
+		{projectstate.DirectoryName + "/" + projectstate.LockFilename, filepath.Join(apcDir, projectstate.LockFilename)},
+		{projectstate.DirectoryName + "/" + projectstate.StateFilename, filepath.Join(apcDir, projectstate.StateFilename)},
+		{projectstate.DirectoryName, apcDir},
 		{"root CA certificate", filepath.Join(p.Directory, "certificates", "root-ca.crt")},
 		{"root CA key", filepath.Join(p.Directory, "certificates", "root-ca.key")},
 	}
@@ -124,6 +126,11 @@ func checkOverlaps(paths []resourcePath) error {
 		for _, other := range resolved {
 			// The selected configuration and the default name may refer to the same file.
 			if resource.field == configName && other.field == selectedConfigField {
+				continue
+			}
+			// Compare the individual APC files for hard links and the
+			// directory for containment. They intentionally share a tree.
+			if resource.field == projectstate.DirectoryName && filepath.Dir(other.path) == resource.path {
 				continue
 			}
 			if pathsOverlap(current, other) {

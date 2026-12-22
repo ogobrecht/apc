@@ -24,7 +24,7 @@ func NewRootCommand(version string) *cobra.Command {
 	root.Flags().SetInterspersed(false)
 	validate := &cobra.Command{
 		Use:   "validate",
-		Short: "Validate project configuration and publish apc.json",
+		Short: "Validate project configuration and publish .apc/config.json",
 		Args:  cobra.NoArgs,
 	}
 	projectOptions := config.Options{

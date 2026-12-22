@@ -32,8 +32,8 @@ func TestRootCommand(t *testing.T) {
 			name: "version with malformed config and corrupt state",
 			args: []string{"--version"},
 			files: map[string]string{
-				"apc.toml":       "[unterminated",
-				"apc.state.json": "{",
+				"apc.toml":        "[unterminated",
+				".apc/state.json": "{",
 			},
 			wantOutput: []string{"apc version dev\n"},
 		},
@@ -51,7 +51,7 @@ func TestRootCommand(t *testing.T) {
 			},
 			wantRootHelp:    true,
 			wantCommandList: "\n  another\n  greet\n",
-			wantExport:      "apc.json",
+			wantExport:      ".apc/config.json",
 		},
 		{
 			name: "root help selects explicit configuration",
@@ -62,24 +62,24 @@ func TestRootCommand(t *testing.T) {
 			},
 			wantRootHelp:    true,
 			wantCommandList: "\n  greet\n",
-			wantExport:      "selected/apc.json",
+			wantExport:      "selected/.apc/config.json",
 		},
 		{
 			name: "root help works with corrupt state",
 			args: []string{"--help"},
 			files: map[string]string{
-				"apc.toml":       custom,
-				"apc.state.json": "{",
+				"apc.toml":        custom,
+				".apc/state.json": "{",
 			},
 			wantRootHelp:    true,
 			wantCommandList: "\n  greet\n",
-			wantExport:      "apc.json",
+			wantExport:      ".apc/config.json",
 		},
 		{
 			name:         "root help with no custom commands",
 			args:         []string{"--help"},
 			files:        map[string]string{"apc.toml": project},
-			wantExport:   "apc.json",
+			wantExport:   ".apc/config.json",
 			wantRootHelp: true,
 		},
 		{
@@ -127,7 +127,7 @@ func TestRootCommand(t *testing.T) {
 		{
 			name:         "export failure",
 			args:         []string{"--help"},
-			files:        map[string]string{"apc.toml": custom, "apc.json/keep": ""},
+			files:        map[string]string{"apc.toml": custom, ".apc/config.json/keep": ""},
 			wantStderr:   "publish ",
 			wantRootHelp: true,
 		},
@@ -196,9 +196,9 @@ func TestRootCommand(t *testing.T) {
 					t.Errorf("expected published regular file %s, got %v (%v)", tt.wantExport, info, err)
 				}
 			}
-			if tt.wantExport != "apc.json" {
-				info, err := os.Stat("apc.json")
-				_, exportBlocked := tt.files["apc.json/keep"]
+			if tt.wantExport != ".apc/config.json" {
+				info, err := os.Stat(".apc/config.json")
+				_, exportBlocked := tt.files[".apc/config.json/keep"]
 				if exportBlocked {
 					if err != nil || !info.IsDir() {
 						t.Errorf("expected export directory to remain, got %v (%v)", info, err)
@@ -207,7 +207,7 @@ func TestRootCommand(t *testing.T) {
 					t.Errorf("unexpected default export status: %v", err)
 				}
 			}
-			const statePath = "apc.state.json"
+			const statePath = ".apc/state.json"
 			if want, exists := tt.files[statePath]; exists {
 				data, err := os.ReadFile(statePath)
 				if err != nil || string(data) != want {

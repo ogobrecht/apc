@@ -86,8 +86,8 @@ func TestCertsInstallRootLinux(t *testing.T) {
 		t.Fatalf("expected missing CA guidance for the discovered project, got %v", err)
 	}
 	assertMissingFile(t, filepath.Join(discovered, "certificates"))
-	assertMissingFile(t, filepath.Join(discovered, projectstate.StateFilename))
-	assertMissingFile(t, filepath.Join(discovered, projectstate.LockFilename))
+	assertMissingFile(t, filepath.Join(discovered, projectstate.DirectoryName, projectstate.StateFilename))
+	assertMissingFile(t, filepath.Join(discovered, projectstate.DirectoryName, projectstate.LockFilename))
 	assertMissingFile(t, importLog)
 
 	dir := certProjectDir(t)
@@ -126,8 +126,8 @@ func TestCertsInstallRootLinux(t *testing.T) {
 	}
 	// Discovery also works with a valid pair when publication state is absent.
 	writeCertFixture(t, filepath.Join(dir, "apc.toml"), readCertFixture(t, filepath.Join(dir, "project.toml")))
-	removeCertFixture(t, filepath.Join(dir, projectstate.StateFilename))
-	removeCertFixture(t, filepath.Join(dir, projectstate.LockFilename))
+	removeCertFixture(t, filepath.Join(dir, projectstate.DirectoryName, projectstate.StateFilename))
+	removeCertFixture(t, filepath.Join(dir, projectstate.DirectoryName, projectstate.LockFilename))
 	assertUnchanged = snapshotCertificateFiles(t, dir)
 	t.Chdir(dir)
 	out, diagnostics, err = runCertificateCommand(t, "certs-install-root")
@@ -139,7 +139,7 @@ func TestCertsInstallRootLinux(t *testing.T) {
 	}
 	assertUnchanged()
 	assertMissingFile(t, leafKey)
-	assertMissingFile(t, filepath.Join(dir, projectstate.LockFilename))
+	assertMissingFile(t, filepath.Join(dir, projectstate.DirectoryName, projectstate.LockFilename))
 	imports = readCertFixture(t, importLog)
 	if string(imports) != want+want {
 		t.Fatalf("retry should still import once into each store: %q", imports)
@@ -175,7 +175,7 @@ func TestCertsInstallRootRejectsInvalidInputs(t *testing.T) {
 			}
 		}},
 		{"corrupt state", "check certificate publication state", func(t *testing.T, dir, _, _ string) {
-			writeCertFixture(t, filepath.Join(dir, projectstate.StateFilename), []byte("{"))
+			writeCertFixture(t, filepath.Join(dir, projectstate.DirectoryName, projectstate.StateFilename), []byte("{"))
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -264,7 +264,7 @@ func snapshotCertificateFiles(t *testing.T, dir string) func() {
 	}
 	stateEntries := []string{projectstate.StateFilename, projectstate.LockFilename}
 	for _, name := range stateEntries {
-		path := filepath.Join(dir, name)
+		path := filepath.Join(dir, projectstate.DirectoryName, name)
 		info, err := os.Stat(path)
 		if err == nil {
 			files[path] = savedFile{info, readCertFixture(t, path)}
@@ -285,7 +285,7 @@ func snapshotCertificateFiles(t *testing.T, dir string) func() {
 			}
 		}
 		for _, name := range stateEntries {
-			path := filepath.Join(dir, name)
+			path := filepath.Join(dir, projectstate.DirectoryName, name)
 			if _, exists := files[path]; !exists {
 				assertMissingFile(t, path)
 			}

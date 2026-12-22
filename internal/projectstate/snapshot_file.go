@@ -12,6 +12,40 @@ import (
 var errSnapshotChanged = errors.New("snapshot changed while opening")
 var errHardLinkedStateFile = errors.New("hard links to project state files are unsupported")
 
+// DirectoryName is the APC-managed directory in the config directory.
+const DirectoryName = ".apc"
+
+// OpenDirectory opens the APC-managed directory beneath project. It reports
+// ErrMissing if create is false and the directory has not been created.
+func OpenDirectory(project *os.Root, create bool) (*os.Root, error) {
+	if create {
+		// The generated config export may also be read by project workloads.
+		if err := project.Mkdir(DirectoryName, 0o777); err != nil && !errors.Is(err, os.ErrExist) {
+			return nil, err
+		}
+	}
+	entry, err := project.Lstat(DirectoryName)
+	if !create && errors.Is(err, os.ErrNotExist) {
+		return nil, ErrMissing
+	}
+	if err != nil {
+		return nil, err
+	}
+	return openManagedDirEntry(project, DirectoryName, entry)
+}
+
+// CheckDirectory verifies that the config directory and its APC-managed
+// directory still identify the opened directories.
+func CheckDirectory(project, dir *os.Root) error {
+	if err := checkProjectDir(project); err != nil {
+		return err
+	}
+	if err := checkDirectoryEntry(project, dir, DirectoryName, nil); err != nil {
+		return fmt.Errorf("state directory changed: %w", err)
+	}
+	return nil
+}
+
 func openProjectDir(path string) (*os.Root, error) {
 	// Resolve aliases before opening the directory so cooperating callers
 	// continue to use one lock. Keep the resolved path for displacement checks.

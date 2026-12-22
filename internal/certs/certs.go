@@ -113,7 +113,7 @@ func (w *workflow) maintain(dir, podName string, leaves []Leaf) error {
 	}
 	pending, err := w.loadRecords()
 	if err != nil {
-		return fmt.Errorf("read certificate records in %q: %w", filepath.Join(dir, projectstate.StateFilename), err)
+		return fmt.Errorf("read certificate records in %q: %w", filepath.Join(dir, projectstate.DirectoryName, projectstate.StateFilename), err)
 	}
 	if pending != nil && pending.isRoot() {
 		if err := w.finish(*pending, material{}); err != nil {

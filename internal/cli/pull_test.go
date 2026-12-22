@@ -54,7 +54,7 @@ func TestPullProject(t *testing.T) {
 	const calls = "podman-calls"
 	write("podman", `#!/bin/sh
 printf '%s\n' "$*" >> podman-calls
-if [ "$#" != 4 ] || [ "$1:$2:$3" != pull:--policy=always:-- ] || [ ! -f project/apc.json ]; then
+if [ "$#" != 4 ] || [ "$1:$2:$3" != pull:--policy=always:-- ] || [ ! -f project/.apc/config.json ]; then
     printf 'unexpected Podman call or missing JSON export\n' >&2
     exit 125
 fi
