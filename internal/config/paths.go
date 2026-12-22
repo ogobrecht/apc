@@ -113,32 +113,28 @@ func checkOverlaps(paths []resourcePath, apcDir string) error {
 	}
 	// Check file identity for the known APC files. Check containment in
 	// the managed directory separately, for project resources only.
-	resolved := make([]resolvedResource, 0, len(paths)+3)
+	reserved := make([]resolvedResource, 0, 3)
 	for _, name := range []string{exportName, projectstate.LockFilename, projectstate.StateFilename} {
 		file, err := inspectResource(resourcePath{projectstate.DirectoryName + "/" + name, filepath.Join(apcDir, name)})
 		if err != nil {
 			return err
 		}
-		for _, other := range resolved {
-			if pathsOverlap(file, other) {
-				return fmt.Errorf("%s: path overlaps %s", file.field, other.field)
-			}
+		if err := checkResourceOverlaps(file, reserved, containsManagedPath); err != nil {
+			return err
 		}
-		resolved = append(resolved, file)
+		reserved = append(reserved, file)
 	}
+	resolved := make([]resolvedResource, 0, len(paths))
 	for _, resource := range paths {
 		current, err := inspectResource(resource)
 		if err != nil {
 			return err
 		}
-		for _, other := range resolved {
-			// The selected configuration and the default name may refer to the same file.
-			if resource.field == configName && other.field == selectedConfigField {
-				continue
-			}
-			if pathsOverlap(current, other) {
-				return fmt.Errorf("%s: path overlaps %s", current.field, other.field)
-			}
+		if err := checkResourceOverlaps(current, reserved, containsManagedPath); err != nil {
+			return err
+		}
+		if err := checkResourceOverlaps(current, resolved, containsPath); err != nil {
+			return err
 		}
 		overlaps, err := overlapsDirectory(current, managed)
 		if err != nil {
@@ -148,6 +144,19 @@ func checkOverlaps(paths []resourcePath, apcDir string) error {
 			return fmt.Errorf("%s: path overlaps %s", current.field, managed.field)
 		}
 		resolved = append(resolved, current)
+	}
+	return nil
+}
+
+func checkResourceOverlaps(current resolvedResource, prior []resolvedResource, contains func(string, string) bool) error {
+	for _, other := range prior {
+		// The selected configuration and the default name may refer to the same file.
+		if current.field == configName && other.field == selectedConfigField {
+			continue
+		}
+		if pathsOverlap(current, other, contains) {
+			return fmt.Errorf("%s: path overlaps %s", current.field, other.field)
+		}
 	}
 	return nil
 }
@@ -165,7 +174,7 @@ func inspectResource(resource resourcePath) (resolvedResource, error) {
 }
 
 func overlapsDirectory(resource, directory resolvedResource) (bool, error) {
-	if pathsOverlap(resource, directory) {
+	if pathsOverlap(resource, directory, containsManagedPath) {
 		return true, nil
 	}
 	inside, err := resource.hasDirectoryAncestor(directory.info)
@@ -202,18 +211,31 @@ func hasDirectoryAncestor(path string, directory os.FileInfo) (bool, error) {
 	return false, nil
 }
 
-func pathsOverlap(a, b resolvedResource) bool {
+func pathsOverlap(a, b resolvedResource, contains func(string, string) bool) bool {
 	if a.info != nil && b.info != nil && os.SameFile(a.info, b.info) {
 		return true
 	}
 	for _, left := range []string{a.path, a.canonical} {
 		for _, right := range []string{b.path, b.canonical} {
-			if containsPath(left, right) || containsPath(right, left) {
+			if contains(left, right) || contains(right, left) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// For the APC reservation, filesystem identity handles case aliases. In
+// particular, filepath.Rel folds Windows path components even in directories
+// where the filesystem treats differently cased entries as distinct.
+func containsManagedPath(dir, path string) bool {
+	dirVolume, pathVolume := filepath.VolumeName(dir), filepath.VolumeName(path)
+	if !strings.EqualFold(dirVolume, pathVolume) {
+		return false
+	}
+	dir, path = dir[len(dirVolume):], path[len(pathVolume):]
+	separator := string(filepath.Separator)
+	return dir == path || strings.HasPrefix(path, strings.TrimSuffix(dir, separator)+separator)
 }
 
 func containsPath(dir, path string) bool {

@@ -260,12 +260,11 @@ func TestManagedResourceOverlaps(t *testing.T) {
 
 func TestManagedResourceCaseAliases(t *testing.T) {
 	for _, tt := range []struct {
-		name, locations string
-		managedExists   bool
+		name          string
+		managedExists bool
 	}{
-		{"existing directory", "target = '.APC/new/archive'", true},
-		{"first load", "target = '.APC/new/archive'", false},
-		{"ancestor", "target = 'archive'\nextract_to = '../PROJECT'", false},
+		{"existing directory", true},
+		{"first load", false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -276,7 +275,7 @@ func TestManagedResourceCaseAliases(t *testing.T) {
 				writeFile(t, filepath.Join(projectDir, ".apc", "marker"), "")
 			}
 			writeFile(t, filepath.Join(projectDir, "apc.toml"), minimal+
-				"[downloads.demo]\nsource = 'missing'\n"+tt.locations+"\n")
+				"[downloads.demo]\nsource = 'missing'\ntarget = '.APC/new/archive'\n")
 			_, err := config.Load(t.Context(), config.Options{Directory: projectDir})
 			if hasCaseAlias(t, probe) {
 				checkError(t, err, "path overlaps")
@@ -286,6 +285,21 @@ func TestManagedResourceCaseAliases(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestManagedResourceRejectsAliasedProjectAncestor(t *testing.T) {
+	dir := t.TempDir()
+	projectDir := filepath.Join(dir, "project")
+	writeFile(t, filepath.Join(projectDir, "apc.toml"), minimal+
+		"[downloads.demo]\nsource = 'missing'\ntarget = 'archive'\nextract_to = '../PROJECT'\n")
+	if _, err := os.Stat(filepath.Join(dir, "PROJECT")); errors.Is(err, os.ErrNotExist) {
+		t.Skip("requires a case-insensitive filesystem")
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	_, err := config.Load(t.Context(), config.Options{Directory: projectDir})
+	checkError(t, err, "path overlaps")
+	assertAbsent(t, filepath.Join(projectDir, ".apc/config.json"))
 }
 
 func TestValidationDefersDestinationAvailability(t *testing.T) {

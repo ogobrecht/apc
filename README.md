@@ -169,10 +169,11 @@ that lock, see [lifecycle coordination](docs/implementation.md#lifecycle-coordin
 
 Certificate and download recovery uses `.apc/state.lock` and `.apc/state.json`
 under the config directory. Ignore the project's `.apc/` directory in git.
-APC starts with fresh project state after this pre-release layout change and
-leaves the old top-level `apc.json`, `apc.lock`, and `apc.state.json` files in
-place. If an earlier operation was interrupted, consult the existing recovery
-records before removing those files.
+When upgrading from a pre-release build that stored project files beside
+`apc.toml`, APC starts with fresh project state and leaves the top-level
+`apc.json`, `apc.lock`, and `apc.state.json` files in place. If an earlier
+operation was interrupted, consult the existing recovery records before
+removing those files.
 
 Run `apc inspect` to print an indented JSON array of the project's Service
 containers, or pass names with `apc inspect web db` to inspect a selection.

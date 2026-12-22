@@ -209,6 +209,7 @@ Read the selected configuration once for each load. Validate and export from the
 - Export environment values unchanged, without redaction or content-specific handling. Use ordinary generated-file permissions subject to the platform's normal file-creation rules; no special secret-specific permission policy is required. APC is for local development and easy prototyping, not production use.
 - Reject the load before writing if the export destination refers to the same file as the selected source, including through a file alias.
 - Write to a temporary file and publish it atomically. Preserve an existing export if validation or publication fails. When loads publish concurrently, the last successful publication determines the complete JSON document on disk.
+- When the managed directory has yet to be created, APC checks its filesystem identity after creating it and before publishing the export. A rejected path overlap at this stage can leave an empty `.apc/` directory.
 - Ignore the entire APC-managed `.apc/` directory in git. Edit the TOML to change configuration.
 - The initial export mirrors the TOML configuration schema. Refine the export format later based on practical use rather than defining a separate normalized schema now.
 - Developers may explicitly configure a volume mount for `.apc/config.json` or its containing directory if containers need it. APC does not automatically mount the export.
