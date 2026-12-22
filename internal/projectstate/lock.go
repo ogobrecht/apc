@@ -10,7 +10,7 @@ import (
 )
 
 // LockFilename is the project state lock entry in the APC-managed directory.
-const LockFilename = "lock"
+const LockFilename = "state.lock"
 
 const (
 	lockTimeout  = 10 * time.Second

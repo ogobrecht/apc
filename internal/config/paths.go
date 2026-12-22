@@ -18,15 +18,10 @@ type resourcePath struct {
 
 const selectedConfigField = "selected configuration"
 
-func (p *Project) validateResources() error {
-	apcDir := filepath.Join(p.Directory, projectstate.DirectoryName)
+func (p *Project) resolveResources() ([]resourcePath, error) {
 	paths := []resourcePath{
 		{selectedConfigField, p.Path},
 		{configName, filepath.Join(p.Directory, configName)},
-		{projectstate.DirectoryName + "/" + exportName, filepath.Join(apcDir, exportName)},
-		{projectstate.DirectoryName + "/" + projectstate.LockFilename, filepath.Join(apcDir, projectstate.LockFilename)},
-		{projectstate.DirectoryName + "/" + projectstate.StateFilename, filepath.Join(apcDir, projectstate.StateFilename)},
-		{projectstate.DirectoryName, apcDir},
 		{"root CA certificate", filepath.Join(p.Directory, "certificates", "root-ca.crt")},
 		{"root CA key", filepath.Join(p.Directory, "certificates", "root-ca.key")},
 	}
@@ -35,18 +30,18 @@ func (p *Project) validateResources() error {
 		field := childPath("downloads", name)
 		source, err := ResolveDownloadSource(p.Directory, download.Source)
 		if err != nil {
-			return fmt.Errorf("%s.source: %w", field, err)
+			return nil, fmt.Errorf("%s.source: %w", field, err)
 		}
 		download.Source = source
 		target, err := managedPath(p.Directory, download.Target, field+".target", &paths)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		download.Target = target
 		if download.ExtractTo != nil {
 			path, err := managedPath(p.Directory, *download.ExtractTo, field+".extract_to", &paths)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			download.ExtractTo = &path
 		}
@@ -56,28 +51,28 @@ func (p *Project) validateResources() error {
 		cert := p.Certificates[name]
 		field := childPath("certificates", name)
 		if _, exists := p.Services[name]; !exists {
-			return fmt.Errorf("%s: must reference a configured service", field)
+			return nil, fmt.Errorf("%s: must reference a configured service", field)
 		}
 		if cert.KeyAlgorithm != nil && *cert.KeyAlgorithm != "ecdsa" && *cert.KeyAlgorithm != CertificateKeyRSA {
-			return fmt.Errorf("%s.key_algorithm: expected ecdsa or rsa", field)
+			return nil, fmt.Errorf("%s.key_algorithm: expected ecdsa or rsa", field)
 		}
 		for i, san := range cert.SAN {
 			if !validSAN(san) {
-				return fmt.Errorf("%s.san[%d]: expected a DNS hostname or bare IP address", field, i)
+				return nil, fmt.Errorf("%s.san[%d]: expected a DNS hostname or bare IP address", field, i)
 			}
 		}
 		var err error
 		cert.CertPath, err = certificatePath(p.Directory, cert.CertPath, name, ".crt", field+".cert_path", &paths)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		cert.KeyPath, err = certificatePath(p.Directory, cert.KeyPath, name, ".key", field+".key_path", &paths)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		p.Certificates[name] = cert
 	}
-	return checkOverlaps(paths)
+	return paths, nil
 }
 
 func certificatePath(dir string, configured *string, name, extension, field string, paths *[]resourcePath) (*string, error) {
@@ -111,35 +106,100 @@ type resolvedResource struct {
 	info      os.FileInfo
 }
 
-func checkOverlaps(paths []resourcePath) error {
-	resolved := make([]resolvedResource, 0, len(paths))
-	for _, resource := range paths {
-		canonical, err := resolveResource(resource.path, 0)
+func checkOverlaps(paths []resourcePath, apcDir string) error {
+	managed, err := inspectResource(resourcePath{projectstate.DirectoryName, apcDir})
+	if err != nil {
+		return err
+	}
+	// Check file identity for the known APC files. Check containment in
+	// the managed directory separately, for project resources only.
+	resolved := make([]resolvedResource, 0, len(paths)+3)
+	for _, name := range []string{exportName, projectstate.LockFilename, projectstate.StateFilename} {
+		file, err := inspectResource(resourcePath{projectstate.DirectoryName + "/" + name, filepath.Join(apcDir, name)})
 		if err != nil {
-			return fmt.Errorf("%s: could not resolve resource path: %w", resource.field, pathCause(err))
+			return err
 		}
-		info, err := os.Stat(canonical)
-		if err != nil && !pathUnavailable(err) {
-			return fmt.Errorf("%s: could not inspect resource path: %w", resource.field, pathCause(err))
+		for _, other := range resolved {
+			if pathsOverlap(file, other) {
+				return fmt.Errorf("%s: path overlaps %s", file.field, other.field)
+			}
 		}
-		current := resolvedResource{resource, canonical, info}
+		resolved = append(resolved, file)
+	}
+	for _, resource := range paths {
+		current, err := inspectResource(resource)
+		if err != nil {
+			return err
+		}
 		for _, other := range resolved {
 			// The selected configuration and the default name may refer to the same file.
 			if resource.field == configName && other.field == selectedConfigField {
-				continue
-			}
-			// Compare the individual APC files for hard links and the
-			// directory for containment. They intentionally share a tree.
-			if resource.field == projectstate.DirectoryName && filepath.Dir(other.path) == resource.path {
 				continue
 			}
 			if pathsOverlap(current, other) {
 				return fmt.Errorf("%s: path overlaps %s", current.field, other.field)
 			}
 		}
+		overlaps, err := overlapsDirectory(current, managed)
+		if err != nil {
+			return fmt.Errorf("%s: could not inspect resource ancestors: %w", current.field, pathCause(err))
+		}
+		if overlaps {
+			return fmt.Errorf("%s: path overlaps %s", current.field, managed.field)
+		}
 		resolved = append(resolved, current)
 	}
 	return nil
+}
+
+func inspectResource(resource resourcePath) (resolvedResource, error) {
+	canonical, err := resolveResource(resource.path, 0)
+	if err != nil {
+		return resolvedResource{}, fmt.Errorf("%s: could not resolve resource path: %w", resource.field, pathCause(err))
+	}
+	info, err := os.Stat(canonical)
+	if err != nil && !pathUnavailable(err) {
+		return resolvedResource{}, fmt.Errorf("%s: could not inspect resource path: %w", resource.field, pathCause(err))
+	}
+	return resolvedResource{resource, canonical, info}, nil
+}
+
+func overlapsDirectory(resource, directory resolvedResource) (bool, error) {
+	if pathsOverlap(resource, directory) {
+		return true, nil
+	}
+	inside, err := resource.hasDirectoryAncestor(directory.info)
+	if inside || err != nil {
+		return inside, err
+	}
+	return directory.hasDirectoryAncestor(resource.info)
+}
+
+func (r resolvedResource) hasDirectoryAncestor(directory os.FileInfo) (bool, error) {
+	if directory == nil || !directory.IsDir() {
+		return false, nil
+	}
+	found, err := hasDirectoryAncestor(r.path, directory)
+	if found || err != nil || r.path == r.canonical {
+		return found, err
+	}
+	return hasDirectoryAncestor(r.canonical, directory)
+}
+
+// hasDirectoryAncestor compares directory identities even if the leaf
+// does not exist or filepath.Rel treats two spellings as different.
+func hasDirectoryAncestor(path string, directory os.FileInfo) (bool, error) {
+	for parent := filepath.Dir(path); parent != path; parent = filepath.Dir(path) {
+		info, err := os.Stat(parent)
+		if err != nil && !pathUnavailable(err) {
+			return false, err
+		}
+		if err == nil && os.SameFile(info, directory) {
+			return true, nil
+		}
+		path = parent
+	}
+	return false, nil
 }
 
 func pathsOverlap(a, b resolvedResource) bool {

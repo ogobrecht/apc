@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/ogobrecht/apc/internal/config"
+	"github.com/ogobrecht/apc/internal/projectstate"
 )
 
 const minimal = "version = 1\n[pod]\nname = 'demo'\n[services.web]\nimage = 'example/web'\n"
@@ -230,7 +231,7 @@ func TestManagedResourceOverlaps(t *testing.T) {
 		{"default config", "[downloads.demo]\nsource = 'missing'\ntarget = 'apc.toml'", "apc.toml", nil},
 		{"export", "[downloads.demo]\nsource = 'missing'\ntarget = '.apc/config.json'", ".apc/config.json", nil},
 		{"state file", "[downloads.demo]\nsource = 'missing'\ntarget = '.apc/state.json'", ".apc/state.json", nil},
-		{"lock file", "[downloads.demo]\nsource = 'missing'\ntarget = '.apc/lock'", ".apc/lock", nil},
+		{"lock file", "[downloads.demo]\nsource = 'missing'\ntarget = '.apc/state.lock'", ".apc/state.lock", nil},
 		{"managed directory", "[downloads.demo]\nsource = 'missing'\ntarget = 'archive'\nextract_to = '.apc'", ".apc", nil},
 		{"arbitrary file in managed directory", "[certificates.web]\nkey_path = '.apc/nested/key'", ".apc", nil},
 		{"download paths", "[downloads.demo]\nsource = 'missing'\ntarget = 'unpacked/archive'\nextract_to = 'unpacked'", "downloads.demo.target", nil},
@@ -253,6 +254,36 @@ func TestManagedResourceOverlaps(t *testing.T) {
 			_, err := config.Load(t.Context(), config.Options{Directory: dir, Path: "selected.toml"})
 			checkError(t, err, "path overlaps", tt.want)
 			assertAbsent(t, filepath.Join(dir, ".apc/config.json"))
+		})
+	}
+}
+
+func TestManagedResourceCaseAliases(t *testing.T) {
+	for _, tt := range []struct {
+		name, locations string
+		managedExists   bool
+	}{
+		{"existing directory", "target = '.APC/new/archive'", true},
+		{"first load", "target = '.APC/new/archive'", false},
+		{"ancestor", "target = 'archive'\nextract_to = '../PROJECT'", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			probe := filepath.Join(dir, "probe")
+			writeFile(t, filepath.Join(probe, ".APC", "marker"), "")
+			projectDir := filepath.Join(dir, "project")
+			if tt.managedExists {
+				writeFile(t, filepath.Join(projectDir, ".apc", "marker"), "")
+			}
+			writeFile(t, filepath.Join(projectDir, "apc.toml"), minimal+
+				"[downloads.demo]\nsource = 'missing'\n"+tt.locations+"\n")
+			_, err := config.Load(t.Context(), config.Options{Directory: projectDir})
+			if hasCaseAlias(t, probe) {
+				checkError(t, err, "path overlaps")
+				assertAbsent(t, filepath.Join(projectDir, ".apc/config.json"))
+			} else if err != nil {
+				t.Fatal(err)
+			}
 		})
 	}
 }
@@ -317,6 +348,57 @@ func TestDiscoverySkipsAPCDirectory(t *testing.T) {
 	if _, err := config.Load(t.Context(), config.Options{Directory: dir}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestLoadAndPublishLeaveLegacyOutputsInPlace(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "apc.toml"), minimal)
+	legacy := map[string]string{
+		"apc.json":       "old export",
+		"apc.lock":       "old lock",
+		"apc.state.json": "old snapshot",
+	}
+	for name, contents := range legacy {
+		writeFile(t, filepath.Join(dir, name), contents)
+	}
+	if _, err := config.Load(t.Context(), config.Options{Directory: dir}); err != nil {
+		t.Fatal(err)
+	}
+	readFile(t, filepath.Join(dir, ".apc/config.json"))
+	if _, err := projectstate.Read(dir); !errors.Is(err, projectstate.ErrMissing) {
+		t.Fatalf("read state before first publication = %v, want missing state", err)
+	}
+	if err := projectstate.WithLock(t.Context(), dir, func(locked *projectstate.Locked) error {
+		return locked.Publish(projectstate.Records{})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	readFile(t, filepath.Join(dir, ".apc/state.json"))
+	for name, want := range legacy {
+		if got := readFile(t, filepath.Join(dir, name)); got != want {
+			t.Errorf("legacy %s changed to %q", name, got)
+		}
+	}
+}
+
+func TestDiscoveryUsesFilesystemIdentityForAPCDirectory(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, ".APC", "apc.toml"), minimal)
+	if hasCaseAlias(t, dir) {
+		writeFile(t, filepath.Join(dir, "apc.toml"), minimal)
+	}
+	if _, err := config.Load(t.Context(), config.Options{Directory: dir}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func hasCaseAlias(t *testing.T, dir string) bool {
+	t.Helper()
+	_, err := os.Stat(filepath.Join(dir, ".apc"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	return err == nil
 }
 
 func TestConcurrentLoadsPublishCompleteSnapshots(t *testing.T) {

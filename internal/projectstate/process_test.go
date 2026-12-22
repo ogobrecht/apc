@@ -232,15 +232,15 @@ func waitForWriterAfterOwnerExit(t *testing.T, dir, alias string, owner *statePe
 	if err != nil && !errors.Is(err, ErrMissing) {
 		t.Fatal(err)
 	}
-	project, err := os.OpenRoot(filepath.Join(dir, DirectoryName))
+	stateDir, err := os.OpenRoot(filepath.Join(dir, DirectoryName))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer project.Close()
+	defer stateDir.Close()
 	lockPath := LockFilename
 	// Capture identity from a handle so Windows cannot resolve it lazily
 	// from the path after the owner has exited.
-	openLock, err := project.Open(lockPath)
+	openLock, err := stateDir.Open(lockPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +260,7 @@ func waitForWriterAfterOwnerExit(t *testing.T, dir, alias string, owner *statePe
 	}
 	owner.kill(t)
 	waiter.wait(t)
-	currentLock, err := project.Lstat(lockPath)
+	currentLock, err := stateDir.Lstat(lockPath)
 	if err != nil || !os.SameFile(originalLock, currentLock) {
 		t.Fatalf("lock entry changed after owner termination: %v", err)
 	}
@@ -739,21 +739,21 @@ func TestStateLockRejectsDisplacedHandle(t *testing.T) {
 	for _, tt := range []struct {
 		name       string
 		duringWait bool
-		entry      string
+		path       string
 		diagnostic string
 	}{
-		{"lock before waiting", false, LockFilename, "lock file changed"},
-		{"lock while waiting", true, LockFilename, "lock file changed"},
-		{"project directory while waiting", true, "project directory", "state directory changed"},
-		{"state directory while waiting", true, DirectoryName, "state directory changed"},
+		{"lock before waiting", false, filepath.Join(DirectoryName, LockFilename), "lock file changed"},
+		{"lock while waiting", true, filepath.Join(DirectoryName, LockFilename), "lock file changed"},
+		{"project directory while waiting", true, ".", "config directory changed"},
+		{"state directory while waiting", true, DirectoryName, "APC directory changed"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			testDisplacedLock(t, tt.duringWait, tt.entry, tt.diagnostic)
+			testDisplacedLock(t, tt.duringWait, tt.path, tt.diagnostic)
 		})
 	}
 }
 
-func testDisplacedLock(t *testing.T, duringWait bool, entry, diagnostic string) {
+func testDisplacedLock(t *testing.T, duringWait bool, path, diagnostic string) {
 	t.Helper()
 	dir := newStateProject(t)
 	owner := startPeer(t, "hold", dir, "")
@@ -778,18 +778,15 @@ func testDisplacedLock(t *testing.T, duringWait bool, entry, diagnostic string) 
 
 	displace := func(t *testing.T) {
 		t.Helper()
-		if entry == LockFilename {
-			if err := root.Rename(LockFilename, LockFilename+".old"); err != nil {
-				t.Fatal(err)
-			}
-		} else {
-			displaced := dir
-			if entry == DirectoryName {
-				displaced = filepath.Join(dir, DirectoryName)
-			}
-			if err := os.Rename(displaced, displaced+".old"); err != nil {
-				t.Fatal(err)
-			}
+		displaced := filepath.Join(dir, path)
+		info, err := os.Lstat(displaced)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(displaced, displaced+".old"); err != nil {
+			t.Fatal(err)
+		}
+		if info.IsDir() {
 			if err := os.Mkdir(displaced, 0o700); err != nil {
 				t.Fatal(err)
 			}
@@ -812,11 +809,11 @@ func testDisplacedLock(t *testing.T, duringWait bool, entry, diagnostic string) 
 			displace(t)
 		}
 		if err := <-result; err == nil || !strings.Contains(err.Error(), diagnostic) {
-			t.Fatalf("waiting with a displaced %s entry = %v, want %q", entry, err, diagnostic)
+			t.Fatalf("waiting with a displaced %s entry = %v, want %q", path, err, diagnostic)
 		}
 	})
 	if _, err := Read(dir); !errors.Is(err, ErrMissing) {
-		t.Fatalf("waiting with a displaced %s entry changed state: %v", entry, err)
+		t.Fatalf("waiting with a displaced %s entry changed state: %v", path, err)
 	}
 }
 
@@ -876,12 +873,12 @@ func TestStateWriterCannotPublishThroughReplacedDirectory(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, err = locked.initialize((*os.Root).Rename)
-		assertStateDiagnostic(t, err, "state directory changed")
+		assertStateDiagnostic(t, err, "config directory changed")
 		// Exercise the final guard with the identity read before displacement.
 		first.Recovery = map[string]json.RawMessage{"downloads": json.RawMessage(pendingRecord)}
 		return locked.write(first, previous, (*os.Root).Rename)
 	})
-	assertStateDiagnostic(t, err, "state directory changed")
+	assertStateDiagnostic(t, err, "config directory changed")
 	if got, err := os.ReadFile(statePath); err != nil || !bytes.Equal(got, published) {
 		t.Fatalf("stale writer changed the peer's snapshot: %s, %v", got, err)
 	}
@@ -910,12 +907,12 @@ func TestInterruptedStatePublication(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			project, err := os.OpenRoot(filepath.Join(dir, DirectoryName))
+			stateDir, err := os.OpenRoot(filepath.Join(dir, DirectoryName))
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer project.Close()
-			previous, err := project.Open(StateFilename)
+			defer stateDir.Close()
+			previous, err := stateDir.Open(StateFilename)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1188,7 +1185,7 @@ func TestInterruptedInitializationKeepsPublishedIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 2 || entries[0].Name() != LockFilename || entries[1].Name() != StateFilename {
+	if len(entries) != 2 || entries[0].Name() != StateFilename || entries[1].Name() != LockFilename {
 		t.Fatalf("expected just the published snapshot and lock at the checkpoint, got %v", entries)
 	}
 	path := filepath.Join(stagingDir, StateFilename)

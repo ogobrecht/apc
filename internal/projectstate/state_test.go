@@ -981,7 +981,7 @@ func TestReadRejectsDisplacementDuringValidation(t *testing.T) {
 				replacement = initialize(t, project)
 				return snapshot, file, err
 			})
-			assertStateDiagnostic(t, err, "state directory changed")
+			assertStateDiagnostic(t, err, "config directory changed")
 			if snapshot.ID != "" || file != nil {
 				t.Fatalf("returned snapshot from the displaced directory: %q", snapshot.ID)
 			}
@@ -998,7 +998,7 @@ func TestLockedReadRejectsDisplacementDuringValidation(t *testing.T) {
 		missing           bool
 	}{
 		{LockFilename, "lock file changed", false},
-		{"project directory", "state directory changed", true},
+		{"project directory", "config directory changed", true},
 	} {
 		t.Run(tt.entry, func(t *testing.T) {
 			dir := newStateProject(t)

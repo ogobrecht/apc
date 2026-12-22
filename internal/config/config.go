@@ -134,6 +134,13 @@ func Load(ctx context.Context, options Options) (*Project, error) {
 	if err := project.validate(options.ReservedCommands); err != nil {
 		return nil, fmt.Errorf("validate configuration %q: %w", path, err)
 	}
+	resources, err := project.resolveResources()
+	if err == nil {
+		err = checkOverlaps(resources, filepath.Dir(export))
+	}
+	if err != nil {
+		return nil, fmt.Errorf("validate configuration %q: %w", path, err)
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, publishError(err)
 	}
@@ -143,6 +150,11 @@ func Load(ctx context.Context, options Options) (*Project, error) {
 			return nil, publishError(err)
 		}
 		defer dir.Close()
+		// Now that the directory exists, check for aliases whose filesystem
+		// identity could not be established during the preflight.
+		if err := checkOverlaps(resources, filepath.Dir(export)); err != nil {
+			return nil, fmt.Errorf("validate configuration %q: %w", path, err)
+		}
 	}
 	if err := publishJSON(ctx, root, dir, raw, source, (*os.Root).Rename); err != nil {
 		return nil, publishError(err)
@@ -176,6 +188,21 @@ func discoverConfig(base string) (string, error) {
 		case entry.Name() == configName && entry.Type().IsRegular():
 			candidates = append(candidates, filepath.Join(base, configName))
 		case entry.IsDir() && entry.Name() != projectstate.DirectoryName:
+			if strings.EqualFold(entry.Name(), projectstate.DirectoryName) {
+				reserved, err := os.Lstat(filepath.Join(base, projectstate.DirectoryName))
+				if err != nil && !errors.Is(err, os.ErrNotExist) {
+					return "", err
+				}
+				if err == nil {
+					info, err := entry.Info()
+					if err != nil {
+						return "", err
+					}
+					if os.SameFile(reserved, info) {
+						continue
+					}
+				}
+			}
 			path := filepath.Join(base, entry.Name(), configName)
 			info, err := os.Lstat(path)
 			switch {

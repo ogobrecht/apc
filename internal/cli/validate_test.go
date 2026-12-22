@@ -79,7 +79,7 @@ func TestValidateCommand(t *testing.T) {
 			} else if _, err := os.Stat(statePath); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("unexpected project state status: %v", err)
 			}
-			if _, err := os.Stat(".apc/lock"); !errors.Is(err, os.ErrNotExist) {
+			if _, err := os.Stat(".apc/state.lock"); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("unexpected project lock status: %v", err)
 			}
 		})

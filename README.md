@@ -164,11 +164,15 @@ and active Clients, while preserving named volumes. Restart reports active,
 leftover, or unresolved Clients and stops before mutation. While either
 command runs, avoid changing the pod or its members directly with Podman.
 
-The shared lifecycle lock is `~/.apc/<pod.name>/pod.lock`. Certificate and
-download recovery uses `.apc/lock` and `.apc/state.json` under the config
-directory. APC manages that project's entire `.apc/` directory, which should
-be ignored in git. See [lifecycle
-coordination](docs/implementation.md#lifecycle-coordination) for cleanup.
+The shared lifecycle lock is `~/.apc/<pod.name>/pod.lock`. For cleanup of
+that lock, see [lifecycle coordination](docs/implementation.md#lifecycle-coordination).
+
+Certificate and download recovery uses `.apc/state.lock` and `.apc/state.json`
+under the config directory. Ignore the project's `.apc/` directory in git.
+APC starts with fresh project state after this pre-release layout change and
+leaves the old top-level `apc.json`, `apc.lock`, and `apc.state.json` files in
+place. If an earlier operation was interrupted, consult the existing recovery
+records before removing those files.
 
 Run `apc inspect` to print an indented JSON array of the project's Service
 containers, or pass names with `apc inspect web db` to inspect a selection.

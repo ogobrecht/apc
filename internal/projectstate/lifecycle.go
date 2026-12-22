@@ -104,29 +104,3 @@ func withPodLock(ctx context.Context, home, entryName string, fn func(Lifecycle)
 	}
 	return fn(Lifecycle{dir: dir, check: check})
 }
-
-func openManagedDir(parent *os.Root, name string) (*os.Root, error) {
-	if err := parent.Mkdir(name, 0o700); err != nil && !os.IsExist(err) {
-		return nil, err
-	}
-	entry, err := parent.Lstat(name)
-	if err != nil {
-		return nil, err
-	}
-	return openManagedDirEntry(parent, name, entry)
-}
-
-func openManagedDirEntry(parent *os.Root, name string, entry os.FileInfo) (*os.Root, error) {
-	if !entry.IsDir() {
-		return nil, fmt.Errorf("expected directory entry %q", name)
-	}
-	dir, err := parent.OpenRoot(name)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkDirectoryEntry(parent, dir, name, entry); err != nil {
-		dir.Close()
-		return nil, err
-	}
-	return dir, nil
-}

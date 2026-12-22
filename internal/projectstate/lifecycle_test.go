@@ -9,6 +9,32 @@ import (
 	"time"
 )
 
+func TestProjectAtHomeSharesAPCDirectoryWithLifecycle(t *testing.T) {
+	for _, lifecycleFirst := range []bool{false, true} {
+		name := "project first"
+		if lifecycleFirst {
+			name = "lifecycle first"
+		}
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			ctx := WithLifecycleHome(t.Context(), home)
+			lockLifecycle := func() {
+				t.Helper()
+				if err := WithLifecycle(ctx, "lock", func(Lifecycle) error { return nil }); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if lifecycleFirst {
+				lockLifecycle()
+			}
+			if err := WithLock(ctx, home, func(*Locked) error { return nil }); err != nil {
+				t.Fatal(err)
+			}
+			lockLifecycle()
+		})
+	}
+}
+
 func TestLifecycleLockCoordinatesPodNamesAcrossProcesses(t *testing.T) {
 	home := t.TempDir()
 	const podName = "demo"
