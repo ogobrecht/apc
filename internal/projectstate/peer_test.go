@@ -11,6 +11,7 @@ import (
 	"maps"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"testing"
 )
 
@@ -256,12 +257,12 @@ func probeReadAcrossPublication(dir, key string, pause func() error) error {
 		return fmt.Errorf("probe ownership record %q already exists", key)
 	}
 
-	project, err := os.OpenRoot(dir)
+	stateDir, err := os.OpenRoot(filepath.Join(dir, DirectoryName))
 	if err != nil {
 		return err
 	}
-	defer project.Close()
-	file, err := project.Open(StateFilename)
+	defer stateDir.Close()
+	file, err := stateDir.Open(StateFilename)
 	if err != nil {
 		return err
 	}

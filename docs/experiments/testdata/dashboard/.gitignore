@@ -1,5 +1,3 @@
-apc.lock
-apc.state.json
-apc.json
+.apc/
 certificates/
 downloaded/

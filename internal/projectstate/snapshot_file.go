@@ -3,7 +3,6 @@ package projectstate
 import (
 	"bytes"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -11,72 +10,6 @@ import (
 
 var errSnapshotChanged = errors.New("snapshot changed while opening")
 var errHardLinkedStateFile = errors.New("hard links to project state files are unsupported")
-
-func openProjectDir(path string) (*os.Root, error) {
-	// Resolve aliases before opening the directory so cooperating callers
-	// continue to use one lock. Keep the resolved path for displacement checks.
-	absolute, err := filepath.Abs(path)
-	if err != nil {
-		return nil, err
-	}
-	resolved, err := filepath.EvalSymlinks(absolute)
-	if err != nil {
-		return nil, err
-	}
-	observed, err := os.Lstat(resolved)
-	if err != nil {
-		return nil, err
-	}
-	return openProjectDirEntry(resolved, observed)
-}
-
-func openProjectDirEntry(resolved string, observed os.FileInfo) (*os.Root, error) {
-	dir, err := os.OpenRoot(resolved)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkProjectDir(dir); err != nil {
-		dir.Close()
-		return nil, err
-	}
-	info, err := dir.Stat(".")
-	if err != nil || !os.SameFile(observed, info) {
-		dir.Close()
-		return nil, errors.New("state directory changed while opening")
-	}
-	return dir, nil
-}
-
-func checkProjectDir(dir *os.Root) error {
-	entry, err := os.Lstat(dir.Name())
-	if err != nil {
-		return fmt.Errorf("state directory changed: %w", err)
-	}
-	info, err := dir.Stat(".")
-	if err != nil {
-		return err
-	}
-	if !entry.IsDir() || !os.SameFile(info, entry) {
-		return errors.New("state directory changed")
-	}
-	return nil
-}
-
-func checkDirectoryEntry(project, dir *os.Root, name string, observed os.FileInfo) error {
-	// Lstat rejects a symlink even when it points to the original directory.
-	entry, err := project.Lstat(name)
-	if err != nil {
-		return err
-	}
-	info, err := dir.Stat(".")
-	if err != nil {
-		return err
-	}
-	if !entry.IsDir() || !os.SameFile(info, entry) || (observed != nil && !os.SameFile(info, observed)) {
-		return fmt.Errorf("directory %q changed", name)
-	}
-	return nil
-}
 
 type snapshotFile struct {
 	info os.FileInfo

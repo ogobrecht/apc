@@ -9,8 +9,8 @@ import (
 	"time"
 )
 
-// LockFilename is the project state lock entry beside the configuration.
-const LockFilename = "apc.lock"
+// LockFilename is the project state lock entry in the APC-managed directory.
+const LockFilename = "state.lock"
 
 const (
 	lockTimeout  = 10 * time.Second
@@ -26,14 +26,19 @@ func WithLock(ctx context.Context, configDir string, fn func(*Locked) error) err
 }
 
 func withLock(ctx context.Context, configDir string, onContention func(), fn func(*Locked) error) error {
-	path := filepath.Join(configDir, LockFilename)
+	path := filepath.Join(configDir, DirectoryName, LockFilename)
 	waitCtx, cancel := context.WithTimeout(ctx, lockTimeout)
 	defer cancel()
 	if err := waitCtx.Err(); err != nil {
 		return lockError(path, err)
 	}
 
-	dir, err := openProjectDir(configDir)
+	project, err := openProjectDir(configDir)
+	if err != nil {
+		return lockError(path, err)
+	}
+	defer project.Close()
+	dir, err := OpenDirectory(project, true)
 	if err != nil {
 		return lockError(path, err)
 	}
@@ -47,7 +52,7 @@ func withLock(ctx context.Context, configDir string, onContention func(), fn fun
 		return lockError(path, err)
 	}
 	defer file.Close() // Closing this handle releases the OS lock on all supported platforms.
-	locked := &Locked{ctx: ctx, dir: dir, lock: file}
+	locked := &Locked{ctx: ctx, project: project, dir: dir, lock: file}
 	if err := locked.waitForLock(waitCtx, onContention); err != nil {
 		return lockError(path, err)
 	}
@@ -93,7 +98,7 @@ func openNamedLockEntry(dir *os.Root, name string, entry os.FileInfo) (*os.File,
 }
 
 func (l *Locked) checkLock() error {
-	if err := checkProjectDir(l.dir); err != nil {
+	if err := CheckDirectory(l.project, l.dir); err != nil {
 		return err
 	}
 	return checkLockFile(l.dir, LockFilename, l.lock, nil)

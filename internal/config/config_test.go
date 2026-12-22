@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/ogobrecht/apc/internal/config"
+	"github.com/ogobrecht/apc/internal/projectstate"
 )
 
 const minimal = "version = 1\n[pod]\nname = 'demo'\n[services.web]\nimage = 'example/web'\n"
@@ -32,8 +33,8 @@ func TestDiscovery(t *testing.T) {
 		if project.Path != canonicalPath(t, path) {
 			t.Fatalf("loaded %q, want %q", project.Path, path)
 		}
-		readFile(t, filepath.Join(filepath.Dir(path), "apc.json"))
-		assertAbsent(t, filepath.Join(dir, "apc.json"))
+		readFile(t, filepath.Join(filepath.Dir(path), ".apc/config.json"))
+		assertAbsent(t, filepath.Join(dir, ".apc/config.json"))
 	})
 
 	t.Run("all candidates before parsing", func(t *testing.T) {
@@ -43,7 +44,7 @@ func TestDiscovery(t *testing.T) {
 		}
 		_, err := config.Load(t.Context(), config.Options{Directory: dir})
 		checkError(t, err, "discover configuration", "exactly one", filepath.Join("one", "apc.toml"), filepath.Join("two", "apc.toml"))
-		assertAbsent(t, filepath.Join(dir, "apc.json"))
+		assertAbsent(t, filepath.Join(dir, ".apc/config.json"))
 	})
 
 	t.Run("no candidate", func(t *testing.T) {
@@ -69,8 +70,8 @@ func TestDiscovery(t *testing.T) {
 		if project.Path != canonicalPath(t, path) || project.Directory != filepath.Dir(project.Path) {
 			t.Fatalf("unexpected project location: %q, %q", project.Path, project.Directory)
 		}
-		readFile(t, filepath.Join(filepath.Dir(path), "apc.json"))
-		assertAbsent(t, filepath.Join(dir, "apc.json"))
+		readFile(t, filepath.Join(filepath.Dir(path), ".apc/config.json"))
+		assertAbsent(t, filepath.Join(dir, ".apc/config.json"))
 	})
 }
 
@@ -102,7 +103,7 @@ san = ["localhost", "ords.localhost", "127.0.0.1", "::1"]
 key_algorithm = "rsa"
 [commands]
 `)
-	export := filepath.Join(dir, "apc.json")
+	export := filepath.Join(dir, ".apc/config.json")
 	writeFile(t, export, "previous export")
 	project, err := config.Load(t.Context(), config.Options{Directory: dir})
 	if err != nil {
@@ -150,7 +151,8 @@ key_algorithm = "rsa"
 		*cert.KeyPath != filepath.Join(project.Directory, "certificates", "leaf-web.key") {
 		t.Error("runtime certificate defaults differ")
 	}
-	assertAbsent(t, filepath.Join(dir, ".apc"))
+	assertAbsent(t, filepath.Join(dir, ".apc", "state.json"))
+	assertAbsent(t, filepath.Join(dir, ".apc", "lock"))
 	assertAbsent(t, filepath.Join(dir, "certificates"))
 	assertAbsent(t, filepath.Join(dir, "downloads"))
 }
@@ -204,7 +206,7 @@ func TestValidationPreservesExport(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
 			writeFile(t, filepath.Join(dir, "apc.toml"), tt.input)
-			export := filepath.Join(dir, "apc.json")
+			export := filepath.Join(dir, ".apc/config.json")
 			writeFile(t, export, "previous export")
 			project, err := config.Load(t.Context(), config.Options{Directory: dir, ReservedCommands: []string{"help"}})
 			checkError(t, err, append(tt.want, "apc.toml")...)
@@ -227,9 +229,11 @@ func TestManagedResourceOverlaps(t *testing.T) {
 		{"config ancestor", "[downloads.demo]\nsource = 'missing'\ntarget = 'archive'\nextract_to = '..'", "extract_to", nil},
 		{"actual selected config", "[downloads.demo]\nsource = 'missing'\ntarget = 'selected.toml'", "selected configuration", nil},
 		{"default config", "[downloads.demo]\nsource = 'missing'\ntarget = 'apc.toml'", "apc.toml", nil},
-		{"export", "[downloads.demo]\nsource = 'missing'\ntarget = 'apc.json'", "apc.json", nil},
-		{"state file", "[downloads.demo]\nsource = 'missing'\ntarget = 'apc.state.json'", "apc.state.json", nil},
-		{"lock file", "[downloads.demo]\nsource = 'missing'\ntarget = 'apc.lock'", "apc.lock", nil},
+		{"export", "[downloads.demo]\nsource = 'missing'\ntarget = '.apc/config.json'", ".apc/config.json", nil},
+		{"state file", "[downloads.demo]\nsource = 'missing'\ntarget = '.apc/state.json'", ".apc/state.json", nil},
+		{"lock file", "[downloads.demo]\nsource = 'missing'\ntarget = '.apc/state.lock'", ".apc/state.lock", nil},
+		{"managed directory", "[downloads.demo]\nsource = 'missing'\ntarget = 'archive'\nextract_to = '.apc'", ".apc", nil},
+		{"arbitrary file in managed directory", "[certificates.web]\nkey_path = '.apc/nested/key'", ".apc", nil},
 		{"download paths", "[downloads.demo]\nsource = 'missing'\ntarget = 'unpacked/archive'\nextract_to = 'unpacked'", "downloads.demo.target", nil},
 		{"leaf default", "[downloads.demo]\nsource = 'missing'\ntarget = 'certificates/leaf-web.crt'\n[certificates.web]", "certificates.web.cert_path", nil},
 		{"leaf key and cert", "[certificates.web]\ncert_path = 'leaf'\nkey_path = 'leaf'", "certificates.web.key_path", nil},
@@ -237,8 +241,8 @@ func TestManagedResourceOverlaps(t *testing.T) {
 		{"hard link", "[downloads.demo]\nsource = 'missing'\ntarget = 'alias'", "selected configuration", func(t *testing.T, dir string) {
 			makeLink(t, os.Link, filepath.Join(dir, "selected.toml"), filepath.Join(dir, "alias"))
 		}},
-		{"symlink ancestor", "[downloads.demo]\nsource = 'missing'\ntarget = 'alias/child'", "apc.state.json", func(t *testing.T, dir string) {
-			makeLink(t, os.Symlink, filepath.Join(dir, "apc.state.json"), filepath.Join(dir, "alias"))
+		{"symlink ancestor", "[downloads.demo]\nsource = 'missing'\ntarget = 'alias/child'", ".apc/state.json", func(t *testing.T, dir string) {
+			makeLink(t, os.Symlink, filepath.Join(dir, ".apc/state.json"), filepath.Join(dir, "alias"))
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -249,9 +253,53 @@ func TestManagedResourceOverlaps(t *testing.T) {
 			}
 			_, err := config.Load(t.Context(), config.Options{Directory: dir, Path: "selected.toml"})
 			checkError(t, err, "path overlaps", tt.want)
-			assertAbsent(t, filepath.Join(dir, "apc.json"))
+			assertAbsent(t, filepath.Join(dir, ".apc/config.json"))
 		})
 	}
+}
+
+func TestManagedResourceCaseAliases(t *testing.T) {
+	for _, tt := range []struct {
+		name          string
+		managedExists bool
+	}{
+		{"existing directory", true},
+		{"first load", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			probe := filepath.Join(dir, "probe")
+			writeFile(t, filepath.Join(probe, ".APC", "marker"), "")
+			projectDir := filepath.Join(dir, "project")
+			if tt.managedExists {
+				writeFile(t, filepath.Join(projectDir, ".apc", "marker"), "")
+			}
+			writeFile(t, filepath.Join(projectDir, "apc.toml"), minimal+
+				"[downloads.demo]\nsource = 'missing'\ntarget = '.APC/new/archive'\n")
+			_, err := config.Load(t.Context(), config.Options{Directory: projectDir})
+			if hasCaseAlias(t, probe) {
+				checkError(t, err, "path overlaps")
+				assertAbsent(t, filepath.Join(projectDir, ".apc/config.json"))
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestManagedResourceRejectsAliasedProjectAncestor(t *testing.T) {
+	dir := t.TempDir()
+	projectDir := filepath.Join(dir, "project")
+	writeFile(t, filepath.Join(projectDir, "apc.toml"), minimal+
+		"[downloads.demo]\nsource = 'missing'\ntarget = 'archive'\nextract_to = '../PROJECT'\n")
+	if _, err := os.Stat(filepath.Join(dir, "PROJECT")); errors.Is(err, os.ErrNotExist) {
+		t.Skip("requires a case-insensitive filesystem")
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	_, err := config.Load(t.Context(), config.Options{Directory: projectDir})
+	checkError(t, err, "path overlaps")
+	assertAbsent(t, filepath.Join(projectDir, ".apc/config.json"))
 }
 
 func TestValidationDefersDestinationAvailability(t *testing.T) {
@@ -272,18 +320,18 @@ func TestExportRejectsSourceAliases(t *testing.T) {
 		name, source string
 		link         func(string, string) error
 	}{
-		{"direct", "apc.json", nil},
 		{"hard link", "selected.toml", os.Link},
 		{"symlink", "selected.toml", os.Symlink},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
 			source := filepath.Join(dir, tt.source)
-			export := filepath.Join(dir, "apc.json")
+			export := filepath.Join(dir, ".apc/config.json")
 			writeFile(t, source, minimal)
-			if tt.link != nil {
-				makeLink(t, tt.link, source, export)
+			if err := os.Mkdir(filepath.Dir(export), 0o700); err != nil {
+				t.Fatal(err)
 			}
+			makeLink(t, tt.link, source, export)
 			_, err := config.Load(t.Context(), config.Options{Directory: dir, Path: tt.source})
 			checkError(t, err, "publish", "aliases the selected configuration")
 			if readFile(t, source) != minimal || readFile(t, export) != minimal {
@@ -293,9 +341,83 @@ func TestExportRejectsSourceAliases(t *testing.T) {
 	}
 }
 
+func TestLoadRejectsSymlinkAtAPCDirectory(t *testing.T) {
+	dir, target := t.TempDir(), t.TempDir()
+	writeFile(t, filepath.Join(dir, "apc.toml"), minimal)
+	previous := filepath.Join(target, "config.json")
+	writeFile(t, previous, "previous export")
+	makeLink(t, os.Symlink, target, filepath.Join(dir, ".apc"))
+
+	_, err := config.Load(t.Context(), config.Options{Directory: dir})
+	checkError(t, err, "publish", "expected directory entry")
+	if got := readFile(t, previous); got != "previous export" {
+		t.Fatalf("export through symlink changed: %q", got)
+	}
+}
+
+func TestDiscoverySkipsAPCDirectory(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "apc.toml"), minimal)
+	writeFile(t, filepath.Join(dir, ".apc", "apc.toml"), "invalid TOML")
+	if _, err := config.Load(t.Context(), config.Options{Directory: dir}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLoadAndPublishLeaveLegacyOutputsInPlace(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "apc.toml"), minimal)
+	legacy := map[string]string{
+		"apc.json":       "old export",
+		"apc.lock":       "old lock",
+		"apc.state.json": "old snapshot",
+	}
+	for name, contents := range legacy {
+		writeFile(t, filepath.Join(dir, name), contents)
+	}
+	if _, err := config.Load(t.Context(), config.Options{Directory: dir}); err != nil {
+		t.Fatal(err)
+	}
+	readFile(t, filepath.Join(dir, ".apc/config.json"))
+	if _, err := projectstate.Read(dir); !errors.Is(err, projectstate.ErrMissing) {
+		t.Fatalf("read state before first publication = %v, want missing state", err)
+	}
+	if err := projectstate.WithLock(t.Context(), dir, func(locked *projectstate.Locked) error {
+		return locked.Publish(projectstate.Records{})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	readFile(t, filepath.Join(dir, ".apc/state.json"))
+	for name, want := range legacy {
+		if got := readFile(t, filepath.Join(dir, name)); got != want {
+			t.Errorf("legacy %s changed to %q", name, got)
+		}
+	}
+}
+
+func TestDiscoveryUsesFilesystemIdentityForAPCDirectory(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, ".APC", "apc.toml"), minimal)
+	if hasCaseAlias(t, dir) {
+		writeFile(t, filepath.Join(dir, "apc.toml"), minimal)
+	}
+	if _, err := config.Load(t.Context(), config.Options{Directory: dir}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func hasCaseAlias(t *testing.T, dir string) bool {
+	t.Helper()
+	_, err := os.Stat(filepath.Join(dir, ".apc"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	return err == nil
+}
+
 func TestConcurrentLoadsPublishCompleteSnapshots(t *testing.T) {
 	dir := t.TempDir()
-	export := filepath.Join(dir, "apc.json")
+	export := filepath.Join(dir, ".apc/config.json")
 	options := []config.Options{
 		{Directory: dir, Path: "one.toml"},
 		{Directory: dir, Path: "two.toml"},
@@ -363,7 +485,7 @@ func TestCanceledLoad(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected cancellation, got %v", err)
 	}
-	assertAbsent(t, filepath.Join(dir, "apc.json"))
+	assertAbsent(t, filepath.Join(dir, ".apc/config.json"))
 }
 
 func checkError(t *testing.T, err error, want ...string) {

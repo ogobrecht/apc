@@ -74,8 +74,11 @@ func TestDashboardResources(t *testing.T) {
 	if snapshot.PodErr == nil || snapshot.Views[PortsView].Err == nil || snapshot.Views[DownloadsView].Err != nil {
 		t.Fatalf("unexpected observation errors: %+v", snapshot)
 	}
-	if _, err := os.Lstat(filepath.Join(dir, ".apc")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Lstat(filepath.Join(dir, ".apc", "state.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("dashboard created project state: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, ".apc", "lock")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("dashboard created the project state lock: %v", err)
 	}
 }
 

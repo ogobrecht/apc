@@ -59,7 +59,7 @@ func TestDashboardObservations(t *testing.T) {
 	if got.PodErr != nil || got.PodStatus != "missing" || backend.containerCalls != 0 {
 		t.Fatalf("absent pod = %+v; container lookups = %d", got, backend.containerCalls)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "apc.state.json")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(dir, ".apc/state.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("dashboard created project state: %v", err)
 	}
 

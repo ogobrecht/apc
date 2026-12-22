@@ -160,7 +160,7 @@ func (f mountProbeFixture) checkConfig(t *testing.T) []string {
 		}
 		t.Logf("%q resolves to %q", mount.relative, volumes[i])
 	}
-	data, err := os.ReadFile(filepath.Join(f.projectDir, "apc.json"))
+	data, err := os.ReadFile(filepath.Join(f.projectDir, ".apc/config.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

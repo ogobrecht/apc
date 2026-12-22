@@ -15,10 +15,12 @@ import (
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
+
+	"github.com/ogobrecht/apc/internal/projectstate"
 )
 
 const configName = "apc.toml"
-const exportName = "apc.json"
+const exportName = "config.json"
 
 // Options selects a project and supplies the CLI's reserved command names.
 type Options struct {
@@ -81,7 +83,7 @@ type Command struct {
 	Client  *string  `toml:"client"`
 }
 
-// Load reads one TOML snapshot and returns the validated project after publishing apc.json.
+// Load reads one TOML snapshot and returns the validated project after publishing .apc/config.json.
 func Load(ctx context.Context, options Options) (*Project, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -109,16 +111,53 @@ func Load(ctx context.Context, options Options) (*Project, error) {
 		return nil, fmt.Errorf("validate configuration %q: %w", path, err)
 	}
 
-	export := filepath.Join(project.Directory, exportName)
+	export := filepath.Join(project.Directory, projectstate.DirectoryName, exportName)
+	publishError := func(err error) error {
+		return fmt.Errorf("publish %q for configuration %q: %w", export, path, err)
+	}
+	root, err := os.OpenRoot(project.Directory)
+	if err != nil {
+		return nil, publishError(err)
+	}
+	defer root.Close()
+	dir, err := projectstate.OpenDirectory(root, false)
 	// Report a source alias before checking overlaps between managed paths.
-	if err := checkExportAlias(export, source); err != nil {
-		return nil, fmt.Errorf("publish %q for configuration %q: %w", export, path, err)
+	switch {
+	case err == nil:
+		defer dir.Close()
+		if err := checkExportAlias(dir, source); err != nil {
+			return nil, publishError(err)
+		}
+	case !errors.Is(err, projectstate.ErrMissing):
+		return nil, publishError(err)
 	}
 	if err := project.validate(options.ReservedCommands); err != nil {
 		return nil, fmt.Errorf("validate configuration %q: %w", path, err)
 	}
-	if err := publishJSON(ctx, export, raw, source, os.Rename); err != nil {
-		return nil, fmt.Errorf("publish %q for configuration %q: %w", export, path, err)
+	resources, err := project.resolveResources()
+	if err == nil {
+		err = checkOverlaps(resources, filepath.Dir(export))
+	}
+	if err != nil {
+		return nil, fmt.Errorf("validate configuration %q: %w", path, err)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, publishError(err)
+	}
+	if dir == nil {
+		dir, err = projectstate.OpenDirectory(root, true)
+		if err != nil {
+			return nil, publishError(err)
+		}
+		defer dir.Close()
+		// Now that the directory exists, check for aliases whose filesystem
+		// identity could not be established during the preflight.
+		if err := checkOverlaps(resources, filepath.Dir(export)); err != nil {
+			return nil, fmt.Errorf("validate configuration %q: %w", path, err)
+		}
+	}
+	if err := publishJSON(ctx, root, dir, raw, source, (*os.Root).Rename); err != nil {
+		return nil, publishError(err)
 	}
 	return project, nil
 }
@@ -148,7 +187,22 @@ func discoverConfig(base string) (string, error) {
 		switch {
 		case entry.Name() == configName && entry.Type().IsRegular():
 			candidates = append(candidates, filepath.Join(base, configName))
-		case entry.IsDir():
+		case entry.IsDir() && entry.Name() != projectstate.DirectoryName:
+			if strings.EqualFold(entry.Name(), projectstate.DirectoryName) {
+				reserved, err := os.Lstat(filepath.Join(base, projectstate.DirectoryName))
+				if err != nil && !errors.Is(err, os.ErrNotExist) {
+					return "", err
+				}
+				if err == nil {
+					info, err := entry.Info()
+					if err != nil {
+						return "", err
+					}
+					if os.SameFile(reserved, info) {
+						continue
+					}
+				}
+			}
 			path := filepath.Join(base, entry.Name(), configName)
 			info, err := os.Lstat(path)
 			switch {

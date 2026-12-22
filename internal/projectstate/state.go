@@ -12,8 +12,8 @@ import (
 	"path/filepath"
 )
 
-// StateFilename is the workflow snapshot entry beside the configuration.
-const StateFilename = "apc.state.json"
+// StateFilename is the workflow snapshot entry in the APC-managed directory.
+const StateFilename = "state.json"
 
 // ErrMissing indicates that no project snapshot has been published.
 var ErrMissing = errors.New("project state is missing")
@@ -38,9 +38,19 @@ func Read(configDir string) (Snapshot, error) {
 }
 
 func readProject(configDir string, load func(*os.Root) (Snapshot, *snapshotFile, error)) (Snapshot, *snapshotFile, error) {
-	path := filepath.Join(configDir, StateFilename)
-	dir, err := openProjectDir(configDir)
+	path := filepath.Join(configDir, DirectoryName, StateFilename)
+	project, err := openProjectDir(configDir)
 	if err != nil {
+		return Snapshot{}, nil, stateError(path, err)
+	}
+	defer project.Close()
+	dir, err := OpenDirectory(project, false)
+	if err != nil {
+		if errors.Is(err, ErrMissing) {
+			if dirErr := checkProjectDir(project); dirErr != nil {
+				return Snapshot{}, nil, stateError(path, dirErr)
+			}
+		}
 		return Snapshot{}, nil, stateError(path, err)
 	}
 	defer dir.Close()
@@ -48,7 +58,7 @@ func readProject(configDir string, load func(*os.Root) (Snapshot, *snapshotFile,
 	if err != nil && !errors.Is(err, ErrMissing) {
 		return Snapshot{}, nil, err
 	}
-	if dirErr := checkProjectDir(dir); dirErr != nil {
+	if dirErr := CheckDirectory(project, dir); dirErr != nil {
 		return Snapshot{}, nil, stateError(path, dirErr)
 	}
 	return snapshot, file, err
@@ -62,6 +72,7 @@ func stateError(path string, err error) error {
 // Use it serially and only within that callback.
 type Locked struct {
 	ctx              context.Context
+	project          *os.Root
 	dir              *os.Root
 	lock             *os.File
 	snapshotID       string

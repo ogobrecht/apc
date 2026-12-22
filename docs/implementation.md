@@ -2,7 +2,7 @@
 
 ## Architecture and technology
 
-- Go, Cobra, TOML specifically via `github.com/pelletier/go-toml/v2`, standard-library `encoding/json` for JSON serialization, Bubble Tea/Bubbles/Lipgloss for the TUI, and standard-library certificate primitives. Export the data parsed by `go-toml/v2` as-is, as specified in [configuration](configuration.md#apcjson).
+- Go, Cobra, TOML specifically via `github.com/pelletier/go-toml/v2`, standard-library `encoding/json` for JSON serialization, Bubble Tea/Bubbles/Lipgloss for the TUI, and standard-library certificate primitives. Export the data parsed by `go-toml/v2` as-is, as specified in [configuration](configuration.md#configuration-json-export).
 - Prefer standard-library capabilities before adding a dependency; choose maintained, permissively licensed dependencies.
 - Keep `cmd/apc/` to the entry point.
 - Keep platform-specific paths, permissions, process handling, and certificate trust-store behavior behind small, testable abstractions. Linux, macOS, and Windows support is required for the first release, including default Podman machines on macOS and Windows. Support rootless Podman on Linux; rootful Podman is outside the initial support guarantee. Use the selected local connection without silently switching modes; arbitrary remote connections are outside the initial support scope. Bind mounts must work for documented, machine-accessible host paths on all three platforms.
@@ -13,7 +13,7 @@
 | --- | --- |
 | `internal/cli` | Thin Cobra adapter over `service`. Register built-in and custom commands, handle arguments and flags, and render results. Handle help fallback and supply the reserved command names for configuration validation. |
 | `internal/tui` | Thin Bubble Tea adapter over `service` for the dashboard. |
-| `internal/config` | Keep discovery, parsing, validation, and export behind one loading entry point and keep configuration types here. The loader owns the original parsed TOML and returns validated runtime configuration only after publishing `apc.json`. |
+| `internal/config` | Keep discovery, parsing, validation, and export behind one loading entry point and keep configuration types here. The loader owns the original parsed TOML and returns validated runtime configuration only after publishing `.apc/config.json`. |
 | `internal/service` | Coordinate lifecycle operations, resource selection and drift checks, dashboard queries, and custom command execution. Keep operation results here and start custom command orchestration in `commands.go`. |
 | `internal/podman` | Own all Podman CLI interaction and Podman inspection types. |
 | `internal/projectstate` | Own local snapshot identity, state validation, atomic publication, and cancellable locking. See [project state](#project-state). |
@@ -40,12 +40,12 @@ Download-backed bind and a request over the shared pod loopback.
 
 ## Project state
 
-- Store local certificate and download records in `apc.state.json` beside the resolved configuration. Hold the config directory's `apc.lock` across certificate generation and download or extraction publication. Ignore both files in version control. Help, validation, and Podman inspection leave these files alone.
+- Store local certificate and download records in `.apc/state.json` under the resolved config directory. Hold `.apc/state.lock` across certificate generation and download or extraction publication. The dot in `state.lock` keeps the file name distinct from every valid pod directory when the config directory is the account home. Help, validation, and Podman inspection can publish the config export without creating or changing the snapshot or lock.
 - Read without initializing state. Distinguish an absent snapshot from an unreadable or corrupt one. Preserve malformed and unsupported snapshots and identify the file and error. The internal version 1 snapshot contains `version`, a local `snapshot_id`, and optional `ownership` and `recovery` objects. The snapshot ID detects changes to the local state history during a locked operation. It is independent of Podman selection and lifecycle coordination.
-- Use an OS lock with a ten-second acquisition limit or the caller's earlier deadline. Alternate paths to the same config directory share the lock. Keep the lock file in place. The OS releases it when the holding handle closes. Obey cancellation and check that the config directory and lock entry still refer to the open handles during acquisition and use. Reject nonregular, symbolic-linked, or hard-linked state files.
+- Use an OS lock with a ten-second acquisition limit or the caller's earlier deadline. Alternate paths to the same config directory share the lock. Keep the lock file in place. The OS releases it when the holding handle closes. Obey cancellation and check that the config directory, its `.apc/` directory, and the lock entry still refer to the open handles during acquisition and use. Require an actual directory entry for `.apc/`. Reject nonregular, symbolic-linked, or hard-linked state files.
 - Under the lock, validate the latest snapshot. Validate unique, Unicode field names and workflow keys and the complete JSON document before publication. Stage, sync, and close complete snapshots and atomically publish them by same-directory rename. Compare destination file identity, metadata, and bytes with the snapshot observed at the last read or publication, or verify absence before first publication. Repeat directory and lock checks before mutation. Readers can use the last complete snapshot during publication.
 - Workflows may publish an intermediate recovery record and later publish completion under the same lock. Preserve the last successful publication after a failed or interrupted write. Temporary files alone do not establish publication.
-- Legacy pre-release `.apc/` directories beside project configs are left for manual cleanup. The current state layout starts fresh.
+- The pre-release layout change has no migration. APC ignores the old top-level files. If a state operation encounters an incompatible snapshot at `.apc/state.json`, it reports the path and preserves the file.
 
 ## Pod and container names
 
@@ -208,7 +208,7 @@ A rootless Linux smoke test with Podman 6.2.1 pulled a local OCI image and extra
   an RSA-3072 leaf signed by the same project CA and write the private key
   as unencrypted PKCS#8 PEM.
 - Store project-managed CA material in the `certificates/` directory under the config directory, ignored by git. Name the root certificate `certificates/root-ca.crt` and its private key `certificates/root-ca.key`. The CA is for local development only, never production.
-- A certificate definition may set `cert_path` and `key_path` to choose the leaf certificate and private-key output paths. Resolve relative paths against the config directory. When omitted, use `certificates/leaf-<service>.crt` and `certificates/leaf-<service>.key` under the config directory. Path resolution and defaults apply at runtime; `apc.json` preserves only the configured values as written.
+- A certificate definition may set `cert_path` and `key_path` to choose the leaf certificate and private-key output paths. Resolve relative paths against the config directory. When omitted, use `certificates/leaf-<service>.crt` and `certificates/leaf-<service>.key` under the config directory. Path resolution and defaults apply at runtime; `.apc/config.json` preserves only the configured values as written.
 - Use restrictive key permissions (for example `0600`); never log or commit private keys, and never copy keys into container images.
 - On macOS and Linux, `apc certs` and startup certificate preparation validate the existing project CA certificate and key as a pair. If the valid pair's key grants group or other permissions, set its mode to `0600` in place, report the change, and continue maintaining configured Service certificates with the same CA. If the mode change fails, report the key path and how to set its mode before retrying.
 - Regenerate leaf certificates if desired SANs or the selected leaf key
@@ -278,7 +278,7 @@ from Current User Trusted Root Certification Authorities. Keep
 
 ### Certificate publication and retry
 
-APC records leaf paths in `apc.state.json` for reporting, including when it
+APC records leaf paths in `.apc/state.json` for reporting, including when it
 reuses a valid pair whose paths have never been recorded. It checks
 path spelling and rejects symlinks, non-regular files, and hard-linked outputs.
 Use the actual directory paths for custom outputs. Private keys use mode
@@ -312,7 +312,7 @@ and APC reports when a running Service may need a reload or restart.
    `certificates/root-ca.crt` and `certificates/root-ca.key` from the directory
    containing the selected config. Treat any old key as private.
 3. For an interrupted publication, first restore the files needed to resume
-   it. If abandoning the publication, back up `apc.state.json`, move aside the
+   it. If abandoning the publication, back up `.apc/state.json`, move aside the
    stages listed in `recovery.certificates.files`, and handle partial outputs.
    Each stage name is relative to the parent directory of its recorded path.
    Remove the pending certificate record only after handling those files.
@@ -412,7 +412,7 @@ the attached CLI can exit while the Client remains running.
   loading and errors and marks its last successful observation as stale during
   refresh or after failure. Successful observations in other views still update.
   Pressing `r` during Service inspection also refreshes the selected inspection.
-- The project is loaded on entry, including the usual `apc.json` export.
+- The project is loaded on entry, including the usual `.apc/config.json` export.
   Refresh rechecks Podman and local output entries. Reopen the dashboard to
   load TOML changes.
 
@@ -470,7 +470,7 @@ and [Lip Gloss release notes](https://github.com/charmbracelet/lipgloss/releases
 - Exercise the download module with temporary project directories and local archive fixtures. Cover extracting an existing archive, reusing an existing destination when its archive is missing, refreshing pre-existing outputs, and recreating a missing destination. Simulate interruptions before and after archive and extraction publication, and verify that recovery preserves unexpected content and refuses paths that can no longer be verified.
 - Mark integration tests and skip when Podman is unavailable. Use small fixtures. Add tests for every behavior change; for bug fixes, first add a failing regression test.
 - README updates are required for user-visible command, flag, schema, or behavior changes. Add docs/examples for nontrivial workflows, especially OIDC and localhost. Document every config field and corresponding JSON representation.
-- Project templates and examples must ignore `apc.lock`, `apc.state.json`, `apc.json`, and project CA private keys. Never commit private keys in examples.
+- Project templates and examples must ignore `.apc/` and project CA private keys. Never commit private keys in examples.
 
 ## Open decisions
 

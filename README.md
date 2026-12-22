@@ -11,7 +11,7 @@ go run ./cmd/apc
 
 `--version` prints the APC version without reading project configuration or
 state. Bare `apc` and `apc --help` list built-in commands and show configured
-custom commands after loading the project and publishing `apc.json`. Use
+custom commands after loading the project and publishing `.apc/config.json`. Use
 `apc --config path/to/project.toml --help` to select a project explicitly.
 If loading or publication fails, APC still prints built-in help and explains
 the problem on stderr. Help and version work without Podman.
@@ -30,7 +30,8 @@ allocate a TTY when stdin and stdout are both terminals. See the
 [host custom command demo](docs/experiments/host-custom-command.md).
 
 Run `apc validate` from a project directory to check its `apc.toml` and
-publish `apc.json` beside it. APC also searches immediate subdirectories.
+publish `.apc/config.json` under the config directory. APC also searches immediate
+subdirectories.
 Use `apc validate --config path/to/project.toml` to select a file explicitly.
 Validation requires neither Podman nor project state. The generated JSON
 mirrors the TOML, including environment values and relative paths. See the
@@ -163,10 +164,16 @@ and active Clients, while preserving named volumes. Restart reports active,
 leftover, or unresolved Clients and stops before mutation. While either
 command runs, avoid changing the pod or its members directly with Podman.
 
-The shared lifecycle lock is `~/.apc/<pod.name>/pod.lock`. Certificate and
-download recovery uses `apc.lock` and `apc.state.json` beside the selected
-TOML file. Ignore the config-local files in git. See [lifecycle
-coordination](docs/implementation.md#lifecycle-coordination) for cleanup.
+The shared lifecycle lock is `~/.apc/<pod.name>/pod.lock`. For cleanup of
+that lock, see [lifecycle coordination](docs/implementation.md#lifecycle-coordination).
+
+Certificate and download recovery uses `.apc/state.lock` and `.apc/state.json`
+under the config directory. Ignore the project's `.apc/` directory in git.
+When upgrading from a pre-release build that stored project files beside
+`apc.toml`, APC starts with fresh project state and leaves the top-level
+`apc.json`, `apc.lock`, and `apc.state.json` files in place. If an earlier
+operation was interrupted, consult the existing recovery records before
+removing those files.
 
 Run `apc inspect` to print an indented JSON array of the project's Service
 containers, or pass names with `apc inspect web db` to inspect a selection.

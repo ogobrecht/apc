@@ -6,9 +6,9 @@
 
 - Search only the current working directory and its immediate (top-level) subdirectories for `apc.toml`.
 - If more than one candidate is found, fail with all found paths before loading any candidate and ask the user to keep exactly one.
-- Automatic discovery skips symlinks and stops at immediate subdirectories.
+- Automatic discovery skips symlinks and the reserved `.apc/` directory, and stops at immediate subdirectories.
 - Root persistent `--config <path>` selects a specific file and overrides discovery. If the explicit path contains a symlink, resolve it to the actual file.
-- Use the resolved file's directory for `apc.json`, custom command execution, project-managed folders, and config-relative paths.
+- Use the resolved file's directory for `.apc/config.json`, custom command execution, project-managed folders, and config-relative paths.
 
 ## Schema version 1
 
@@ -187,7 +187,7 @@ key private and out of version control. Restart the Service with
 - Combine the port mappings from all configured services and clients and publish the combined list on the pod during pod creation.
 - Interpret volume sources starting with `/`, `.` or `..` as host paths and all other sources as named volumes. Resolve relative host paths against the config directory and validate mount syntax during config validation. Before creating or running an affected container, check that its host bind-mount sources exist and fail clearly if they do not. `validate`, `certs`, `certs-install-root`, and `pull` do not require those sources to exist. Preserve named-volume names. For example, `./apex:/opt/oracle/apex` binds the local `apex` directory, while `oracle-free-data:/opt/oracle/oradata` uses a named volume.
 - Check download targets and extraction destinations during the [download workflow](implementation.md#downloads-and-pull). Check for missing certificate outputs when [generating certificates](implementation.md#certificates).
-- Reject overlapping download targets, extraction destinations, certificate outputs, `apc.lock`, `apc.state.json`, `apc.toml`, `apc.json`, and the actual selected configuration file when it has a different name. This includes an extraction destination containing the config directory or another managed output. Compare resolved paths and account for aliases before writing or deleting.
+- Reject overlapping download targets, extraction destinations, certificate outputs, the reserved `.apc/` directory and its files, `apc.toml`, and the actual selected configuration file when it has a different name. This includes an extraction destination containing the config directory or another managed output. Compare resolved paths and account for aliases before writing or deleting.
 - Do not silently ignore invalid config or mutate the selected configuration file unless a command is explicitly designed to do so.
 - Document fields, defaults, validation, and JSON representation. Keep the schema versioned.
 
@@ -198,9 +198,9 @@ key private and out of version control. Restart the Service with
 - A custom command targeting a client creates a new container in the verified project pod for that invocation. Use the first available name in the sequence `<pod-name>-<client-name>`, `<pod-name>-<client-name>-2`, `<pod-name>-<client-name>-3`, and so on. APC attempts to remove the container created for the invocation when it ends, including failure or cancellation. See [Client invocation](implementation.md#client-invocation) for launch and cleanup behavior.
 - `apc pull` fetches images for both services and clients.
 
-## `apc.json`
+## Configuration JSON export
 
-Read the selected configuration once for each load. Validate and export from the same snapshot. Publishing `apc.json` in the config directory is the final step before the loader returns validated runtime configuration. Help uses the same loader to discover custom commands.
+Read the selected configuration once for each load. Validate and export from the same snapshot. Publishing `.apc/config.json` under the config directory is the final step before the loader returns validated runtime configuration. Help uses the same loader to discover custom commands.
 
 - For the first version, export the parsed TOML data as-is to JSON. Decode TOML with `github.com/pelletier/go-toml/v2` and serialize the resulting data with Go's standard-library `encoding/json`; `go-toml/v2` does not provide a JSON encoder.
 - Preserve the TOML field names, values, and structure, including `version = 1` as JSON `"version": 1`. Do not introduce a separate export version or metadata wrapper.
@@ -209,13 +209,14 @@ Read the selected configuration once for each load. Validate and export from the
 - Export environment values unchanged, without redaction or content-specific handling. Use ordinary generated-file permissions subject to the platform's normal file-creation rules; no special secret-specific permission policy is required. APC is for local development and easy prototyping, not production use.
 - Reject the load before writing if the export destination refers to the same file as the selected source, including through a file alias.
 - Write to a temporary file and publish it atomically. Preserve an existing export if validation or publication fails. When loads publish concurrently, the last successful publication determines the complete JSON document on disk.
-- Treat it as generated output: ignore it in git and never edit by hand.
+- When the managed directory has yet to be created, APC checks its filesystem identity after creating it and before publishing the export. A rejected path overlap at this stage can leave an empty `.apc/` directory.
+- Ignore the entire APC-managed `.apc/` directory in git. Edit the TOML to change configuration.
 - The initial export mirrors the TOML configuration schema. Refine the export format later based on practical use rather than defining a separate normalized schema now.
-- Developers may explicitly configure a volume mount for `apc.json` or its containing directory if containers need it. APC does not automatically mount the export.
+- Developers may explicitly configure a volume mount for `.apc/config.json` or its containing directory if containers need it. APC does not automatically mount the export.
 - Unit tests cover structure and atomic-write behavior.
 
 ## Help and configuration errors
 
-- When loading succeeds, help includes configured custom commands after `apc.json` is published.
+- When loading succeeds, help includes configured custom commands after `.apc/config.json` is published.
 - If discovery, reading, parsing, validation, or JSON export fails, help still shows all built-in commands and exits successfully. Report the error on stderr and explain that custom commands cannot be listed. Commands requiring configuration fail without running on the same errors.
 - Version output bypasses configuration loading and local state.

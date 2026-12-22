@@ -55,10 +55,7 @@ func (p *Project) validate(reserved []string) error {
 	if err := p.validateContainers("clients", p.Clients, hostPorts); err != nil {
 		return err
 	}
-	if err := p.validateCommands(reserved); err != nil {
-		return err
-	}
-	return p.validateResources()
+	return p.validateCommands(reserved)
 }
 
 func (p *Project) validateContainers(section string, containers map[string]Container, hostPorts map[int]string) error {

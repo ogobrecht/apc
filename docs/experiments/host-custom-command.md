@@ -25,10 +25,10 @@ TOML
     status=0
     ../apc --config ../project/apc.toml report 'two words' || status=$?
     printf 'exit status=%s\n' "$status"
-    test "$status" -eq 37 && test -f ../project/apc.json
+    test "$status" -eq 37 && test -f ../project/.apc/config.json
 )
 ```
 
 On Linux, the first line showed the temporary project's directory and
 `argument=<two words>`. The second line printed `exit status=37`. APC
-published `apc.json` beside `apc.toml`. The demo requires no running pod.
+published `.apc/config.json` under the config directory. The demo requires no running pod.
