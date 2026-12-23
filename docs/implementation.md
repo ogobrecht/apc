@@ -2,7 +2,7 @@
 
 ## Architecture and technology
 
-- Go, Cobra, TOML specifically via `github.com/pelletier/go-toml/v2`, standard-library `encoding/json` for JSON serialization, Bubble Tea/Bubbles/Lipgloss for the TUI, and standard-library certificate primitives. Export the data parsed by `go-toml/v2` as-is, as specified in [configuration](configuration.md#configuration-json-export).
+- Go, Cobra, TOML specifically via `github.com/pelletier/go-toml/v2`, standard-library `encoding/json` for JSON serialization, Bubble Tea/Bubbles/Lipgloss for the TUI, and standard-library certificate primitives. Export the data parsed by `go-toml/v2` and the derived environment values as specified in [configuration](configuration.md#configuration-json-export).
 - Prefer standard-library capabilities before adding a dependency; choose maintained, permissively licensed dependencies.
 - Keep `cmd/apc/` to the entry point.
 - Keep platform-specific paths, permissions, process handling, and certificate trust-store behavior behind small, testable abstractions. Linux, macOS, and Windows support is required for the first release, including default Podman machines on macOS and Windows. Support rootless Podman on Linux; rootful Podman is outside the initial support guarantee. Use the selected local connection without silently switching modes; arbitrary remote connections are outside the initial support scope. Bind mounts must work for documented, machine-accessible host paths on all three platforms.

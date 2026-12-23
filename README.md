@@ -34,8 +34,10 @@ publish `.apc/config.json` under the config directory. APC also searches immedia
 subdirectories.
 Use `apc validate --config path/to/project.toml` to select a file explicitly.
 Validation requires neither Podman nor project state. The generated JSON
-mirrors the TOML, including environment values and relative paths. See the
-[configuration reference](docs/configuration.md) for the v1 schema.
+preserves the TOML and adds a top-level `env` object with resolved environment
+values for each service and client. Use `{{env.db.ORACLE_PWD}}` in TOML string
+values to reuse the value assigned by the `db` service. See the
+[configuration reference](docs/configuration.md#environment-references).
 
 Run `apc pull` to fetch all Service and Client images and process all
 configured Downloads. Use `apc pull --config path/to/project.toml` to select
