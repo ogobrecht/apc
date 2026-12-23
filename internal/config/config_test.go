@@ -14,6 +14,7 @@ import (
 
 	"github.com/ogobrecht/apc/internal/config"
 	"github.com/ogobrecht/apc/internal/projectstate"
+	"github.com/pelletier/go-toml/v2"
 )
 
 const minimal = "version = 1\n[pod]\nname = 'demo'\n[services.web]\nimage = 'example/web'\n"
@@ -87,7 +88,7 @@ func TestWorkingDirectorySubstitution(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "project", "apc.toml")
-	writeFile(t, path, minimal+`volumes = ["{{cwd}}:/workdir", "./data:/data"]
+	input := minimal + `volumes = ["{{cwd}}:/workdir", "./data:/data"]
 [clients.sqlcl]
 image = "example/sqlcl"
 volumes = ['{{cwd}}:/workdir']
@@ -98,7 +99,8 @@ environment = ["PATHS={{cwd}},{{cwd}}"]
 source = "{{cwd}}/input.zip"
 target = "output.zip"
 extract_to = "{{cwd}}/extracted"
-`)
+`
+	writeFile(t, path, input)
 
 	project, err := config.Load(t.Context(), config.Options{Path: "../project/apc.toml"})
 	if err != nil {
@@ -120,9 +122,29 @@ extract_to = "{{cwd}}/extracted"
 	if archive.Source != filepath.Join(cwd, "input.zip") || archive.ExtractTo == nil || *archive.ExtractTo != filepath.Join(cwd, "extracted") {
 		t.Errorf("unexpected archive paths: %+v", archive)
 	}
-	export := readFile(t, filepath.Join(project.Directory, ".apc/config.json"))
-	if !strings.Contains(string(export), `"{{cwd}}:/workdir"`) || !strings.Contains(string(export), `"PATHS={{cwd}},{{cwd}}"`) {
-		t.Errorf("export should preserve placeholders in TOML fields: %s", export)
+	var exported map[string]any
+	if err := json.Unmarshal([]byte(readFile(t, filepath.Join(project.Directory, ".apc/config.json"))), &exported); err != nil {
+		t.Fatal(err)
+	}
+	wantEnv := map[string]any{"web": map[string]any{}, "sqlcl": map[string]any{"PATHS": cwd + "," + cwd}}
+	if !reflect.DeepEqual(exported["env"], wantEnv) {
+		t.Errorf("exported env = %#v, want %#v", exported["env"], wantEnv)
+	}
+	delete(exported, "env")
+	var parsed map[string]any
+	if err := toml.Unmarshal([]byte(input), &parsed); err != nil {
+		t.Fatal(err)
+	}
+	wantJSON, err := json.Marshal(parsed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want map[string]any
+	if err := json.Unmarshal(wantJSON, &want); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(exported, want) {
+		t.Errorf("exported TOML fields = %#v, want %#v", exported, want)
 	}
 }
 
@@ -163,9 +185,6 @@ command = ["echo", "{{cwd}}:{{env.web.CWD}}:{{env.web.FORWARD}}:{{env.web.EMPTY}
 		"ords":  {"PASS": "prod:x=y"},
 		"empty": {},
 		"sqlcl": {"PASS": "prod:x=y"},
-	}
-	if !reflect.DeepEqual(project.Env, wantEnv) {
-		t.Errorf("runtime env = %#v, want %#v", project.Env, wantEnv)
 	}
 	wantServiceEntries := []string{"FORWARD=prod:x=y", "EMPTY=", "MODE=dev", " MODE=prod", "MODE", "APP.MODE=x=y", "CWD=" + cwd}
 	if got := project.Services["web"].Environment; !reflect.DeepEqual(got, wantServiceEntries) {

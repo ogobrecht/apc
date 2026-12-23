@@ -23,9 +23,10 @@ func newCertsCommand(loadProject func(*cobra.Command) (*config.Project, error)) 
 			changed := false
 			if err := service.MaintainCertificates(cmd.Context(), project, func(event certs.Event) {
 				changed = true
+				event.Path = project.DiagnosticText(event.Path)
 				printCertificateEvent(cmd, event)
 			}); err != nil {
-				return err
+				return project.DiagnosticError(err)
 			}
 			if !changed {
 				fmt.Fprintln(cmd.OutOrStdout(), "Project certificates are up to date.")
@@ -46,9 +47,10 @@ func newCertsInstallRootCommand(loadProject func(*cobra.Command) (*config.Projec
 			if err != nil {
 				return err
 			}
-			return service.InstallProjectRoot(cmd.Context(), project, func(result certs.TrustResult) {
+			err = service.InstallProjectRoot(cmd.Context(), project, func(result certs.TrustResult) {
 				printTrustResult(cmd, result)
 			})
+			return project.DiagnosticError(err)
 		},
 	}
 }

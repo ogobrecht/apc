@@ -24,6 +24,8 @@ APC splits explicit assignments at the first `=` and keeps empty values. It igno
 
 Environment references expand before runtime validation in the same TOML string values as `{{cwd}}`. Within an `environment` entry, put the reference after the first `=`. Table names and keys stay literal. References can point forward or chain across multiple services and clients. Text beginning with `{{env.` must form a valid reference. APC fails configuration loading on malformed or missing references and cycles, reporting the affected field without printing the input value. Substitution does not rescan inserted text for placeholders.
 
+APC redacts referenced values in its diagnostics. Container logs, custom command streams, inspection JSON, and the configuration export can contain values as used at runtime.
+
 ## Schema version 1
 
 This table is the v1 field inventory. Named entries use TOML tables keyed by their name: for example, `[services.db]` defines the service named `db`. The table key is the identity, so entries do not also have a `name` field. Fields not listed here are not part of the schema and must be rejected.

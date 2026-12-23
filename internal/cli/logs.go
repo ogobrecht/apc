@@ -28,7 +28,7 @@ func newLogsCommand(loadProject func(*cobra.Command) (*config.Project, error), a
 			colorStderr, restoreErr := terminalColor(stderr)
 			defer restoreErr()
 			palette := [...]int{31, 32, 33, 34, 35, 36}
-			return service.LogProjectServices(cmd.Context(), adapter, project, args, service.LogOptions{
+			err = service.LogProjectServices(cmd.Context(), adapter, project, args, service.LogOptions{
 				Follow: follow,
 				Stdout: stdout,
 				Stderr: stderr,
@@ -46,6 +46,7 @@ func newLogsCommand(loadProject func(*cobra.Command) (*config.Project, error), a
 					printMissingService(cmd, name)
 				},
 			})
+			return project.DiagnosticError(err)
 		},
 	}
 	cmd.Flags().BoolVarP(&follow, "follow", "f", false, "Follow log output")

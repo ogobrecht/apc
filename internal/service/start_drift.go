@@ -207,8 +207,7 @@ type environmentObservation struct {
 func literalEnvironment(entries []string) environmentObservation {
 	env := environmentObservation{values: make(map[string]string)}
 	for _, entry := range entries {
-		key, value, ok := strings.Cut(entry, "=")
-		key = strings.TrimLeft(key, " \t")
+		key, value, ok := config.SplitEnvironmentEntry(entry)
 		if ok && key != "" {
 			env.values[key] = value
 			continue

@@ -19,16 +19,18 @@ func newStartCommand(loadProject func(*cobra.Command) (*config.Project, error), 
 			if err != nil {
 				return err
 			}
-			return service.StartProject(cmd.Context(), adapter, project, args, service.StartOptions{
-				Fetcher: downloadFetcher(cmd),
-				Stderr:  cmd.ErrOrStderr(),
+			err = service.StartProject(cmd.Context(), adapter, project, args, service.StartOptions{
+				Fetcher: downloadFetcher(cmd, project),
+				Stderr:  project.DiagnosticWriter(cmd.ErrOrStderr()),
 				ReportCertificate: func(event certs.Event) {
+					event.Path = project.DiagnosticText(event.Path)
 					printCertificateEvent(cmd, event)
 				},
 				Report: func(result service.StartResult) {
 					fmt.Fprintf(cmd.OutOrStdout(), "Service %q: %s\n", result.Name, result.Status)
 				},
 			})
+			return project.DiagnosticError(err)
 		},
 	}
 }

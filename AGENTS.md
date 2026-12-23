@@ -18,7 +18,7 @@ When a requirement remains undecided, record it under “Open decisions” in th
 ## Development rules
 
 - Ignore `workdir/`; it is private user material. Do not read, edit, or use its contents as project requirements unless explicitly asked.
-- Use Go and Cobra; use TOML specifically via `github.com/pelletier/go-toml/v2`. Export the parsed TOML data as-is using standard-library `encoding/json`. Prefer the standard library before adding dependencies.
+- Use Go and Cobra; use TOML specifically via `github.com/pelletier/go-toml/v2`. Preserve the parsed TOML fields in the JSON export and add the derived `env` object as specified in [docs/configuration.md](docs/configuration.md#configuration-json-export). Use standard-library `encoding/json` and prefer the standard library before adding dependencies.
 - Keep `cmd/apc/` to the entry point. Keep business logic out of the CLI and TUI adapters; put orchestration in `internal/service/`.
 - Read relevant source before editing. Make the smallest change that solves the requested task and preserve existing public behavior unless asked to change it.
 - Use idiomatic Go, `gofmt`, documented exported identifiers, wrapped errors, context cancellation/timeouts for external processes and downloads, and dependency injection instead of global mutable state.

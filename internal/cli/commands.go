@@ -47,6 +47,7 @@ func runCustomCommand(cmd *cobra.Command, loadProject func(*cobra.Command) (*con
 		Stdout: cmd.OutOrStdout(),
 		Stderr: cmd.ErrOrStderr(),
 	})
+	err = project.DiagnosticError(err)
 	if code == 0 {
 		return err
 	}

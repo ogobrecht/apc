@@ -30,34 +30,44 @@ type placeholderResolver struct {
 	assignments      map[string]map[string]envAssignment
 	resolved         map[string]map[string]string
 	resolving        map[envReference]bool
+	referencedValues map[string]struct{}
+	referencedFields map[string]struct{}
 }
 
-func (p *Project) expandPlaceholders() error {
+func (p *Project) expandPlaceholders() (*placeholderResolver, error) {
 	resolver := placeholderResolver{
 		workingDirectory: sync.OnceValues(os.Getwd),
 		assignments:      make(map[string]map[string]envAssignment),
 		resolved:         make(map[string]map[string]string),
 		resolving:        make(map[envReference]bool),
+		referencedValues: make(map[string]struct{}),
+		referencedFields: make(map[string]struct{}),
 	}
 	if err := resolver.collectEnvironment("services", p.Services); err != nil {
-		return err
+		return nil, err
 	}
 	if err := resolver.collectEnvironment("clients", p.Clients); err != nil {
-		return err
+		return nil, err
 	}
 	if err := expandStrings(reflect.ValueOf(p), "", resolver.expand); err != nil {
-		return err
+		return nil, err
 	}
 	for _, name := range sortedKeys(resolver.assignments) {
 		assignments := resolver.assignments[name]
 		for _, key := range sortedKeys(assignments) {
 			if _, err := resolver.resolve(envReference{name, key}, assignments[key].field); err != nil {
-				return err
+				return nil, err
 			}
 		}
 	}
-	p.Env = resolver.resolved
-	return nil
+	return &resolver, nil
+}
+
+// SplitEnvironmentEntry splits a Podman environment entry and trims the
+// leading spaces and tabs from its name. assigned reports whether it has an '='.
+func SplitEnvironmentEntry(entry string) (key, value string, assigned bool) {
+	key, value, assigned = strings.Cut(entry, "=")
+	return strings.TrimLeft(key, " \t"), value, assigned
 }
 
 func (r *placeholderResolver) collectEnvironment(section string, containers map[string]Container) error {
@@ -70,7 +80,7 @@ func (r *placeholderResolver) collectEnvironment(section string, containers map[
 		r.assignments[name] = assignments
 		r.resolved[name] = make(map[string]string)
 		for i, entry := range containers[name].Environment {
-			key, value, assigned := strings.Cut(entry, "=")
+			key, value, assigned := SplitEnvironmentEntry(entry)
 			entryField := fmt.Sprintf("%s.environment[%d]", field, i)
 			if strings.Contains(key, envPrefix) {
 				return fmt.Errorf("%s: environment references require a position after '='", entryField)
@@ -83,11 +93,11 @@ func (r *placeholderResolver) collectEnvironment(section string, containers map[
 				return err
 			}
 			assignment := envAssignment{field: entryField, value: value}
-			if name, suffix, found := strings.Cut(key, "="); found {
-				key = name
+			key, suffix, found := SplitEnvironmentEntry(key)
+			if found {
 				assignment.literalPrefix = suffix + "="
 			}
-			if key = strings.TrimLeft(key, " \t"); key != "" {
+			if key != "" {
 				assignments[key] = assignment
 			}
 		}
@@ -145,6 +155,10 @@ func (r *placeholderResolver) expand(value, field string) (string, error) {
 			resolved, err := r.resolve(envReference{name, key}, field)
 			if err != nil {
 				return "", err
+			}
+			if resolved != "" {
+				r.referencedValues[resolved] = struct{}{}
+				r.referencedFields[field] = struct{}{}
 			}
 			expanded.WriteString(resolved)
 			value = tail
