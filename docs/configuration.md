@@ -10,6 +10,12 @@
 - Root persistent `--config <path>` selects a specific file and overrides discovery. If the explicit path contains a symlink, resolve it to the actual file.
 - Use the resolved file's directory for `.apc/config.json`, custom command execution, project-managed folders, and config-relative paths.
 
+## Working directory substitution
+
+APC replaces every exact `{{cwd}}` occurrence in TOML string values with the absolute working directory from which you ran `apc`, including when you select a config in another directory with `--config`. Substitution applies to array elements and map values. Table names and keys keep their literal spelling.
+
+APC expands the values before runtime validation and expands each occurrence once. For example, `volumes = ["{{cwd}}:/workdir"]` binds your working directory to `/workdir` in a service or client container. Relative paths such as `./data` still resolve from the config directory. The JSON export preserves the literal `{{cwd}}` placeholder.
+
 ## Schema version 1
 
 This table is the v1 field inventory. Named entries use TOML tables keyed by their name: for example, `[services.db]` defines the service named `db`. The table key is the identity, so entries do not also have a `name` field. Fields not listed here are not part of the schema and must be rejected.
@@ -110,7 +116,7 @@ command = [ "dex", "serve", "/dex/config.yaml" ]
 
 # Oracle SQLcl: https://www.oracle.com/database/sqldeveloper/technologies/sqlcl/
 [clients.sqlcl]
-volumes = [ "..:/workdir" ]
+volumes = [ "{{cwd}}:/workdir" ]
 image = "container-registry.oracle.com/database/sqlcl:latest"
 
 # Oracle APEX: https://www.oracle.com/tools/downloads/apex-downloads/
