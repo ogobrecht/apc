@@ -10,6 +10,9 @@ The TOML document that describes one **project pod**, its workloads, and its pro
 **Config directory**:
 The directory containing the resolved **project configuration** file and the base for its relative paths.
 
+**Working directory**:
+The directory from which the developer invokes APC.
+
 **Project state**:
 The local record of certificate and **Download** operations and outputs that may need recovery.
 

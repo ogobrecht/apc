@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/pelletier/go-toml/v2"
 
@@ -131,6 +132,9 @@ func Load(ctx context.Context, options Options) (*Project, error) {
 	case !errors.Is(err, projectstate.ErrMissing):
 		return nil, publishError(err)
 	}
+	if err := project.expandWorkingDirectory(); err != nil {
+		return nil, fmt.Errorf("validate configuration %q: %w", path, err)
+	}
 	if err := project.validate(options.ReservedCommands); err != nil {
 		return nil, fmt.Errorf("validate configuration %q: %w", path, err)
 	}
@@ -160,6 +164,57 @@ func Load(ctx context.Context, options Options) (*Project, error) {
 		return nil, publishError(err)
 	}
 	return project, nil
+}
+
+func (project *Project) expandWorkingDirectory() error {
+	const placeholder = "{{cwd}}"
+	workingDirectory := sync.OnceValues(os.Getwd)
+	var lookupError error
+	expandStrings(reflect.ValueOf(project), func(value string) string {
+		if !strings.Contains(value, placeholder) {
+			return value
+		}
+		directory, err := workingDirectory()
+		if err != nil {
+			lookupError = err
+			return value
+		}
+		return strings.ReplaceAll(value, placeholder, directory)
+	})
+	if lookupError != nil {
+		return fmt.Errorf("resolve {{cwd}}: %w", lookupError)
+	}
+	return nil
+}
+
+// expandStrings walks decoded TOML values and leaves map keys and runtime fields alone.
+func expandStrings(value reflect.Value, expand func(string) string) {
+	switch value.Kind() {
+	case reflect.String:
+		value.SetString(expand(value.String()))
+	case reflect.Pointer:
+		if !value.IsNil() {
+			expandStrings(value.Elem(), expand)
+		}
+	case reflect.Struct:
+		for i := range value.NumField() {
+			if value.Type().Field(i).Tag.Get("toml") != "-" {
+				expandStrings(value.Field(i), expand)
+			}
+		}
+	case reflect.Slice:
+		for i := range value.Len() {
+			expandStrings(value.Index(i), expand)
+		}
+	case reflect.Map:
+		entries := value.MapRange()
+		entry := reflect.New(value.Type().Elem()).Elem()
+		for entries.Next() {
+			entry.SetIterValue(entries)
+			expandStrings(entry, expand)
+			value.SetMapIndex(entries.Key(), entry)
+		}
+	}
 }
 
 func selectConfig(dir, explicit string) (string, error) {

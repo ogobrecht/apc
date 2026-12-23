@@ -75,6 +75,57 @@ func TestDiscovery(t *testing.T) {
 	})
 }
 
+func TestWorkingDirectorySubstitution(t *testing.T) {
+	dir := t.TempDir()
+	invocation := filepath.Join(dir, "client {{cwd}}")
+	if err := os.Mkdir(invocation, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(invocation)
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "project", "apc.toml")
+	writeFile(t, path, minimal+`volumes = ["{{cwd}}:/workdir", "./data:/data"]
+[clients.sqlcl]
+image = "example/sqlcl"
+volumes = ['{{cwd}}:/workdir']
+environment = ["PATHS={{cwd}},{{cwd}}"]
+[pod.labels]
+"{{cwd}}" = "{{cwd}}"
+[downloads.archive]
+source = "{{cwd}}/input.zip"
+target = "output.zip"
+extract_to = "{{cwd}}/extracted"
+`)
+
+	project, err := config.Load(t.Context(), config.Options{Path: "../project/apc.toml"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	serviceMounts := project.Services["web"].Volumes
+	wantServiceMounts := []string{cwd + ":/workdir", filepath.Join(project.Directory, "data") + ":/data"}
+	if !reflect.DeepEqual(serviceMounts, wantServiceMounts) {
+		t.Errorf("service mounts = %q, want %q", serviceMounts, wantServiceMounts)
+	}
+	client := project.Clients["sqlcl"]
+	if client.Volumes[0] != cwd+":/workdir" || client.Environment[0] != "PATHS="+cwd+","+cwd {
+		t.Errorf("unexpected client mounts or environment: %q, %q", client.Volumes, client.Environment)
+	}
+	if project.Pod.Labels["{{cwd}}"] != cwd {
+		t.Errorf("unexpected labels: %v", project.Pod.Labels)
+	}
+	archive := project.Downloads["archive"]
+	if archive.Source != filepath.Join(cwd, "input.zip") || archive.ExtractTo == nil || *archive.ExtractTo != filepath.Join(cwd, "extracted") {
+		t.Errorf("unexpected archive paths: %+v", archive)
+	}
+	export := readFile(t, filepath.Join(project.Directory, ".apc/config.json"))
+	if strings.Contains(string(export), cwd) || !strings.Contains(string(export), `"{{cwd}}:/workdir"`) {
+		t.Errorf("export should preserve the placeholder: %s", export)
+	}
+}
+
 func TestExportMirrorsTOML(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "apc.toml"), `version = 1
