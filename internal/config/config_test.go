@@ -243,7 +243,15 @@ target = "downloads/windows.zip"
 san = ["localhost", "ords.localhost", "127.0.0.1", "::1"]
 [certificates.ords]
 key_algorithm = "rsa"
-[commands]
+[commands.greet]
+command = ["echo", "hello"]
+description = """
+Say hello.
+
+Pass a name to greet someone.
+"""
+[commands.repeat]
+command = ["echo"]
 `)
 	export := filepath.Join(dir, ".apc/config.json")
 	writeFile(t, export, "previous export")
@@ -268,7 +276,10 @@ key_algorithm = "rsa"
 	    "windows": {"source": "C:\\downloads\\file.zip", "target": "downloads/windows.zip"}
 	  },
 	  "certificates": {"web": {"san": ["localhost", "ords.localhost", "127.0.0.1", "::1"]}, "ords": {"key_algorithm": "rsa"}},
-	  "commands": {}
+	  "commands": {
+	    "greet": {"command": ["echo", "hello"], "description": "Say hello.\n\nPass a name to greet someone.\n"},
+	    "repeat": {"command": ["echo"]}
+	  }
 	}`
 	var gotJSON, wantJSON any
 	if err := json.Unmarshal([]byte(readFile(t, export)), &gotJSON); err != nil {

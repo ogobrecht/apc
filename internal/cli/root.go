@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/ogobrecht/apc/internal/config"
 	"github.com/ogobrecht/apc/internal/podman"
@@ -67,25 +68,68 @@ func NewRootCommand(version string) *cobra.Command {
 	)
 
 	defaultHelp := root.HelpFunc()
-	root.SetHelpFunc(func(cmd *cobra.Command, args []string) {
-		defaultHelp(cmd, args)
-		// Cobra also uses this handler for subcommands that inherit root help.
-		if cmd != root {
-			return
-		}
-		project, err := loadProject(cmd)
+	showRootHelp := func(args []string, project *config.Project, err error) {
+		defaultHelp(root, args)
 		if err != nil {
-			cmd.PrintErrf("Cannot list configured custom commands: %v\n", err)
+			root.PrintErrf("Cannot list configured custom commands: %v\n", err)
 			return
 		}
 		if len(project.Commands) == 0 {
 			return
 		}
-		out := cmd.OutOrStdout()
+		out := root.OutOrStdout()
 		fmt.Fprint(out, "\nConfigured Commands:\n")
 		for _, name := range slices.Sorted(maps.Keys(project.Commands)) {
-			fmt.Fprintln(out, "  "+name)
+			fmt.Fprintf(out, "  %s", name)
+			for line := range strings.SplitSeq(project.Commands[name].Description, "\n") {
+				if summary := strings.TrimSpace(line); summary != "" {
+					fmt.Fprintf(out, "  %s", summary)
+					break
+				}
+			}
+			fmt.Fprintln(out)
 		}
+	}
+	root.SetHelpFunc(func(cmd *cobra.Command, args []string) {
+		// Cobra also uses this handler for subcommands that inherit root help.
+		if cmd != root {
+			defaultHelp(cmd, args)
+			return
+		}
+		project, err := loadProject(cmd)
+		showRootHelp(args, project, err)
 	})
+
+	root.InitDefaultHelpCmd()
+	help, _, _ := root.Find([]string{"help"})
+	defaultHelpRun := help.Run
+	help.Run = func(cmd *cobra.Command, args []string) {
+		if len(args) == 1 {
+			target, _, err := root.Find(args)
+			if err == nil && target == root {
+				project, err := loadProject(cmd)
+				if err == nil {
+					if command, ok := project.Commands[args[0]]; ok {
+						showCustomCommandHelp(cmd, args[0], command.Description)
+						return
+					}
+				}
+				// Use the same fallback as Cobra without loading the project twice.
+				root.InitDefaultHelpFlag()
+				root.InitDefaultVersionFlag()
+				showRootHelp(nil, project, err)
+				return
+			}
+		}
+		defaultHelpRun(cmd, args)
+	}
 	return root
+}
+
+func showCustomCommandHelp(cmd *cobra.Command, name, description string) {
+	out := cmd.OutOrStdout()
+	if strings.TrimSpace(description) != "" {
+		fmt.Fprintf(out, "%s\n\n", strings.Trim(description, "\r\n"))
+	}
+	fmt.Fprintf(out, "Usage:\n  %s %s [args...]\n", cmd.Root().CommandPath(), name)
 }

@@ -57,6 +57,7 @@ This table is the v1 field inventory. Named entries use TOML tables keyed by the
 | `certificates.<service-name>.key_algorithm` | String | No; default `ecdsa` | Either `ecdsa` (P-256) or `rsa` (3072 bits). Changing the algorithm reissues the leaf on the next `apc certificates` run. |
 | `[commands.<name>]` | Table | Optional | User-defined top-level `apc` command; `<name>` must match `^[a-z0-9_-]+$` and must not be a [reserved command name](cli-contract.md#reserved-command-names). |
 | `commands.<name>.command` | Array of strings | Yes | Executable and arguments. |
+| `commands.<name>.description` | String | No | Help text for the command. May span multiple lines. |
 | `commands.<name>.service` | String | No | Run inside this configured service. Mutually exclusive with `client`. |
 | `commands.<name>.client` | String | No | Run using this configured client. Mutually exclusive with `service`. |
 
@@ -154,6 +155,11 @@ key_path = "services/dex/tls.key"
 [commands.sql]
 command = ["sql", "-S"]
 client = "sqlcl"
+description = """
+Open Oracle SQLcl.
+
+Pass a connection string as the first argument.
+"""
 
 [commands.sqlplus]
 command = ["sqlplus", "-S"]
@@ -219,6 +225,7 @@ Read the selected configuration once for each load. Validate and export from the
 
 - Decode TOML with `github.com/pelletier/go-toml/v2` and serialize the parsed data and the generated `env` object using Go's standard-library `encoding/json`.
 - Preserve the TOML field names, values, and structure, including `version = 1` as JSON `"version": 1`. Do not introduce a separate export version or metadata wrapper.
+- Preserve custom command descriptions as configured strings, including line breaks. Omit the field from a command's JSON object when the TOML omits it.
 - Add a top-level `env` object keyed by service or client name. Each entry maps explicitly assigned environment keys to resolved strings, including substitutions for `{{cwd}}` and environment references. A service or client with no explicit assignments has an empty object. Define the assignments in `environment` arrays in TOML. `env` is generated during loading.
 - Represent named TOML sections as JSON objects keyed by their TOML table keys: `services`, `clients`, `downloads`, `certificates`, and `commands`. The object key is the entry identity; values do not need a duplicate `name` field.
 - Keep ports, volumes, and paths as configured strings, including relative paths. Do not normalize values, resolve paths, or insert runtime defaults into the export. Absent fields remain absent; explicitly empty arrays and tables remain empty JSON arrays and objects. Preserve array order; JSON object key order is not part of the contract.

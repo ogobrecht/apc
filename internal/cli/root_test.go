@@ -15,6 +15,7 @@ import (
 func TestRootCommand(t *testing.T) {
 	const project = "version = 1\n[pod]\nname = 'demo'\n[services.web]\nimage = 'example/web'\n"
 	const custom = project + "[commands.greet]\ncommand = ['echo', 'hello']\n"
+	const described = custom + "description = \"\\n  \\nSay hello.\\n\\nPass a name to greet someone.\\n\"\n"
 	const customHeading = "Configured Commands:"
 	const customHelpError = "Cannot list configured custom commands:"
 	builtInHelp := []string{"Usage:", "apc [flags]", "Available Commands:", "  certificates ", "  completion ", "  dashboard ", "  help ", "  validate ", "--config", "--version"}
@@ -23,6 +24,7 @@ func TestRootCommand(t *testing.T) {
 		args            []string
 		files           map[string]string
 		wantOutput      []string
+		wantExactOutput string
 		wantRootHelp    bool
 		wantCommandList string
 		wantStderr      string
@@ -74,6 +76,61 @@ func TestRootCommand(t *testing.T) {
 			wantRootHelp:    true,
 			wantCommandList: "\n  greet\n",
 			wantExport:      ".apc/config.json",
+		},
+		{
+			name: "root help shows the first nonblank line of each description",
+			args: []string{"--help"},
+			files: map[string]string{
+				"apc.toml": described + "[commands.another]\ncommand = ['echo']\ndescription = 'Say something else.'\n",
+			},
+			wantRootHelp:    true,
+			wantCommandList: "\n  another  Say something else.\n  greet  Say hello.\n",
+			wantExport:      ".apc/config.json",
+		},
+		{
+			name: "custom command help uses the selected config and shows the full description",
+			args: []string{"help", "greet", "--config", "selected/project.toml"},
+			files: map[string]string{
+				"apc.toml":              "[unterminated",
+				"selected/project.toml": custom + "description = \"\"\"\nSay hello.\n\nPass a name to greet someone.\n\"\"\"\n",
+			},
+			wantExactOutput: "Say hello.\n\nPass a name to greet someone.\n\nUsage:\n  apc greet [args...]\n",
+			wantExport:      "selected/.apc/config.json",
+		},
+		{
+			name:            "undescribed custom command help shows usage",
+			args:            []string{"help", "greet"},
+			files:           map[string]string{"apc.toml": custom},
+			wantExactOutput: "Usage:\n  apc greet [args...]\n",
+			wantExport:      ".apc/config.json",
+		},
+		{
+			name:            "blank custom command description shows usage",
+			args:            []string{"help", "greet"},
+			files:           map[string]string{"apc.toml": custom + "description = '  '\n"},
+			wantExactOutput: "Usage:\n  apc greet [args...]\n",
+			wantExport:      ".apc/config.json",
+		},
+		{
+			name:         "custom command help falls back when configuration fails",
+			args:         []string{"help", "greet"},
+			files:        map[string]string{"apc.toml": "[unterminated"},
+			wantRootHelp: true,
+			wantStderr:   "invalid TOML",
+		},
+		{
+			name:            "unknown help topic keeps root help",
+			args:            []string{"help", "unknown"},
+			files:           map[string]string{"apc.toml": custom},
+			wantRootHelp:    true,
+			wantCommandList: "\n  greet\n",
+			wantExport:      ".apc/config.json",
+		},
+		{
+			name:       "built-in help topic bypasses configuration",
+			args:       []string{"help", "validate"},
+			files:      map[string]string{"apc.toml": described},
+			wantOutput: []string{"Usage:", "apc validate"},
 		},
 		{
 			name:         "root help with no custom commands",
@@ -178,6 +235,9 @@ func TestRootCommand(t *testing.T) {
 				t.Fatal(err)
 			}
 			output := stdout.String()
+			if tt.wantExactOutput != "" && output != tt.wantExactOutput {
+				t.Errorf("stdout = %q, want %q", output, tt.wantExactOutput)
+			}
 			wantOutput := tt.wantOutput
 			if tt.wantRootHelp {
 				wantOutput = slices.Concat(builtInHelp, wantOutput)

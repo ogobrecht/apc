@@ -76,11 +76,12 @@ type Certificate struct {
 	KeyAlgorithm *string  `toml:"key_algorithm"`
 }
 
-// Command defines a custom command and its optional container target.
+// Command defines a custom command, its help description, and its optional container target.
 type Command struct {
-	Command []string `toml:"command" required:"true"`
-	Service *string  `toml:"service"`
-	Client  *string  `toml:"client"`
+	Command     []string `toml:"command" required:"true"`
+	Description string   `toml:"description"`
+	Service     *string  `toml:"service"`
+	Client      *string  `toml:"client"`
 }
 
 // Load reads one TOML snapshot and returns the validated project after publishing .apc/config.json.
