@@ -70,8 +70,7 @@ func (d Dashboard) configureResources(snapshot *DashboardSnapshot) {
 		snapshot.Views[DownloadsView].Rows = append(snapshot.Views[DownloadsView].Rows, dashboardRow(name, "unknown", details))
 	}
 
-	for _, name := range slices.Sorted(maps.Keys(d.project.Commands)) {
-		command := d.project.Commands[name]
+	for _, command := range d.project.Commands {
 		target := "Host"
 		if command.Service != nil {
 			target = "Service " + *command.Service
@@ -83,7 +82,7 @@ func (d Dashboard) configureResources(snapshot *DashboardSnapshot) {
 			"Executable":     command.Command[0],
 			"Argument count": len(command.Command) - 1,
 		}
-		snapshot.Views[CommandsView].Rows = append(snapshot.Views[CommandsView].Rows, dashboardRow(name, target, details))
+		snapshot.Views[CommandsView].Rows = append(snapshot.Views[CommandsView].Rows, dashboardRow(command.Name, target, details))
 	}
 }
 

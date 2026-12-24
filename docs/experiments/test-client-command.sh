@@ -66,16 +66,20 @@ name = "apc-client-test"
 image = "localhost/apc-client-test"
 [clients.tool]
 image = "localhost/apc-client-test"
-[commands.pipe]
+[[commands]]
+name = 'pipe'
 client = "tool"
 command = ['test ! -t 0 && test ! -t 1 && test ! -t 2 || exit 81; read -r line; printf "out:%s:%s\n" "$line" "$1"; printf "err:pipe\n" >&2; exit 37', 'probe']
-[commands.terminal]
+[[commands]]
+name = 'terminal'
 client = "tool"
 command = ['test -t 0 && test -t 1 && test -t 2 || exit 82; read -r line; printf "out:%s\n" "$line"; printf "err:tty\n" >&2; exit 23']
-[commands.interrupt]
+[[commands]]
+name = 'interrupt'
 client = "tool"
 command = ['trap "exit 41" INT; echo ready; while :; do /busybox sleep 0.1; done']
-[commands.ok]
+[[commands]]
+name = 'ok'
 client = "tool"
 command = ['exit 0']
 TOML

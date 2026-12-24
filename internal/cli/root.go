@@ -3,8 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
-	"maps"
-	"slices"
+	"strings"
 
 	"github.com/ogobrecht/apc/internal/config"
 	"github.com/ogobrecht/apc/internal/podman"
@@ -67,25 +66,76 @@ func NewRootCommand(version string) *cobra.Command {
 	)
 
 	defaultHelp := root.HelpFunc()
+	loadRootHelpProject := func() (*config.Project, error) {
+		return loadProject(root)
+	}
 	root.SetHelpFunc(func(cmd *cobra.Command, args []string) {
 		defaultHelp(cmd, args)
 		// Cobra also uses this handler for subcommands that inherit root help.
 		if cmd != root {
 			return
 		}
-		project, err := loadProject(cmd)
+		project, err := loadRootHelpProject()
 		if err != nil {
-			cmd.PrintErrf("Cannot list configured custom commands: %v\n", err)
+			root.PrintErrf("Cannot list configured custom commands: %v\n", err)
 			return
 		}
 		if len(project.Commands) == 0 {
 			return
 		}
-		out := cmd.OutOrStdout()
+		out := root.OutOrStdout()
 		fmt.Fprint(out, "\nConfigured Commands:\n")
-		for _, name := range slices.Sorted(maps.Keys(project.Commands)) {
-			fmt.Fprintln(out, "  "+name)
+		width := 0
+		for _, command := range project.Commands {
+			width = max(width, len(command.Name))
+		}
+		for _, command := range project.Commands {
+			if summary := commandSummary(command.Description); summary != "" {
+				fmt.Fprintf(out, "  %-*s %s\n", width, command.Name, summary)
+			} else {
+				fmt.Fprintf(out, "  %s\n", command.Name)
+			}
 		}
 	})
+
+	root.InitDefaultHelpCmd()
+	help, _, _ := root.Find([]string{"help"})
+	defaultHelpRun := help.Run
+	help.Run = func(cmd *cobra.Command, args []string) {
+		if len(args) == 1 {
+			target, _, err := root.Find(args)
+			if err == nil && target == root {
+				project, err := loadProject(cmd)
+				if err == nil {
+					if command, ok := project.LookupCommand(args[0]); ok {
+						showCustomCommandHelp(cmd, command.Name, command.Description)
+						return
+					}
+				}
+				// Reuse this load result when Cobra renders its root help fallback.
+				previousLoader := loadRootHelpProject
+				loadRootHelpProject = func() (*config.Project, error) { return project, err }
+				defer func() { loadRootHelpProject = previousLoader }()
+			}
+		}
+		defaultHelpRun(cmd, args)
+	}
 	return root
+}
+
+func commandSummary(description string) string {
+	for line := range strings.SplitSeq(description, "\n") {
+		if summary := strings.TrimSpace(line); summary != "" {
+			return summary
+		}
+	}
+	return ""
+}
+
+func showCustomCommandHelp(cmd *cobra.Command, name, description string) {
+	out := cmd.OutOrStdout()
+	if strings.TrimSpace(description) != "" {
+		fmt.Fprintf(out, "%s\n\n", strings.Trim(description, "\r\n"))
+	}
+	fmt.Fprintf(out, "Usage:\n  %s %s [args...]\n", cmd.Root().CommandPath(), name)
 }

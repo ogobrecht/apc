@@ -31,11 +31,14 @@ The APC-managed pod in the selected Podman store with the name specified in the 
 **Service**:
 A configured long-lived workload in the **project pod**.
 
+**Custom command**:
+A named operation defined in the **project configuration** that runs on the host, in a **Service**, or in a **Client**.
+
 **Client**:
-A configured on-demand workload that runs in the **project pod** for a custom command invocation.
+A configured on-demand workload that runs in the **project pod** for a **custom command** invocation.
 
 **Client invocation**:
-One execution of a custom command targeting a **Client**, with a temporary container dedicated to that execution.
+One execution of a **custom command** targeting a **Client**, with a temporary container dedicated to that execution.
 
 **Environment reference**:
 A placeholder for the value of an environment variable explicitly assigned in the **project configuration** of a named **Service** or **Client**.

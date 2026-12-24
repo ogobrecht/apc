@@ -28,7 +28,7 @@ Resolved values can appear in diagnostics, dashboard details, inspection JSON, a
 
 ## Schema version 1
 
-This table is the v1 field inventory. Named entries use TOML tables keyed by their name: for example, `[services.db]` defines the service named `db`. The table key is the identity, so entries do not also have a `name` field. Fields not listed here are not part of the schema and must be rejected.
+This table is the v1 field inventory. Services, clients, downloads, and certificates use tables keyed by name. For example, `[services.db]` defines the service named `db`. Custom commands use an array of tables with one `[[commands]]` entry per command. Fields outside this inventory are rejected.
 
 | TOML path | Type / shape | Required | Meaning and constraints |
 | --- | --- | --- | --- |
@@ -55,10 +55,12 @@ This table is the v1 field inventory. Named entries use TOML tables keyed by the
 | `certificates.<service-name>.cert_path` | String | No; defaults to `certificates/leaf-<service-name>.crt` | Leaf certificate output path, relative to the config directory when not absolute. |
 | `certificates.<service-name>.key_path` | String | No; defaults to `certificates/leaf-<service-name>.key` | Leaf private-key output path, relative to the config directory when not absolute. |
 | `certificates.<service-name>.key_algorithm` | String | No; default `ecdsa` | Either `ecdsa` (P-256) or `rsa` (3072 bits). Changing the algorithm reissues the leaf on the next `apc certificates` run. |
-| `[commands.<name>]` | Table | Optional | User-defined top-level `apc` command; `<name>` must match `^[a-z0-9_-]+$` and must not be a [reserved command name](cli-contract.md#reserved-command-names). |
-| `commands.<name>.command` | Array of strings | Yes | Executable and arguments. |
-| `commands.<name>.service` | String | No | Run inside this configured service. Mutually exclusive with `client`. |
-| `commands.<name>.client` | String | No | Run using this configured client. Mutually exclusive with `service`. |
+| `[[commands]]` | Array of tables | Optional | User-defined top-level `apc` commands. |
+| `commands[].name` | String | Yes | CLI command name. Supports [environment references](#environment-references). The expanded name must be unique, match `^[a-z0-9]+[a-z0-9_-]+$`, and differ from every [reserved command name](cli-contract.md#reserved-command-names). |
+| `commands[].command` | Array of strings | Yes | For host and Service commands, the executable followed by its arguments. For Client commands, the image command, which is passed as arguments to the image's entrypoint when it has one. The first entry must be nonempty. |
+| `commands[].description` | String | No | Help text for the command. May span multiple lines and supports environment references. |
+| `commands[].service` | String | No | Run inside this configured service. Mutually exclusive with `client`. |
+| `commands[].client` | String | No | Run using this configured client. Mutually exclusive with `service`. |
 
 Example:
 
@@ -77,7 +79,7 @@ name = "apex-playground"
 # Oracle AI Database Free: https://www.oracle.com/database/free/
 [services.db]
 ports = [ "1521:1521" ]
-environment = [ "ORACLE_PWD=oracle" ]
+environment = [ "ORACLE_PWD=oracle", "USER_NAME=system" ]
 volumes = [
     "apex-playground-db-data:/opt/oracle/oradata",
     "..:/workdir",
@@ -151,11 +153,17 @@ san = [ "localhost", "dex.localhost" ]
 cert_path = "services/dex/tls.crt"
 key_path = "services/dex/tls.key"
 
-[commands.sql]
-command = ["sql", "-S"]
+[[commands]]
+name = "sql-{{env.db.USER_NAME}}"
+command = [
+    "{{env.db.USER_NAME}}/{{env.db.ORACLE_PWD}}@//{{env.ords.DBHOST}}:{{env.ords.DBPORT}}/{{env.ords.DBSERVICENAME}}" ]
 client = "sqlcl"
+description = """
+Open Oracle SQLcl as {{env.db.USER_NAME}}.
+"""
 
-[commands.sqlplus]
+[[commands]]
+name = "sqlplus"
 command = ["sqlplus", "-S"]
 service = "db"
 ```
@@ -186,11 +194,11 @@ key private and out of version control. Restart the Service with
 
 - Validate TOML and schema before any Podman call. Reject unknown keys/fields with precise errors, including line information where available.
 - Identify the failing configuration stage and file when available, with the field or line where it can be determined. Report parsing and shape errors without dumping the raw TOML document.
-- Match the entire name. Pod and custom-command names must match `^[a-z0-9_-]+$`. Service and client names must match `^[a-z]+[a-z0-9]*$` and may have at most 60 characters.
+- Match the entire name. Pod names must match `^[a-z0-9_-]+$`. Custom command names must match `^[a-z0-9]+[a-z0-9_-]+$`. Service and client names must match `^[a-z]+[a-z0-9]*$` and may have at most 60 characters.
 - TOML table keys provide unique names within each section. Names and references are case-sensitive. Service and client names must also be unique across both sections because they share the managed container-name namespace: both would otherwise produce the same `<pod-name>-<entry-name>` container name. Allowing them to share a key would require role-qualified container names, which are not part of the current naming convention.
 - Reserve `infra`: reject it as `pod.name`, a service name, or a client name. The infra container uses this suffix in the managed container naming convention.
 - Reject user-supplied `pod.labels.managed_by`, `pod.labels."apc.project_id"`, `pod.labels."apc.role"`, and `pod.labels."apc.name"`; APC reserves these labels for its metadata. The pod selection marker is `managed_by=apc`.
-- Validate custom command targets; at most one target may be selected. A service target must exist in services; a client target must exist in clients. Reject custom command names matching any APC top-level command or Cobra's `help` and `completion`; see the [reserved command names](cli-contract.md#reserved-command-names).
+- Expand custom command names before checking their syntax, uniqueness, and collisions with [reserved command names](cli-contract.md#reserved-command-names). Duplicate names report both entry positions. At most one target may be selected, and it must reference a configured service or client.
 - Each certificate entry must reference an existing service.
 - Accept only the exact values `ecdsa` and `rsa` for `key_algorithm`.
 - Validate port mappings and volume path syntax before execution.
@@ -219,8 +227,9 @@ Read the selected configuration once for each load. Validate and export from the
 
 - Decode TOML with `github.com/pelletier/go-toml/v2` and serialize the parsed data and the generated `env` object using Go's standard-library `encoding/json`.
 - Preserve the TOML field names, values, and structure, including `version = 1` as JSON `"version": 1`. Do not introduce a separate export version or metadata wrapper.
+- Export custom commands as a `commands` array in declaration order. Preserve the configured `name`, `command`, and `description` strings, including placeholders and line breaks. Omit the `description` field from an entry when the TOML omits it.
 - Add a top-level `env` object keyed by service or client name. Each entry maps explicitly assigned environment keys to resolved strings, including substitutions for `{{cwd}}` and environment references. A service or client with no explicit assignments has an empty object. Define the assignments in `environment` arrays in TOML. `env` is generated during loading.
-- Represent named TOML sections as JSON objects keyed by their TOML table keys: `services`, `clients`, `downloads`, `certificates`, and `commands`. The object key is the entry identity; values do not need a duplicate `name` field.
+- Represent `services`, `clients`, `downloads`, and `certificates` as JSON objects keyed by their TOML table keys. Each key identifies its entry.
 - Keep ports, volumes, and paths as configured strings, including relative paths. Do not normalize values, resolve paths, or insert runtime defaults into the export. Absent fields remain absent; explicitly empty arrays and tables remain empty JSON arrays and objects. Preserve array order; JSON object key order is not part of the contract.
 - Preserve the original `environment` arrays, including their literal placeholders. Export their original strings and the resolved values under `env` without redaction. Use ordinary generated-file permissions subject to the platform's normal file-creation rules; no special secret-specific permission policy is required.
 - Reject the load before writing if the export destination refers to the same file as the selected source, including through a file alias.

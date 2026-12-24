@@ -34,8 +34,8 @@ type CommandStreams struct {
 
 // RunCustomCommand executes a validated custom command and returns its exit
 // status when the command ran.
-func RunCustomCommand(ctx context.Context, adapter CommandExecutor, project *config.Project, name string, args []string, streams CommandStreams) (int, error) {
-	command := project.Commands[name]
+func RunCustomCommand(ctx context.Context, adapter CommandExecutor, project *config.Project, command config.Command, args []string, streams CommandStreams) (int, error) {
+	name := command.Name
 	argv := slices.Concat(command.Command, args)
 	if command.Service != nil {
 		serviceName := *command.Service

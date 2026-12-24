@@ -17,7 +17,8 @@ name = 'host-demo'
 [services.web]
 image = 'docker.io/library/busybox:1.37.0'
 
-[commands.report]
+[[commands]]
+name = 'report'
 command = ['sh', '-c', 'printf "cwd=<%s> argument=<%s>\n" "$(pwd)" "$1"; exit 37', 'report']
 TOML
 (

@@ -39,7 +39,7 @@ type Project struct {
 	Clients      map[string]Container   `toml:"clients"`
 	Downloads    map[string]Download    `toml:"downloads"`
 	Certificates map[string]Certificate `toml:"certificates"`
-	Commands     map[string]Command     `toml:"commands"`
+	Commands     []Command              `toml:"commands"` // Sorted by expanded name after loading.
 }
 
 // Pod defines the project's Podman pod.
@@ -76,11 +76,23 @@ type Certificate struct {
 	KeyAlgorithm *string  `toml:"key_algorithm"`
 }
 
-// Command defines a custom command and its optional container target.
+// Command defines a custom command, its help description, and its optional container target.
 type Command struct {
-	Command []string `toml:"command" required:"true"`
-	Service *string  `toml:"service"`
-	Client  *string  `toml:"client"`
+	Name        string   `toml:"name" required:"true"`
+	Command     []string `toml:"command" required:"true"`
+	Description string   `toml:"description"`
+	Service     *string  `toml:"service"`
+	Client      *string  `toml:"client"`
+}
+
+// LookupCommand finds a custom command by its expanded name.
+func (p *Project) LookupCommand(name string) (Command, bool) {
+	for _, command := range p.Commands {
+		if command.Name == name {
+			return command, true
+		}
+	}
+	return Command{}, false
 }
 
 // Load reads one TOML snapshot and returns the validated project after publishing .apc/config.json.
@@ -100,6 +112,9 @@ func Load(ctx context.Context, options Options) (*Project, error) {
 	var raw map[string]any
 	if err := toml.Unmarshal(data, &raw); err != nil {
 		return nil, fmt.Errorf("parse configuration %q: %w", path, decodeDiagnostic(err, "invalid TOML"))
+	}
+	if _, isTable := raw["commands"].(map[string]any); isTable {
+		return nil, fmt.Errorf("validate configuration %q: commands must be an array of tables ([[commands]])", path)
 	}
 
 	project := &Project{Path: path, Directory: filepath.Dir(path)}
@@ -164,6 +179,7 @@ func Load(ctx context.Context, options Options) (*Project, error) {
 	if err := publishJSON(ctx, root, dir, raw, source, (*os.Root).Rename); err != nil {
 		return nil, publishError(err)
 	}
+	slices.SortFunc(project.Commands, func(a, b Command) int { return strings.Compare(a.Name, b.Name) })
 	return project, nil
 }
 
@@ -333,6 +349,14 @@ func decodeDiagnostic(err error, message string) error {
 // The TOML decoder matches struct fields case-insensitively and does not
 // enforce required fields. Check both against the original keys.
 func checkFields(raw any, schema reflect.Type, path string) error {
+	if entries, ok := raw.([]any); ok && schema.Kind() == reflect.Slice {
+		for i, entry := range entries {
+			if err := checkFields(entry, schema.Elem(), fmt.Sprintf("%s[%d]", path, i)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	table, ok := raw.(map[string]any)
 	if !ok {
 		return nil // The typed decoder checks value types.

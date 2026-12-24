@@ -17,7 +17,7 @@ This document is the single source of truth for the public command surface. Comm
 | `apc logs [service...]` | Display logs from all services or selected services | Root persistent `--config <path>`, `-f` / `--follow` | Prefix each line with a right-aligned `[service] \| ` and color the bracketed name on terminal streams. |
 | `apc certificates` | Create or refresh project certificates | Root persistent `--config <path>` | Create the project CA and create or refresh configured 90-day Service leaves without requiring a project pod. Accept no positional arguments. Renew leaves with 30 days or less remaining. Report file changes and any Service reload needed. See [local HTTPS trust](certificate-trust.md) for installing the public root. |
 | `apc dashboard` | Open an interactive dashboard for the configured pod | Root persistent `--config <path>` | Show Services, images, ports, certificates, Downloads, and custom commands with available observations from the shared service layer. Switch views with `Tab`/`Shift+Tab`, filter with `/`, select with arrows or `j`/`k`, inspect with `Enter`, and return or clear a filter with `Esc`. Refresh asynchronously with `r` and show loading, empty, error, and stale-data states. Press `?` for help or `q`/`Ctrl+C` to quit. Lifecycle actions remain CLI commands. |
-| `apc <custom-name>` | Run a user-defined command from `[commands.<name>]` | Root persistent `--config <path>`; command args as configured | Custom names must not collide with built-in commands. They may run on the host, in a service, or in a configured client according to the config contract. |
+| `apc <custom-name>` | Run a user-defined command from `[[commands]]` | Root persistent `--config <path>`; command args as configured | Use the expanded command name. Commands may run on the host, in a service, or in a configured client according to the config contract. |
 
 `--config <path>` is a root persistent flag. It selects a specific configuration file, overrides discovery, and lets developers manage different pods from any working directory. The directory containing the resolved file is the config directory and the working directory for custom commands. Config-relative paths, project folders, and `.apc/config.json` are based there. Help and version remain usable without a project config. See [configuration discovery](configuration.md#discovery).
 
@@ -29,13 +29,15 @@ When command output includes a configured value, APC displays it without automat
 
 For custom commands, APC recognizes root flags before the custom command name and passes every argument after the name literally to the command, including `--help` and `--`. Built-in commands retain Cobra flag behavior.
 
+Run `apc help <custom-name>` with the expanded name to see the configured command's usage and expanded `description`. Detailed help trims leading and trailing line breaks and preserves line breaks within the description. Commands with a missing or blank description show usage alone. Root help lists configured commands by expanded name and aligns the first nonblank line of each description in a column sized to the longest configured name. See the [TOML example](configuration.md#schema-version-1).
+
 A Service invocation requires the configured Service to be running in the verified project pod. If the Service is unavailable, APC reports an error without starting it. APC streams stdin, stdout, and stderr and returns the command's exit status. It allocates a TTY when stdin and stdout are both terminals, in which case output shares the terminal stream. APC reports exec session cleanup failures on stderr and preserves an existing nonzero command exit status.
 
 A Client invocation requires a running, verified project pod. APC attempts to remove the container created for that invocation when it ends, including failure or cancellation. If cleanup fails, APC reports the error on stderr and preserves an existing nonzero Client exit status. A successful Client execution followed by failed cleanup returns a nonzero status. See [Client invocation](implementation.md#client-invocation).
 
 ## Reserved command names
 
-Custom-command names must match the entire pattern `^[a-z0-9_-]+$`, as defined in [configuration validation](configuration.md#validation-and-invariants).
+Custom command names must match the entire pattern `^[a-z0-9]+[a-z0-9_-]+$`, as defined in [configuration validation](configuration.md#validation-and-invariants).
 
 Custom commands must not use any APC top-level command name: `validate`, `start`, `stop`, `restart`, `remove`, `inspect`, `pull`, `logs`, `certificates`, or `dashboard`. Cobra's `help` and `completion` are also reserved. Reject these names during configuration validation.
 
