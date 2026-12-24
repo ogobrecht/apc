@@ -42,6 +42,7 @@ func (d Dashboard) configureResources(snapshot *DashboardSnapshot) {
 	ports := &snapshot.Views[PortsView]
 	addConfiguredPorts(ports, "Service", d.project.Services)
 	addConfiguredPorts(ports, "Client", d.project.Clients)
+	slices.SortStableFunc(ports.Rows, func(a, b DashboardRow) int { return strings.Compare(a.Name, b.Name) })
 
 	for _, name := range slices.Sorted(maps.Keys(d.project.Certificates)) {
 		cert := d.project.Certificates[name]

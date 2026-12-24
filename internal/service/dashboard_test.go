@@ -48,14 +48,22 @@ func TestDashboardObservations(t *testing.T) {
 	project := &config.Project{
 		Directory: dir,
 		Pod:       config.Pod{Name: backend.pod.Name},
-		Services:  map[string]config.Container{"db": {}, "base": {}},
+		Services: map[string]config.Container{
+			"base": {Ports: []string{"9000:80", "20000:80"}},
+			"db":   {},
+		},
+		Clients: map[string]config.Container{
+			"probe": {Ports: []string{"19000:80"}},
+		},
 	}
 	query := NewDashboard(&backend, project)
+	configuredPorts := []string{"19000:80=configured", "20000:80=configured", "9000:80=configured"}
+	assertDashboardRows(t, query.Configured(), PortsView, configuredPorts...)
 
 	backend.podErr = podman.ErrPodMissing
 	got := query.Refresh(t.Context())
 	assertDashboardRows(t, got, ServicesView, "base=missing", "db=missing")
-	assertDashboardRows(t, got, PortsView)
+	assertDashboardRows(t, got, PortsView, configuredPorts...)
 	if got.PodErr != nil || got.PodStatus != "missing" || backend.containerCalls != 0 {
 		t.Fatalf("absent pod = %+v; container lookups = %d", got, backend.containerCalls)
 	}
@@ -67,7 +75,8 @@ func TestDashboardObservations(t *testing.T) {
 	backend.pod.State = "Running"
 	got = query.Refresh(t.Context())
 	assertDashboardRows(t, got, ServicesView, "base=running", "db=missing")
-	assertDashboardRows(t, got, PortsView, "127.0.0.1:18081:8081/udp=published", "18080:8080/tcp=published")
+	assertDashboardRows(t, got, PortsView, append(configuredPorts,
+		"127.0.0.1:18081:8081/udp=published", "18080:8080/tcp=published")...)
 	if got.PodErr != nil || got.PodStatus != "Running" || got.Views[ServicesView].Err != nil || got.Views[PortsView].Err != nil {
 		t.Fatalf("verified pod = %+v", got)
 	}
@@ -89,7 +98,7 @@ func TestDashboardObservations(t *testing.T) {
 
 	backend.pod.Labels["managed_by"] = "manual"
 	got = query.Refresh(t.Context())
-	assertDashboardRows(t, got, PortsView)
+	assertDashboardRows(t, got, PortsView, configuredPorts...)
 	if got.Views[PortsView].Err == nil {
 		t.Fatal("expected a port observation error for a pod missing the APC label")
 	}
