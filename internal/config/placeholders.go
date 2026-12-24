@@ -30,8 +30,6 @@ type placeholderResolver struct {
 	assignments      map[string]map[string]envAssignment
 	resolved         map[string]map[string]string
 	resolving        map[envReference]bool
-	referencedValues map[string]struct{}
-	referencedFields map[string]struct{}
 }
 
 func (p *Project) expandPlaceholders() (*placeholderResolver, error) {
@@ -40,8 +38,6 @@ func (p *Project) expandPlaceholders() (*placeholderResolver, error) {
 		assignments:      make(map[string]map[string]envAssignment),
 		resolved:         make(map[string]map[string]string),
 		resolving:        make(map[envReference]bool),
-		referencedValues: make(map[string]struct{}),
-		referencedFields: make(map[string]struct{}),
 	}
 	if err := resolver.collectEnvironment("services", p.Services); err != nil {
 		return nil, err
@@ -155,10 +151,6 @@ func (r *placeholderResolver) expand(value, field string) (string, error) {
 			resolved, err := r.resolve(envReference{name, key}, field)
 			if err != nil {
 				return "", err
-			}
-			if resolved != "" {
-				r.referencedValues[resolved] = struct{}{}
-				r.referencedFields[field] = struct{}{}
 			}
 			expanded.WriteString(resolved)
 			value = tail

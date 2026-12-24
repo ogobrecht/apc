@@ -26,9 +26,9 @@ func newLifecycleCommand(use, short string, loadProject func(*cobra.Command) (*c
 				if result.Pod {
 					resource = "Pod"
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "%s %q: %s\n", resource, project.DiagnosticText(result.Name), result.Status)
+				fmt.Fprintf(cmd.OutOrStdout(), "%s %q: %s\n", resource, result.Name, result.Status)
 			})
-			return project.DiagnosticError(err)
+			return err
 		},
 	}
 }

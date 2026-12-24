@@ -28,7 +28,7 @@ func newInspectCommand(loadProject func(*cobra.Command) (*config.Project, error)
 			if podOnly {
 				pod, err := service.InspectProjectPod(cmd.Context(), adapter, project)
 				if err != nil {
-					return project.DiagnosticError(err)
+					return err
 				}
 				writeErr = output.Encode(pod)
 			} else {
@@ -37,7 +37,7 @@ func newInspectCommand(loadProject func(*cobra.Command) (*config.Project, error)
 					printMissingService(cmd, name)
 				}
 				if err != nil {
-					return project.DiagnosticError(err)
+					return err
 				}
 				writeErr = output.Encode(objects)
 			}

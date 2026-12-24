@@ -29,6 +29,32 @@ func TestWholePodMissing(t *testing.T) {
 	}
 }
 
+func TestRemovePrintsPodNameWithReferencedValue(t *testing.T) {
+	dir := setupClientProject(t, "success")
+	podName := os.Getenv("APC_CLIENT_POD_NAME")
+	writeLifecycleFixture(t, dir, "project.toml", fmt.Sprintf(`version = 1
+[pod]
+name = '%s'
+[services.web]
+image = 'example/{{env.web.APP}}'
+environment = ['APP=client']
+`, podName))
+	createPodMember(t, dir, "infra", os.Getenv("APC_CLIENT_INFRA"), "running")
+
+	var output bytes.Buffer
+	cmd := cli.NewRootCommand("dev")
+	cmd.SetArgs([]string{"remove", "--config", filepath.Join(dir, "project.toml")})
+	cmd.SetOut(&output)
+	cmd.SetErr(&output)
+	ctx := projectstate.WithLifecycleHome(t.Context(), os.Getenv("APC_TEST_LIFECYCLE_HOME"))
+	if err := cmd.ExecuteContext(ctx); err != nil {
+		t.Fatalf("remove: %v, output = %q", err, output.String())
+	}
+	if want := fmt.Sprintf("Pod %q: removed\n", podName); output.String() != want {
+		t.Errorf("output = %q, want %q", output.String(), want)
+	}
+}
+
 func runWholePod(t *testing.T, ctx context.Context, dir, command string) (string, error) {
 	t.Helper()
 	var output bytes.Buffer

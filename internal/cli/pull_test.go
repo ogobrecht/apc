@@ -15,7 +15,7 @@ import (
 	"github.com/ogobrecht/apc/internal/projectstate"
 )
 
-func TestPullRedactsReferencedImageAndDownloadPath(t *testing.T) {
+func TestPullReportsReferencedImageAndDownloadPath(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Podman fixture executable requires a POSIX shell")
 	}
@@ -51,13 +51,17 @@ target = './{{env.web.TARGET}}.txt'
 	if err == nil || !strings.Contains(err.Error(), "registry rejected") {
 		t.Fatalf("want registry failure, got %v", err)
 	}
-	for _, diagnostic := range []string{stdout.String(), stderr.String(), err.Error()} {
-		if strings.Contains(diagnostic, private) || strings.Contains(diagnostic, "normalized-private-path") || !strings.Contains(diagnostic, "[redacted]") {
-			t.Errorf("want redacted diagnostic, got %q", diagnostic)
+	imageRef := "example.org/" + private + ":latest"
+	if !strings.Contains(stdout.String(), imageRef) || !strings.Contains(stdout.String(), "normalized-private-path.txt") {
+		t.Errorf("want resolved image and download path in stdout, got %q", stdout.String())
+	}
+	for _, diagnostic := range []string{stderr.String(), err.Error()} {
+		if !strings.Contains(diagnostic, imageRef) {
+			t.Errorf("want resolved image in diagnostic, got %q", diagnostic)
 		}
 	}
 	image, err := os.ReadFile("image-argument")
-	if err != nil || string(image) != "example.org/"+private+":latest" {
+	if err != nil || string(image) != imageRef {
 		t.Fatalf("image argument = %q, err = %v", image, err)
 	}
 	download, err := os.ReadFile("normalized-private-path.txt")

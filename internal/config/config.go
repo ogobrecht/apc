@@ -31,16 +31,15 @@ type Options struct {
 
 // Project is a validated project configuration with runtime paths and defaults.
 type Project struct {
-	Path               string                 `toml:"-"`
-	Directory          string                 `toml:"-"`
-	Version            int64                  `toml:"version" required:"true"`
-	Pod                Pod                    `toml:"pod" required:"true"`
-	Services           map[string]Container   `toml:"services" required:"true"`
-	Clients            map[string]Container   `toml:"clients"`
-	Downloads          map[string]Download    `toml:"downloads"`
-	Certificates       map[string]Certificate `toml:"certificates"`
-	Commands           map[string]Command     `toml:"commands"`
-	diagnosticRedactor *strings.Replacer      `toml:"-"`
+	Path         string                 `toml:"-"`
+	Directory    string                 `toml:"-"`
+	Version      int64                  `toml:"version" required:"true"`
+	Pod          Pod                    `toml:"pod" required:"true"`
+	Services     map[string]Container   `toml:"services" required:"true"`
+	Clients      map[string]Container   `toml:"clients"`
+	Downloads    map[string]Download    `toml:"downloads"`
+	Certificates map[string]Certificate `toml:"certificates"`
+	Commands     map[string]Command     `toml:"commands"`
 }
 
 // Pod defines the project's Podman pod.
@@ -146,7 +145,6 @@ func Load(ctx context.Context, options Options) (*Project, error) {
 	if err != nil {
 		return nil, fmt.Errorf("validate configuration %q: %w", path, err)
 	}
-	project.setDiagnosticRedactor(placeholders, resources)
 	if err := ctx.Err(); err != nil {
 		return nil, publishError(err)
 	}

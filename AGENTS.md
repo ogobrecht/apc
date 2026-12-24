@@ -4,7 +4,7 @@
 
 `apc` (a pod cli / a playground commander / another podman compose) is a Go CLI for managing one Podman pod from an `apc.toml` project configuration. The central networking model is that services in a Podman pod share a network namespace and communicate through `localhost:<port>`.
 
-Do not use it for production - it is insecure by design and meant for local development and prototyping.
+APC is insecure by design and intended only for local development and prototyping. Follow the [safety rules](docs/implementation.md#safety) for configuration values and diagnostics.
 
 ## Source of truth
 
@@ -23,7 +23,7 @@ When a requirement remains undecided, record it under “Open decisions” in th
 - Read relevant source before editing. Make the smallest change that solves the requested task and preserve existing public behavior unless asked to change it.
 - Use idiomatic Go, `gofmt`, documented exported identifiers, wrapped errors, context cancellation/timeouts for external processes and downloads, and dependency injection instead of global mutable state.
 - Ask before adding a dependency, changing the public CLI or config/JSON schema, or changing security-sensitive certificate/trust-store behavior.
-- Never run destructive Podman operations unless explicitly requested. Never log secrets or private keys.
+- Never run destructive Podman operations unless explicitly requested. Do not add automatic masking of configuration values. Avoid dumping credentials or private key material into diagnostics.
 - Do not commit generated files, binaries, editor settings, or local environment files. Keep commits focused with concise imperative messages; do not push directly to `main` unless explicitly asked.
 
 ## Required checks for code changes

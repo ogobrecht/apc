@@ -94,12 +94,11 @@ func (inv *clientInvocation) prepare(ctx context.Context, project *config.Projec
 	if err != nil {
 		return err
 	}
-	diagnostics := project.DiagnosticWriter(streams.Stderr)
-	if err := reconcileClientLaunches(ctx, inv.adapter, backend, inv.lifecycle, diagnostics); err != nil {
+	if err := reconcileClientLaunches(ctx, inv.adapter, backend, inv.lifecycle, streams.Stderr); err != nil {
 		return err
 	}
 	client := project.Clients[inv.launch.Client]
-	if err := prepareImage(ctx, inv.adapter, client.Image, diagnostics); err != nil {
+	if err := prepareImage(ctx, inv.adapter, client.Image, streams.Stderr); err != nil {
 		return err
 	}
 	if err := checkBindSources(client.Volumes); err != nil {

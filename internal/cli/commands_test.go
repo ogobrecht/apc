@@ -104,7 +104,7 @@ command = ['./missing']
 	}
 }
 
-func TestCustomCommandRedactsReferencedExecutable(t *testing.T) {
+func TestCustomCommandReportsReferencedExecutable(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "apc.toml")
 	const value = "apc-missing-private-command"
 	project := `version = 1
@@ -129,8 +129,8 @@ command = ['{{env.web.PRIVATE_COMMAND}}']
 		t.Fatalf("want failure to start the resolved executable, got %v", err)
 	}
 	for _, diagnostic := range []string{err.Error(), stderr.String()} {
-		if strings.Contains(diagnostic, value) || !strings.Contains(diagnostic, "[redacted]") {
-			t.Errorf("want redacted diagnostic, got %q", diagnostic)
+		if !strings.Contains(diagnostic, value) {
+			t.Errorf("want resolved executable in diagnostic, got %q", diagnostic)
 		}
 	}
 }

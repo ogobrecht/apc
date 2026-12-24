@@ -24,7 +24,7 @@ APC splits explicit assignments at the first `=` and keeps empty values. It igno
 
 Environment references expand before runtime validation in the same TOML string values as `{{cwd}}`. Within an `environment` entry, put the reference after the first `=`. Table names and keys stay literal. References can point forward or chain across multiple services and clients. Text beginning with `{{env.` must form a valid reference. APC fails configuration loading on malformed or missing references and cycles, reporting the affected field without printing the input value. Substitution does not rescan inserted text for placeholders.
 
-APC redacts referenced values in its diagnostics. Container logs, custom command streams, inspection JSON, and the configuration export can contain values as used at runtime.
+Resolved values can appear in diagnostics, dashboard details, inspection JSON, and workload output. See the [local development safety rules](implementation.md#safety).
 
 ## Schema version 1
 
@@ -39,7 +39,7 @@ This table is the v1 field inventory. Named entries use TOML tables keyed by the
 | `[services.<name>]` | Table | One or more | Long-lived service container definition. Its unique, case-sensitive name must match `^[a-z]+[a-z0-9]*$` and have at most 60 characters. The name `infra` is reserved. |
 | `services.<name>.image` | String | Yes | Container image reference interpreted by Podman. |
 | `services.<name>.command` | Array of strings | No | Executable and arguments, as shown in the example. |
-| `services.<name>.environment` | Array of strings | No | Environment entries interpreted by Podman. Explicit `NAME=value` assignments are available to [environment references](#environment-references). Values must not be logged. |
+| `services.<name>.environment` | Array of strings | No | Environment entries interpreted by Podman. Explicit `NAME=value` assignments are available to [environment references](#environment-references). |
 | `services.<name>.ports` | Array of strings | No | Podman port mappings using `[hostIP:][hostPort:]containerPort[/protocol]`, for example `127.0.0.1:8080:80`. Host ports must be unique across all services and clients. |
 | `services.<name>.volumes` | Array of strings | No | Volume/bind mount specifications. Sources starting with `/`, `.` or `..` are host paths; other sources are named volumes. Relative host paths resolve from the config directory. |
 | `[clients.<name>]` | Table | Optional | On-demand container definition; `<name>` is its unique, case-sensitive client name, must match `^[a-z]+[a-z0-9]*$` and have at most 60 characters. The name `infra` is reserved. Uses the same fields as a service unless otherwise specified. |
@@ -186,7 +186,7 @@ key private and out of version control. Restart the Service with
 ## Validation and invariants
 
 - Validate TOML and schema before any Podman call. Reject unknown keys/fields with precise errors, including line information where available.
-- Identify the failing configuration stage and file when available, with the field or line where it can be determined. Omit raw TOML excerpts and sensitive values from diagnostics.
+- Identify the failing configuration stage and file when available, with the field or line where it can be determined. Report parsing and shape errors without dumping the raw TOML document.
 - Match the entire name. Pod and custom-command names must match `^[a-z0-9_-]+$`. Service and client names must match `^[a-z]+[a-z0-9]*$` and may have at most 60 characters.
 - TOML table keys provide unique names within each section. Names and references are case-sensitive. Service and client names must also be unique across both sections because they share the managed container-name namespace: both would otherwise produce the same `<pod-name>-<entry-name>` container name. Allowing them to share a key would require role-qualified container names, which are not part of the current naming convention.
 - Reserve `infra`: reject it as `pod.name`, a service name, or a client name. The infra container uses this suffix in the managed container naming convention.
@@ -223,7 +223,7 @@ Read the selected configuration once for each load. Validate and export from the
 - Add a top-level `env` object keyed by service or client name. Each entry maps explicitly assigned environment keys to resolved strings, including substitutions for `{{cwd}}` and environment references. A service or client with no explicit assignments has an empty object. Define the assignments in `environment` arrays in TOML. `env` is generated during loading.
 - Represent named TOML sections as JSON objects keyed by their TOML table keys: `services`, `clients`, `downloads`, `certificates`, and `commands`. The object key is the entry identity; values do not need a duplicate `name` field.
 - Keep ports, volumes, and paths as configured strings, including relative paths. Do not normalize values, resolve paths, or insert runtime defaults into the export. Absent fields remain absent; explicitly empty arrays and tables remain empty JSON arrays and objects. Preserve array order; JSON object key order is not part of the contract.
-- Preserve the original `environment` arrays, including their literal placeholders. Export their original strings and the resolved values under `env` without redaction. Use ordinary generated-file permissions subject to the platform's normal file-creation rules; no special secret-specific permission policy is required. APC is for local development and easy prototyping, not production use.
+- Preserve the original `environment` arrays, including their literal placeholders. Export their original strings and the resolved values under `env` without redaction. Use ordinary generated-file permissions subject to the platform's normal file-creation rules; no special secret-specific permission policy is required.
 - Reject the load before writing if the export destination refers to the same file as the selected source, including through a file alias.
 - Write to a temporary file and publish it atomically. Preserve an existing export if validation or publication fails. When loads publish concurrently, the last successful publication determines the complete JSON document on disk.
 - When the managed directory has yet to be created, APC checks its filesystem identity after creating it and before publishing the export. A rejected path overlap at this stage can leave an empty `.apc/` directory.

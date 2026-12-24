@@ -46,7 +46,7 @@ func newLogsCommand(loadProject func(*cobra.Command) (*config.Project, error), a
 					printMissingService(cmd, name)
 				},
 			})
-			return project.DiagnosticError(err)
+			return err
 		},
 	}
 	cmd.Flags().BoolVarP(&follow, "follow", "f", false, "Follow log output")

@@ -22,19 +22,17 @@ func newPullCommand(loadProject func(*cobra.Command) (*config.Project, error), a
 				return err
 			}
 			err = service.PullProject(cmd.Context(), adapter, project, service.PullOptions{
-				Fetcher: downloadFetcher(cmd, project),
-				Stderr:  project.DiagnosticWriter(cmd.ErrOrStderr()),
+				Fetcher: downloadFetcher(cmd),
+				Stderr:  cmd.ErrOrStderr(),
 				ImageResult: func(result service.ImagePullResult) {
-					result.Reference = project.DiagnosticText(result.Reference)
 					printImagePullResult(cmd, result)
 				},
 				DownloadResult: func(name string, result downloads.Result, err error) {
 					extractionConfigured := project.Downloads[name].ExtractTo != nil
-					result.Path = project.DiagnosticText(result.Path)
 					printDownloadResult(cmd, name, result, extractionConfigured, err)
 				},
 			})
-			return project.DiagnosticError(err)
+			return err
 		},
 	}
 }
@@ -75,14 +73,14 @@ func printDownloadResult(cmd *cobra.Command, name string, result downloads.Resul
 	fmt.Fprintf(cmd.OutOrStdout(), "Download %q: %s (%q)\n", name, status, result.Path)
 }
 
-func downloadFetcher(cmd *cobra.Command, project *config.Project) downloads.Fetcher {
+func downloadFetcher(cmd *cobra.Command) downloads.Fetcher {
 	return downloads.Fetcher{
 		Warn: func(path string) {
-			cmd.PrintErrf("Warning: replacing download output %q\n", project.DiagnosticText(path))
+			cmd.PrintErrf("Warning: replacing download output %q\n", path)
 		},
 		WarnMissingArchive: func(archive, destination string) {
 			cmd.PrintErrf("Warning: skipping missing archive %q because extraction destination %q already exists\n",
-				project.DiagnosticText(archive), project.DiagnosticText(destination))
+				archive, destination)
 		},
 		Progress: func(name string) downloads.TransferProgress {
 			return reportDownloadProgress(cmd.ErrOrStderr(), name)

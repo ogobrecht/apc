@@ -123,7 +123,7 @@ extract_to = "extracted"
 	}
 }
 
-func TestDashboardRedactsReferencedImageAfterInspection(t *testing.T) {
+func TestDashboardDisplaysReferencedImage(t *testing.T) {
 	dir := t.TempDir()
 	data := `version = 1
 [pod]
@@ -139,16 +139,16 @@ environment = ['TOKEN=private-fixture-image']
 	if err != nil {
 		t.Fatal(err)
 	}
+	const image = "example.org/private-fixture-image:latest"
 	query := NewDashboard(&dashboardInspector{
 		podErr: podman.ErrPodMissing,
-		images: map[string]bool{"example.org/private-fixture-image:latest": true},
+		images: map[string]bool{image: true},
 	}, project)
-	const display = "example.org/[redacted]:latest"
-	assertDashboardRows(t, query.Configured(), ImagesView, display+"=unknown")
+	assertDashboardRows(t, query.Configured(), ImagesView, image+"=unknown")
 	snapshot := query.Refresh(t.Context())
-	assertDashboardRows(t, snapshot, ImagesView, display+"=present")
-	if got := snapshot.Views[ImagesView].Rows[0].Details["Image"]; got != display {
-		t.Errorf("image detail = %q, want %q", got, display)
+	assertDashboardRows(t, snapshot, ImagesView, image+"=present")
+	if got := snapshot.Views[ImagesView].Rows[0].Details["Image"]; got != image {
+		t.Errorf("image detail = %q, want %q", got, image)
 	}
 }
 
