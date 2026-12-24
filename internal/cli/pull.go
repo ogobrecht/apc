@@ -21,7 +21,7 @@ func newPullCommand(loadProject func(*cobra.Command) (*config.Project, error), a
 			if err != nil {
 				return err
 			}
-			return service.PullProject(cmd.Context(), adapter, project, service.PullOptions{
+			err = service.PullProject(cmd.Context(), adapter, project, service.PullOptions{
 				Fetcher: downloadFetcher(cmd),
 				Stderr:  cmd.ErrOrStderr(),
 				ImageResult: func(result service.ImagePullResult) {
@@ -32,6 +32,7 @@ func newPullCommand(loadProject func(*cobra.Command) (*config.Project, error), a
 					printDownloadResult(cmd, name, result, extractionConfigured, err)
 				},
 			})
+			return err
 		},
 	}
 }
@@ -78,7 +79,8 @@ func downloadFetcher(cmd *cobra.Command) downloads.Fetcher {
 			cmd.PrintErrf("Warning: replacing download output %q\n", path)
 		},
 		WarnMissingArchive: func(archive, destination string) {
-			cmd.PrintErrf("Warning: skipping missing archive %q because extraction destination %q already exists\n", archive, destination)
+			cmd.PrintErrf("Warning: skipping missing archive %q because extraction destination %q already exists\n",
+				archive, destination)
 		},
 		Progress: func(name string) downloads.TransferProgress {
 			return reportDownloadProgress(cmd.ErrOrStderr(), name)

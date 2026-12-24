@@ -15,6 +15,61 @@ import (
 	"github.com/ogobrecht/apc/internal/projectstate"
 )
 
+func TestPullReportsReferencedImageAndDownloadPath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Podman fixture executable requires a POSIX shell")
+	}
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	const private = "private-fixture-value"
+	project := `version = 1
+[pod]
+name = 'demo'
+[services.web]
+image = 'example.org/{{env.web.PRIVATE}}:latest'
+environment = ['PRIVATE=` + private + `', 'TARGET=unused/../normalized-private-path']
+[downloads.notes]
+source = './notes.txt'
+target = './{{env.web.TARGET}}.txt'
+`
+	for name, contents := range map[string]string{
+		"apc.toml":  project,
+		"notes.txt": "fixture",
+		"podman":    "#!/bin/sh\nprintf '%s' \"$4\" > image-argument\nprintf 'registry rejected %s\\n' \"$4\" >&2\nexit 125\n",
+	} {
+		if err := os.WriteFile(name, []byte(contents), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var stdout, stderr bytes.Buffer
+	cmd := cli.NewRootCommand("dev")
+	cmd.SetArgs([]string{"pull"})
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	err := cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), "registry rejected") {
+		t.Fatalf("want registry failure, got %v", err)
+	}
+	imageRef := "example.org/" + private + ":latest"
+	if !strings.Contains(stdout.String(), imageRef) || !strings.Contains(stdout.String(), "normalized-private-path.txt") {
+		t.Errorf("want resolved image and download path in stdout, got %q", stdout.String())
+	}
+	for _, diagnostic := range []string{stderr.String(), err.Error()} {
+		if !strings.Contains(diagnostic, imageRef) {
+			t.Errorf("want resolved image in diagnostic, got %q", diagnostic)
+		}
+	}
+	image, err := os.ReadFile("image-argument")
+	if err != nil || string(image) != imageRef {
+		t.Fatalf("image argument = %q, err = %v", image, err)
+	}
+	download, err := os.ReadFile("normalized-private-path.txt")
+	if err != nil || string(download) != "fixture" {
+		t.Fatalf("download contents = %q, err = %v", download, err)
+	}
+}
+
 func TestPullProject(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Podman fixture executable requires a POSIX shell")

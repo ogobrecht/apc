@@ -123,6 +123,35 @@ extract_to = "extracted"
 	}
 }
 
+func TestDashboardDisplaysReferencedImage(t *testing.T) {
+	dir := t.TempDir()
+	data := `version = 1
+[pod]
+name = 'demo'
+[services.web]
+image = 'example.org/{{env.web.TOKEN}}:latest'
+environment = ['TOKEN=private-fixture-image']
+`
+	if err := os.WriteFile(filepath.Join(dir, "apc.toml"), []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	project, err := config.Load(t.Context(), config.Options{Directory: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const image = "example.org/private-fixture-image:latest"
+	query := NewDashboard(&dashboardInspector{
+		podErr: podman.ErrPodMissing,
+		images: map[string]bool{image: true},
+	}, project)
+	assertDashboardRows(t, query.Configured(), ImagesView, image+"=unknown")
+	snapshot := query.Refresh(t.Context())
+	assertDashboardRows(t, snapshot, ImagesView, image+"=present")
+	if got := snapshot.Views[ImagesView].Rows[0].Details["Image"]; got != image {
+		t.Errorf("image detail = %q, want %q", got, image)
+	}
+}
+
 func assertDashboardRows(t *testing.T, snapshot DashboardSnapshot, view DashboardView, want ...string) {
 	t.Helper()
 	var got []string

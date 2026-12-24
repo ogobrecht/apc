@@ -14,6 +14,7 @@ import (
 
 	"github.com/ogobrecht/apc/internal/config"
 	"github.com/ogobrecht/apc/internal/projectstate"
+	"github.com/pelletier/go-toml/v2"
 )
 
 const minimal = "version = 1\n[pod]\nname = 'demo'\n[services.web]\nimage = 'example/web'\n"
@@ -87,7 +88,7 @@ func TestWorkingDirectorySubstitution(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "project", "apc.toml")
-	writeFile(t, path, minimal+`volumes = ["{{cwd}}:/workdir", "./data:/data"]
+	input := minimal + `volumes = ["{{cwd}}:/workdir", "./data:/data"]
 [clients.sqlcl]
 image = "example/sqlcl"
 volumes = ['{{cwd}}:/workdir']
@@ -98,7 +99,8 @@ environment = ["PATHS={{cwd}},{{cwd}}"]
 source = "{{cwd}}/input.zip"
 target = "output.zip"
 extract_to = "{{cwd}}/extracted"
-`)
+`
+	writeFile(t, path, input)
 
 	project, err := config.Load(t.Context(), config.Options{Path: "../project/apc.toml"})
 	if err != nil {
@@ -120,13 +122,102 @@ extract_to = "{{cwd}}/extracted"
 	if archive.Source != filepath.Join(cwd, "input.zip") || archive.ExtractTo == nil || *archive.ExtractTo != filepath.Join(cwd, "extracted") {
 		t.Errorf("unexpected archive paths: %+v", archive)
 	}
-	export := readFile(t, filepath.Join(project.Directory, ".apc/config.json"))
-	if strings.Contains(string(export), cwd) || !strings.Contains(string(export), `"{{cwd}}:/workdir"`) {
-		t.Errorf("export should preserve the placeholder: %s", export)
+	var exported map[string]any
+	if err := json.Unmarshal([]byte(readFile(t, filepath.Join(project.Directory, ".apc/config.json"))), &exported); err != nil {
+		t.Fatal(err)
+	}
+	wantEnv := map[string]any{"web": map[string]any{}, "sqlcl": map[string]any{"PATHS": cwd + "," + cwd}}
+	if !reflect.DeepEqual(exported["env"], wantEnv) {
+		t.Errorf("exported env = %#v, want %#v", exported["env"], wantEnv)
+	}
+	delete(exported, "env")
+	var parsed map[string]any
+	if err := toml.Unmarshal([]byte(input), &parsed); err != nil {
+		t.Fatal(err)
+	}
+	wantJSON, err := json.Marshal(parsed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want map[string]any
+	if err := json.Unmarshal(wantJSON, &want); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(exported, want) {
+		t.Errorf("exported TOML fields = %#v, want %#v", exported, want)
 	}
 }
 
-func TestExportMirrorsTOML(t *testing.T) {
+func TestEnvironmentReferences(t *testing.T) {
+	dir := t.TempDir()
+	invocation := filepath.Join(dir, "{{env.web.EMPTY}} {{cwd}}")
+	if err := os.Mkdir(invocation, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(invocation)
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "apc.toml")
+	writeFile(t, path, minimal+`environment = ["FORWARD={{env.ords.PASS}}", "EMPTY=", "MODE=dev", " MODE=prod", "MODE", "APP.MODE=x=y", "CWD={{cwd}}"]
+volumes = ["{{env.web.CWD}}:/workdir"]
+[pod.labels]
+"{{env.web.FORWARD}}" = "{{env.web.FORWARD}}"
+[services.ords]
+image = "example/ords"
+environment = ["PASS={{env.sqlcl.PASS}}"]
+[services.empty]
+image = "example/empty"
+[clients.sqlcl]
+image = "example/sqlcl"
+environment = ["PASS={{env.web.MODE}}:{{env.web.APP.MODE}}{{env.web.EMPTY}}", "HOST_*"]
+[commands.run]
+command = ["echo", "{{cwd}}:{{env.web.CWD}}:{{env.web.FORWARD}}:{{env.web.EMPTY}}"]
+`)
+
+	project, err := config.Load(t.Context(), config.Options{Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantEnv := map[string]map[string]string{
+		"web":   {"FORWARD": "prod:x=y", "EMPTY": "", "MODE": "prod", "APP.MODE": "x=y", "CWD": cwd},
+		"ords":  {"PASS": "prod:x=y"},
+		"empty": {},
+		"sqlcl": {"PASS": "prod:x=y"},
+	}
+	wantServiceEntries := []string{"FORWARD=prod:x=y", "EMPTY=", "MODE=dev", " MODE=prod", "MODE", "APP.MODE=x=y", "CWD=" + cwd}
+	if got := project.Services["web"].Environment; !reflect.DeepEqual(got, wantServiceEntries) {
+		t.Errorf("service environment = %q, want %q", got, wantServiceEntries)
+	}
+	if got := project.Services["web"].Volumes[0]; got != cwd+":/workdir" {
+		t.Errorf("service volume = %q", got)
+	}
+	if got := project.Clients["sqlcl"].Environment; !reflect.DeepEqual(got, []string{"PASS=prod:x=y", "HOST_*"}) {
+		t.Errorf("client environment = %q", got)
+	}
+	if got := project.Commands["run"].Command[1]; got != cwd+":"+cwd+":prod:x=y:" {
+		t.Errorf("command argument = %q", got)
+	}
+	if got := project.Pod.Labels["{{env.web.FORWARD}}"]; got != "prod:x=y" {
+		t.Errorf("label value = %q", got)
+	}
+	var exported struct {
+		Env      map[string]map[string]string
+		Services map[string]struct{ Environment []string }
+	}
+	if err := json.Unmarshal([]byte(readFile(t, filepath.Join(dir, ".apc/config.json"))), &exported); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(exported.Env, wantEnv) {
+		t.Errorf("exported env = %#v, want %#v", exported.Env, wantEnv)
+	}
+	if got := exported.Services["web"].Environment[0]; got != "FORWARD={{env.ords.PASS}}" {
+		t.Errorf("exported environment entry = %q", got)
+	}
+}
+
+func TestExportPreservesTOMLAndAddsEnvironment(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "apc.toml"), `version = 1
 [clients]
@@ -164,6 +255,7 @@ key_algorithm = "rsa"
 	  "version": 1,
 	  "clients": {},
 	  "pod": {"name": "demo", "labels": {}},
+	  "env": {"web": {"SECRET": "sample"}, "ords": {}},
 	  "services": {"web": {
 	    "image": "example/web",
 	    "command": [],
@@ -229,6 +321,15 @@ func TestValidationPreservesExport(t *testing.T) {
 		{"image type", strings.Replace(minimal, "'example/web'", "false", 1), []string{"services.web.image", "line"}},
 		{"arrays of tables", strings.Replace(minimal, "[services.web]", "[[services.web]]", 1), []string{"services.web", "line"}},
 		{"environment type", minimal + "environment = ['DO_NOT_PRINT', 7]\n", []string{"services.web.environment", "line"}},
+		{"missing environment target", minimal + "command = ['{{env.web.DO_NOT_PRINT}}']\n", []string{"services.web.command[0]", "no explicit assignment"}},
+		{"environment reference to host entry", minimal + "environment = ['HOST', 'TEST={{env.web.HOST}}']\n", []string{"services.web.environment[1]", "no explicit assignment"}},
+		{"environment reference wrong case", minimal + "environment = ['Key=DO_NOT_PRINT', 'TEST={{env.web.KEY}}']\n", []string{"services.web.environment[1]", "no explicit assignment"}},
+		{"malformed environment reference", minimal + "environment = ['TEST={{env.web.DO_NOT_PRINT }}']\n", []string{"services.web.environment[0]", "malformed environment reference"}},
+		{"unclosed environment reference", minimal + "command = ['{{env.web.DO_NOT_PRINT']\n", []string{"services.web.command[0]", "malformed environment reference"}},
+		{"environment reference in assignment name", minimal + "environment = ['{{env.web.DO_NOT_PRINT}}=x']\n", []string{"services.web.environment[0]", "after '='"}},
+		{"environment reference in bare entry", minimal + "environment = ['{{env.web.DO_NOT_PRINT}}']\n", []string{"services.web.environment[0]", "after '='"}},
+		{"environment reference cycle", minimal + "environment = ['A={{env.app.B}}']\n[clients.app]\nimage = 'example/app'\nenvironment = ['B=DO_NOT_PRINT{{env.web.A}}']\n", []string{"services.web.environment[0]", "clients.app.environment[0]", "cycle"}},
+		{"generated environment field in TOML", minimal + "[env.web]\nX = 'DO_NOT_PRINT'\n", []string{"unknown field", "env"}},
 		{"infra service", strings.Replace(minimal, "services.web", "services.infra", 1), []string{"services.infra"}},
 		{"invalid client name", minimal + "[clients.app_1]\nimage = 'example/app'\n", []string{"clients.app_1"}},
 		{"long client name", minimal + "[clients." + strings.Repeat("x", 61) + "]\nimage = 'example/app'\n", []string{"clients."}},
@@ -477,7 +578,7 @@ func TestConcurrentLoadsPublishCompleteSnapshots(t *testing.T) {
 	for _, opt := range options {
 		name := strings.TrimSuffix(opt.Path, ".toml")
 		input := strings.Replace(minimal, "name = 'demo'", fmt.Sprintf("name = '%s'", name), 1)
-		input += fmt.Sprintf("environment = [%q]\n", strings.Repeat(name, 16<<10))
+		input += fmt.Sprintf("environment = [%q]\n", "VALUE="+strings.Repeat(name, 16<<10))
 		writeFile(t, filepath.Join(dir, opt.Path), input)
 		if _, err := config.Load(t.Context(), opt); err != nil {
 			t.Fatal(err)

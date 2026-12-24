@@ -104,6 +104,37 @@ command = ['./missing']
 	}
 }
 
+func TestCustomCommandReportsReferencedExecutable(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "apc.toml")
+	const value = "apc-missing-private-command"
+	project := `version = 1
+[pod]
+name = 'demo'
+[services.web]
+image = 'example/web'
+environment = ['PRIVATE_COMMAND=` + value + `']
+[commands.run-local]
+command = ['{{env.web.PRIVATE_COMMAND}}']
+`
+	if err := os.WriteFile(path, []byte(project), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	cmd := cli.NewRootCommand("dev")
+	cmd.SetArgs([]string{"--config", path, "run-local"})
+	cmd.SetErr(&stderr)
+	err := cmd.Execute()
+	var execErr *exec.Error
+	if !errors.As(err, &execErr) || execErr.Name != value || cli.ExitCode(err) != 1 {
+		t.Fatalf("want failure to start the resolved executable, got %v", err)
+	}
+	for _, diagnostic := range []string{err.Error(), stderr.String()} {
+		if !strings.Contains(diagnostic, value) {
+			t.Errorf("want resolved executable in diagnostic, got %q", diagnostic)
+		}
+	}
+}
+
 func TestHostCommandProcess(t *testing.T) {
 	if os.Getenv("APC_TEST_HOST_COMMAND") == "" {
 		return

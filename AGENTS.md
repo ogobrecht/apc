@@ -4,7 +4,7 @@
 
 `apc` (a pod cli / a playground commander / another podman compose) is a Go CLI for managing one Podman pod from an `apc.toml` project configuration. The central networking model is that services in a Podman pod share a network namespace and communicate through `localhost:<port>`.
 
-Do not use it for production - it is insecure by design and meant for local development and prototyping.
+APC is insecure by design and intended only for local development and prototyping. Follow the [safety rules](docs/implementation.md#safety) for configuration values and diagnostics.
 
 ## Source of truth
 
@@ -18,12 +18,12 @@ When a requirement remains undecided, record it under “Open decisions” in th
 ## Development rules
 
 - Ignore `workdir/`; it is private user material. Do not read, edit, or use its contents as project requirements unless explicitly asked.
-- Use Go and Cobra; use TOML specifically via `github.com/pelletier/go-toml/v2`. Export the parsed TOML data as-is using standard-library `encoding/json`. Prefer the standard library before adding dependencies.
+- Use Go and Cobra; use TOML specifically via `github.com/pelletier/go-toml/v2`. Preserve the parsed TOML fields in the JSON export and add the derived `env` object as specified in [docs/configuration.md](docs/configuration.md#configuration-json-export). Use standard-library `encoding/json` and prefer the standard library before adding dependencies.
 - Keep `cmd/apc/` to the entry point. Keep business logic out of the CLI and TUI adapters; put orchestration in `internal/service/`.
 - Read relevant source before editing. Make the smallest change that solves the requested task and preserve existing public behavior unless asked to change it.
 - Use idiomatic Go, `gofmt`, documented exported identifiers, wrapped errors, context cancellation/timeouts for external processes and downloads, and dependency injection instead of global mutable state.
 - Ask before adding a dependency, changing the public CLI or config/JSON schema, or changing security-sensitive certificate/trust-store behavior.
-- Never run destructive Podman operations unless explicitly requested. Never log secrets or private keys.
+- Never run destructive Podman operations unless explicitly requested. Do not add automatic masking of configuration values. Avoid dumping credentials or private key material into diagnostics.
 - Do not commit generated files, binaries, editor settings, or local environment files. Keep commits focused with concise imperative messages; do not push directly to `main` unless explicitly asked.
 
 ## Required checks for code changes

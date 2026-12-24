@@ -21,13 +21,14 @@ func newLifecycleCommand(use, short string, loadProject func(*cobra.Command) (*c
 			if err != nil {
 				return err
 			}
-			return run(cmd.Context(), project, args, func(result service.LifecycleResult) {
+			err = run(cmd.Context(), project, args, func(result service.LifecycleResult) {
 				resource := "Service"
 				if result.Pod {
 					resource = "Pod"
 				}
 				fmt.Fprintf(cmd.OutOrStdout(), "%s %q: %s\n", resource, result.Name, result.Status)
 			})
+			return err
 		},
 	}
 }

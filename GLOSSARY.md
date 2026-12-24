@@ -37,5 +37,8 @@ A configured on-demand workload that runs in the **project pod** for a custom co
 **Client invocation**:
 One execution of a custom command targeting a **Client**, with a temporary container dedicated to that execution.
 
+**Environment reference**:
+A placeholder for the value of an environment variable explicitly assigned in the **project configuration** of a named **Service** or **Client**.
+
 **Download**:
 A named project configuration entry that identifies a source, a local target, and optionally a directory for the extracted archive contents.

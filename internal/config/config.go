@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/pelletier/go-toml/v2"
 
@@ -132,7 +131,8 @@ func Load(ctx context.Context, options Options) (*Project, error) {
 	case !errors.Is(err, projectstate.ErrMissing):
 		return nil, publishError(err)
 	}
-	if err := project.expandWorkingDirectory(); err != nil {
+	placeholders, err := project.expandPlaceholders()
+	if err != nil {
 		return nil, fmt.Errorf("validate configuration %q: %w", path, err)
 	}
 	if err := project.validate(options.ReservedCommands); err != nil {
@@ -160,61 +160,53 @@ func Load(ctx context.Context, options Options) (*Project, error) {
 			return nil, fmt.Errorf("validate configuration %q: %w", path, err)
 		}
 	}
+	raw["env"] = placeholders.resolved
 	if err := publishJSON(ctx, root, dir, raw, source, (*os.Root).Rename); err != nil {
 		return nil, publishError(err)
 	}
 	return project, nil
 }
 
-func (project *Project) expandWorkingDirectory() error {
-	const placeholder = "{{cwd}}"
-	workingDirectory := sync.OnceValues(os.Getwd)
-	var lookupError error
-	expandStrings(reflect.ValueOf(project), func(value string) string {
-		if !strings.Contains(value, placeholder) {
-			return value
-		}
-		directory, err := workingDirectory()
-		if err != nil {
-			lookupError = err
-			return value
-		}
-		return strings.ReplaceAll(value, placeholder, directory)
-	})
-	if lookupError != nil {
-		return fmt.Errorf("resolve {{cwd}}: %w", lookupError)
-	}
-	return nil
-}
-
 // expandStrings walks decoded TOML values and leaves map keys and runtime fields alone.
-func expandStrings(value reflect.Value, expand func(string) string) {
+func expandStrings(value reflect.Value, path string, expand func(string, string) (string, error)) error {
 	switch value.Kind() {
 	case reflect.String:
-		value.SetString(expand(value.String()))
+		expanded, err := expand(value.String(), path)
+		if err != nil {
+			return err
+		}
+		value.SetString(expanded)
 	case reflect.Pointer:
 		if !value.IsNil() {
-			expandStrings(value.Elem(), expand)
+			return expandStrings(value.Elem(), path, expand)
 		}
 	case reflect.Struct:
 		for i := range value.NumField() {
-			if value.Type().Field(i).Tag.Get("toml") != "-" {
-				expandStrings(value.Field(i), expand)
+			if key := value.Type().Field(i).Tag.Get("toml"); key != "-" {
+				if err := expandStrings(value.Field(i), childPath(path, key), expand); err != nil {
+					return err
+				}
 			}
 		}
 	case reflect.Slice:
 		for i := range value.Len() {
-			expandStrings(value.Index(i), expand)
+			if err := expandStrings(value.Index(i), fmt.Sprintf("%s[%d]", path, i), expand); err != nil {
+				return err
+			}
 		}
 	case reflect.Map:
-		entries := value.MapRange()
+		keys := value.MapKeys()
+		slices.SortFunc(keys, func(a, b reflect.Value) int { return strings.Compare(a.String(), b.String()) })
 		entry := reflect.New(value.Type().Elem()).Elem()
-		for entries.Next() {
-			entry.SetIterValue(entries)
-			expandStrings(entry, expand)
-			value.SetMapIndex(entries.Key(), entry)
+		for _, key := range keys {
+			entry.Set(value.MapIndex(key))
+			if err := expandStrings(entry, childPath(path, key.String()), expand); err != nil {
+				return err
+			}
+			value.SetMapIndex(key, entry)
 		}
 	}
+	return nil
 }
 
 func selectConfig(dir, explicit string) (string, error) {

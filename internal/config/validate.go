@@ -43,11 +43,6 @@ func (p *Project) validate(reserved []string) error {
 	if len(p.Services) == 0 {
 		return fmt.Errorf("services: at least one service is required")
 	}
-	for _, name := range sortedKeys(p.Clients) {
-		if _, exists := p.Services[name]; exists {
-			return fmt.Errorf("%s: name is already used by a service", childPath("clients", name))
-		}
-	}
 	hostPorts := make(map[int]string)
 	if err := p.validateContainers("services", p.Services, hostPorts); err != nil {
 		return err

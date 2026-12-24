@@ -46,9 +46,10 @@ func newCertsInstallRootCommand(loadProject func(*cobra.Command) (*config.Projec
 			if err != nil {
 				return err
 			}
-			return service.InstallProjectRoot(cmd.Context(), project, func(result certs.TrustResult) {
+			err = service.InstallProjectRoot(cmd.Context(), project, func(result certs.TrustResult) {
 				printTrustResult(cmd, result)
 			})
+			return err
 		},
 	}
 }

@@ -2,7 +2,7 @@
 
 ## Architecture and technology
 
-- Go, Cobra, TOML specifically via `github.com/pelletier/go-toml/v2`, standard-library `encoding/json` for JSON serialization, Bubble Tea/Bubbles/Lipgloss for the TUI, and standard-library certificate primitives. Export the data parsed by `go-toml/v2` as-is, as specified in [configuration](configuration.md#configuration-json-export).
+- Go, Cobra, TOML specifically via `github.com/pelletier/go-toml/v2`, standard-library `encoding/json` for JSON serialization, Bubble Tea/Bubbles/Lipgloss for the TUI, and standard-library certificate primitives. Export the data parsed by `go-toml/v2` and the derived environment values as specified in [configuration](configuration.md#configuration-json-export).
 - Prefer standard-library capabilities before adding a dependency; choose maintained, permissively licensed dependencies.
 - Keep `cmd/apc/` to the entry point.
 - Keep platform-specific paths, permissions, process handling, and certificate trust-store behavior behind small, testable abstractions. Linux, macOS, and Windows support is required for the first release, including default Podman machines on macOS and Windows. Support rootless Podman on Linux; rootful Podman is outside the initial support guarantee. Use the selected local connection without silently switching modes; arbitrary remote connections are outside the initial support scope. Bind mounts must work for documented, machine-accessible host paths on all three platforms.
@@ -385,6 +385,9 @@ the attached CLI can exit while the Client remains running.
 
 ## Safety
 
+- APC is insecure by design and intended only for local development and prototyping.
+- Treat values in `apc.toml`, including resolved environment references, as ordinary configuration. APC does not mask them during processing. They can appear in CLI output, diagnostics, the dashboard, and the plaintext [configuration export](configuration.md#configuration-json-export). Developers who put credentials in the TOML are responsible for that exposure. Keep credentials that require protection outside the TOML and use [Podman-managed secrets](https://docs.podman.io/en/latest/markdown/podman-secret.1.html) in workflows that need them. The APC schema has no field for attaching Podman secrets.
+- Report the relevant setting, resource, or failure. Keep field-level drift diagnostics and existing backend error summaries. Avoid dumping credentials or private key material into diagnostics.
 - Be conservative with user workloads. For whole-pod removal, the selected pod and its members are the requested resources.
 - Lifecycle commands act without confirmation. Remove only the pod or service containers explicitly selected by the user; never remove named volumes or unrelated resources.
 - Do not expose host sockets, privileged containers, or host filesystem writes by default.

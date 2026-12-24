@@ -24,6 +24,8 @@ This document is the single source of truth for the public command surface. Comm
 
 `apc --version` does not discover or load project configuration or local state, even when they are invalid or corrupt.
 
+When command output includes a configured value, APC displays it without automatic masking. Lifecycle results show the actual pod or Service name. See the [local development safety rules](implementation.md#safety).
+
 ## Custom command execution
 
 For custom commands, APC recognizes root flags before the custom command name and passes every argument after the name literally to the command, including `--help` and `--`. Built-in commands retain Cobra flag behavior.
