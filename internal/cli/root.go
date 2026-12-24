@@ -31,7 +31,7 @@ func NewRootCommand(version string) *cobra.Command {
 		// Reserve the full contract, including commands scheduled for later issues.
 		ReservedCommands: []string{
 			validate.Name(), "start", "stop", "restart", "remove", "inspect",
-			"pull", "logs", "certs", "certs-install-root", "dashboard", "help", "completion",
+			"pull", "logs", "certificates", "dashboard", "help", "completion",
 		},
 	}
 	root.PersistentFlags().StringVar(&projectOptions.Path, "config", "", "Select a project configuration file")
@@ -59,8 +59,7 @@ func NewRootCommand(version string) *cobra.Command {
 		newDashboardCommand(loadProject, backend),
 		newLogsCommand(loadProject, backend),
 		newPullCommand(loadProject, backend),
-		newCertsCommand(loadProject),
-		newCertsInstallRootCommand(loadProject),
+		newCertificatesCommand(loadProject),
 		newStartCommand(loadProject, backend),
 		newStopCommand(loadProject, backend),
 		newRestartCommand(loadProject, backend),

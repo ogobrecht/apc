@@ -17,7 +17,7 @@ func TestRootCommand(t *testing.T) {
 	const custom = project + "[commands.greet]\ncommand = ['echo', 'hello']\n"
 	const customHeading = "Configured Commands:"
 	const customHelpError = "Cannot list configured custom commands:"
-	builtInHelp := []string{"Usage:", "apc [flags]", "Available Commands:", "  certs-install-root ", "  completion ", "  dashboard ", "  help ", "  validate ", "--config", "--version"}
+	builtInHelp := []string{"Usage:", "apc [flags]", "Available Commands:", "  certificates ", "  completion ", "  dashboard ", "  help ", "  validate ", "--config", "--version"}
 	tests := []struct {
 		name            string
 		args            []string
@@ -116,13 +116,23 @@ func TestRootCommand(t *testing.T) {
 			wantRootHelp: true,
 		},
 		{
-			name: "trust install command name is reserved",
+			name: "certificates command name is reserved",
 			args: []string{"--help"},
 			files: map[string]string{
-				"apc.toml": project + "[commands.certs-install-root]\ncommand = ['echo']\n",
+				"apc.toml": project + "[commands.certificates]\ncommand = ['echo']\n",
 			},
-			wantStderr:   "commands.certs-install-root: reserved command name",
+			wantStderr:   "commands.certificates: reserved command name",
 			wantRootHelp: true,
+		},
+		{
+			name: "former certificate command names are available to custom commands",
+			args: []string{"--help"},
+			files: map[string]string{
+				"apc.toml": project + "[commands.certs]\ncommand = ['echo']\n[commands.certs-install-root]\ncommand = ['echo']\n",
+			},
+			wantRootHelp:    true,
+			wantCommandList: "\n  certs\n  certs-install-root\n",
+			wantExport:      ".apc/config.json",
 		},
 		{
 			name:         "export failure",
