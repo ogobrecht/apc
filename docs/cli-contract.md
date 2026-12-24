@@ -29,7 +29,7 @@ When command output includes a configured value, APC displays it without automat
 
 For custom commands, APC recognizes root flags before the custom command name and passes every argument after the name literally to the command, including `--help` and `--`. Built-in commands retain Cobra flag behavior.
 
-Run `apc help <custom-name>` with the expanded name to see the configured command's usage and full expanded `description`. Commands with a missing or blank description show usage alone. Root help lists configured commands by expanded name and aligns the first nonblank line of each description in a column sized to the longest configured name. See the [TOML example](configuration.md#schema-version-1).
+Run `apc help <custom-name>` with the expanded name to see the configured command's usage and expanded `description`. Detailed help trims leading and trailing line breaks and preserves line breaks within the description. Commands with a missing or blank description show usage alone. Root help lists configured commands by expanded name and aligns the first nonblank line of each description in a column sized to the longest configured name. See the [TOML example](configuration.md#schema-version-1).
 
 A Service invocation requires the configured Service to be running in the verified project pod. If the Service is unavailable, APC reports an error without starting it. APC streams stdin, stdout, and stderr and returns the command's exit status. It allocates a TTY when stdin and stdout are both terminals, in which case output shares the terminal stream. APC reports exec session cleanup failures on stderr and preserves an existing nonzero command exit status.
 
@@ -37,7 +37,7 @@ A Client invocation requires a running, verified project pod. APC attempts to re
 
 ## Reserved command names
 
-Custom-command names must match the entire pattern `^[a-z0-9_-]+$`, as defined in [configuration validation](configuration.md#validation-and-invariants).
+Custom command names must match the entire pattern `^[a-z0-9]+[a-z0-9_-]+$`, as defined in [configuration validation](configuration.md#validation-and-invariants).
 
 Custom commands must not use any APC top-level command name: `validate`, `start`, `stop`, `restart`, `remove`, `inspect`, `pull`, `logs`, `certificates`, or `dashboard`. Cobra's `help` and `completion` are also reserved. Reject these names during configuration validation.
 

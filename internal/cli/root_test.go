@@ -49,10 +49,10 @@ func TestRootCommand(t *testing.T) {
 			name: "bare command lists discovered custom commands",
 			args: []string{},
 			files: map[string]string{
-				"apc.toml": custom + "[[commands]]\nname = 'another'\ncommand = ['echo']\n",
+				"apc.toml": custom + "[[commands]]\nname = '7_'\ncommand = ['echo']\n",
 			},
 			wantRootHelp:    true,
-			wantCommandList: "\n  another\n  greet\n",
+			wantCommandList: "\n  7_\n  greet\n",
 			wantExport:      ".apc/config.json",
 		},
 		{
@@ -94,7 +94,7 @@ func TestRootCommand(t *testing.T) {
 			files: map[string]string{
 				"apc.toml": "[unterminated",
 				"selected/project.toml": project + "environment = ['USER=alex']\n[[commands]]\nname = 'greet-{{env.web.USER}}'\ncommand = ['echo']\n" +
-					"description = \"\"\"\nSay hello to {{env.web.USER}}.\n\nPass a name to greet someone else.\n\"\"\"\n",
+					"description = \"\"\"\n\nSay hello to {{env.web.USER}}.\n\nPass a name to greet someone else.\n\n\"\"\"\n",
 			},
 			wantExactOutput: "Say hello to alex.\n\nPass a name to greet someone else.\n\nUsage:\n  apc greet-alex [args...]\n",
 			wantExport:      "selected/.apc/config.json",

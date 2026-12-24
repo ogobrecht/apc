@@ -5,7 +5,7 @@ import "regexp"
 
 var projectName = regexp.MustCompile(`^[a-z0-9_-]+$`)
 
-// MatchesProjectNamePattern checks the syntax shared by pod and custom command names.
+// MatchesProjectNamePattern checks the project pod name syntax.
 func MatchesProjectNamePattern(name string) bool {
 	return projectName.MatchString(name)
 }

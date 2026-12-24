@@ -18,6 +18,7 @@ import (
 var (
 	fieldName     = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 	containerName = regexp.MustCompile(`^[a-z]+[a-z0-9]*$`)
+	commandName   = regexp.MustCompile(`^[a-z0-9]+[a-z0-9_-]+$`)
 	volumeName    = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
 	dnsLabel      = regexp.MustCompile(`^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
 	urlScheme     = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*:`)
@@ -92,8 +93,8 @@ func (p *Project) validateCommands(reserved []string) error {
 	for i, command := range p.Commands {
 		field := fmt.Sprintf("commands[%d]", i)
 		nameField := field + ".name"
-		if !names.MatchesProjectNamePattern(command.Name) {
-			return fmt.Errorf("%s: must match [a-z0-9_-]+", nameField)
+		if !commandName.MatchString(command.Name) {
+			return fmt.Errorf("%s: must match %s", nameField, commandName)
 		}
 		if slices.Contains(reserved, command.Name) {
 			return fmt.Errorf("%s: reserved command name", nameField)
@@ -103,7 +104,7 @@ func (p *Project) validateCommands(reserved []string) error {
 		}
 		seen[command.Name] = nameField
 		if len(command.Command) == 0 || command.Command[0] == "" {
-			return fmt.Errorf("%s.command: an executable is required", field)
+			return fmt.Errorf("%s.command: a nonempty first entry is required", field)
 		}
 		if command.Service != nil && command.Client != nil {
 			return fmt.Errorf("%s: choose at most one of service and client", field)

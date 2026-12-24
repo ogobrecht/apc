@@ -56,8 +56,8 @@ This table is the v1 field inventory. Services, clients, downloads, and certific
 | `certificates.<service-name>.key_path` | String | No; defaults to `certificates/leaf-<service-name>.key` | Leaf private-key output path, relative to the config directory when not absolute. |
 | `certificates.<service-name>.key_algorithm` | String | No; default `ecdsa` | Either `ecdsa` (P-256) or `rsa` (3072 bits). Changing the algorithm reissues the leaf on the next `apc certificates` run. |
 | `[[commands]]` | Array of tables | Optional | User-defined top-level `apc` commands. |
-| `commands[].name` | String | Yes | CLI command name. Supports [environment references](#environment-references). The expanded name must be unique, match `^[a-z0-9_-]+$`, and differ from every [reserved command name](cli-contract.md#reserved-command-names). |
-| `commands[].command` | Array of strings | Yes | Executable followed by its arguments. |
+| `commands[].name` | String | Yes | CLI command name. Supports [environment references](#environment-references). The expanded name must be unique, match `^[a-z0-9]+[a-z0-9_-]+$`, and differ from every [reserved command name](cli-contract.md#reserved-command-names). |
+| `commands[].command` | Array of strings | Yes | For host and Service commands, the executable followed by its arguments. For Client commands, the image command, which is passed as arguments to the image's entrypoint when it has one. The first entry must be nonempty. |
 | `commands[].description` | String | No | Help text for the command. May span multiple lines and supports environment references. |
 | `commands[].service` | String | No | Run inside this configured service. Mutually exclusive with `client`. |
 | `commands[].client` | String | No | Run using this configured client. Mutually exclusive with `service`. |
@@ -194,7 +194,7 @@ key private and out of version control. Restart the Service with
 
 - Validate TOML and schema before any Podman call. Reject unknown keys/fields with precise errors, including line information where available.
 - Identify the failing configuration stage and file when available, with the field or line where it can be determined. Report parsing and shape errors without dumping the raw TOML document.
-- Match the entire name. Pod and custom-command names must match `^[a-z0-9_-]+$`. Service and client names must match `^[a-z]+[a-z0-9]*$` and may have at most 60 characters.
+- Match the entire name. Pod names must match `^[a-z0-9_-]+$`. Custom command names must match `^[a-z0-9]+[a-z0-9_-]+$`. Service and client names must match `^[a-z]+[a-z0-9]*$` and may have at most 60 characters.
 - TOML table keys provide unique names within each section. Names and references are case-sensitive. Service and client names must also be unique across both sections because they share the managed container-name namespace: both would otherwise produce the same `<pod-name>-<entry-name>` container name. Allowing them to share a key would require role-qualified container names, which are not part of the current naming convention.
 - Reserve `infra`: reject it as `pod.name`, a service name, or a client name. The infra container uses this suffix in the managed container naming convention.
 - Reject user-supplied `pod.labels.managed_by`, `pod.labels."apc.project_id"`, `pod.labels."apc.role"`, and `pod.labels."apc.name"`; APC reserves these labels for its metadata. The pod selection marker is `managed_by=apc`.

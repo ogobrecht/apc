@@ -66,8 +66,16 @@ func NewRootCommand(version string) *cobra.Command {
 	)
 
 	defaultHelp := root.HelpFunc()
-	showRootHelp := func(args []string, project *config.Project, err error) {
-		defaultHelp(root, args)
+	loadRootHelpProject := func() (*config.Project, error) {
+		return loadProject(root)
+	}
+	root.SetHelpFunc(func(cmd *cobra.Command, args []string) {
+		defaultHelp(cmd, args)
+		// Cobra also uses this handler for subcommands that inherit root help.
+		if cmd != root {
+			return
+		}
+		project, err := loadRootHelpProject()
 		if err != nil {
 			root.PrintErrf("Cannot list configured custom commands: %v\n", err)
 			return
@@ -88,15 +96,6 @@ func NewRootCommand(version string) *cobra.Command {
 				fmt.Fprintf(out, "  %s\n", command.Name)
 			}
 		}
-	}
-	root.SetHelpFunc(func(cmd *cobra.Command, args []string) {
-		// Cobra also uses this handler for subcommands that inherit root help.
-		if cmd != root {
-			defaultHelp(cmd, args)
-			return
-		}
-		project, err := loadProject(cmd)
-		showRootHelp(args, project, err)
 	})
 
 	root.InitDefaultHelpCmd()
@@ -113,11 +112,10 @@ func NewRootCommand(version string) *cobra.Command {
 						return
 					}
 				}
-				// Use the same fallback as Cobra without loading the project twice.
-				root.InitDefaultHelpFlag()
-				root.InitDefaultVersionFlag()
-				showRootHelp(nil, project, err)
-				return
+				// Reuse this load result when Cobra renders its root help fallback.
+				previousLoader := loadRootHelpProject
+				loadRootHelpProject = func() (*config.Project, error) { return project, err }
+				defer func() { loadRootHelpProject = previousLoader }()
 			}
 		}
 		defaultHelpRun(cmd, args)
