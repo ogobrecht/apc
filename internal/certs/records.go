@@ -57,17 +57,6 @@ func (w *workflow) loadRecords() (*publication, error) {
 	return loadPublication(w.records, w.root)
 }
 
-func readPublication(dir string, root paths) (*publication, error) {
-	snapshot, err := projectstate.Read(dir)
-	if errors.Is(err, projectstate.ErrMissing) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return loadPublication(snapshot.Records, root)
-}
-
 func loadPublication(records projectstate.Records, root paths) (*publication, error) {
 	raw, ok := records.Recovery[recordKey]
 	if !ok {

@@ -48,13 +48,6 @@ func TestMaintainReusesLegacyRoot(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("rerun certificate maintenance: %v", err)
 	}
-	ca, err := ReadRoot(ctx, dir)
-	if err != nil {
-		t.Fatalf("read reused CA: %v", err)
-	}
-	if got := ca.Subject.CommonName; got != legacyCommonName {
-		t.Errorf("reused CA Common Name = %q, want %q", got, legacyCommonName)
-	}
 	for role, path := range root {
 		got, err := os.ReadFile(path)
 		if err != nil {

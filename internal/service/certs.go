@@ -33,15 +33,3 @@ func MaintainCertificates(ctx context.Context, project *config.Project, report f
 	}
 	return nil
 }
-
-// InstallProjectRoot verifies the existing project CA and installs its public certificate.
-func InstallProjectRoot(ctx context.Context, project *config.Project, report func(certs.TrustResult)) error {
-	root, err := certs.ReadRoot(ctx, project.Directory)
-	if err != nil {
-		return fmt.Errorf("install project CA: %w", err)
-	}
-	if err := certs.InstallTrust(ctx, root, report); err != nil {
-		return fmt.Errorf("install project CA: %w", err)
-	}
-	return nil
-}

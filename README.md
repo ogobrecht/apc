@@ -44,6 +44,12 @@ curl http://127.0.0.1:8080/
 Use `apc logs web` to see the service logs and `apc stop` when you are done.
 Ignore the generated `.apc/` directory in Git.
 
+## Local HTTPS
+
+Run `apc certificates` to create or refresh the Project CA and configured
+Service certificates. Use the [local HTTPS trust guide](docs/certificate-trust.md)
+to import the public Project CA certificate on macOS, Windows, or Linux.
+
 ## Docs
 
 - [Configuration reference](docs/configuration.md)

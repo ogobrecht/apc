@@ -25,6 +25,19 @@ import (
 	"github.com/ogobrecht/apc/internal/cli"
 )
 
+func TestCertificateCommandArguments(t *testing.T) {
+	out, _, err := runCertificateCommand(t, "certificates", "--help")
+	if err != nil || !strings.Contains(out, "apc certificates") || strings.Contains(out, "--install") {
+		t.Fatalf("unexpected certificates help: %v\n%s", err, out)
+	}
+	if _, _, err := runCertificateCommand(t, "certificates", "--install"); err == nil || !strings.Contains(err.Error(), "unknown flag: --install") {
+		t.Fatalf("expected --install rejection, got %v", err)
+	}
+	if _, _, err := runCertificateCommand(t, "certificates", "extra"); err == nil || !strings.Contains(err.Error(), "extra") {
+		t.Fatalf("expected positional argument rejection, got %v", err)
+	}
+}
+
 func TestCertsGenerateAndRefresh(t *testing.T) {
 	t.Setenv("PATH", "")
 	dir := certProjectDir(t)
@@ -332,7 +345,7 @@ func writeCertConfigWithPodName(t *testing.T, dir, podName, extra string) {
 
 func runCerts(t *testing.T, dir string) (string, string, error) {
 	t.Helper()
-	return runCertificateCommand(t, "certs", "--config", filepath.Join(dir, "project.toml"))
+	return runCertificateCommand(t, "certificates", "--config", filepath.Join(dir, "project.toml"))
 }
 
 func runCertificateCommand(t *testing.T, args ...string) (string, string, error) {
@@ -675,7 +688,7 @@ func interruptCertsAfter(t *testing.T, dir, prefix, filename string) {
 		}
 	}}
 	cmd := cli.NewRootCommand("test")
-	cmd.SetArgs([]string{"certs", "--config", filepath.Join(dir, "project.toml")})
+	cmd.SetArgs([]string{"certificates", "--config", filepath.Join(dir, "project.toml")})
 	cmd.SetOut(out)
 	cmd.SetErr(&bytes.Buffer{})
 	if err := cmd.ExecuteContext(ctx); !errors.Is(err, context.Canceled) {

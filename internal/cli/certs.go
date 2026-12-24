@@ -9,9 +9,9 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func newCertsCommand(loadProject func(*cobra.Command) (*config.Project, error)) *cobra.Command {
+func newCertificatesCommand(loadProject func(*cobra.Command) (*config.Project, error)) *cobra.Command {
 	return &cobra.Command{
-		Use:          "certs",
+		Use:          "certificates",
 		Short:        "Create or refresh project certificates",
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
@@ -32,36 +32,6 @@ func newCertsCommand(loadProject func(*cobra.Command) (*config.Project, error)) 
 			}
 			return nil
 		},
-	}
-}
-
-func newCertsInstallRootCommand(loadProject func(*cobra.Command) (*config.Project, error)) *cobra.Command {
-	return &cobra.Command{
-		Use:          "certs-install-root",
-		Short:        "Install the existing project root CA in current-user trust stores",
-		Args:         cobra.NoArgs,
-		SilenceUsage: true,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			project, err := loadProject(cmd)
-			if err != nil {
-				return err
-			}
-			err = service.InstallProjectRoot(cmd.Context(), project, func(result certs.TrustResult) {
-				printTrustResult(cmd, result)
-			})
-			return err
-		},
-	}
-}
-
-func printTrustResult(cmd *cobra.Command, result certs.TrustResult) {
-	switch {
-	case result.Err != nil:
-		cmd.PrintErrf("Failed %s (%s): %v\n", result.Store, result.Scope, result.Err)
-	case result.Skip != "":
-		fmt.Fprintf(cmd.OutOrStdout(), "Skipped %s: %s (%s)\n", result.Store, result.Skip, result.Scope)
-	default:
-		fmt.Fprintf(cmd.OutOrStdout(), "Installed %s (%s): %s\n", result.Store, result.Scope, result.Identity)
 	}
 }
 
