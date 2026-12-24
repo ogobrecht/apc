@@ -349,8 +349,10 @@ the attached CLI can exit while the Client remains running.
   checks as `apc inspect`. The Images view shows local availability for each
   unique Service or Client image. The Ports view shows each configured Service
   or Client mapping and the published bindings reported by the verified pod,
-  including host ports assigned by Podman. Published bindings belong to the
-  shared pod network namespace and can remain visible when a Service is stopped.
+  including host ports assigned by Podman. Configured mappings appear first,
+  followed by published bindings. Each group sorts lexicographically by the full
+  displayed mapping. Published bindings belong to the shared pod network namespace
+  and can remain visible when a Service is stopped.
 - Certificates shows the configured leaf paths and additional SANs. Downloads
   shows the configured destinations, fetch policy, and local source or HTTP(S)
   origin. Both views observe file or directory presence. `incomplete` means
