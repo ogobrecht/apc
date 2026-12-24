@@ -24,7 +24,7 @@ func TestValidateCommand(t *testing.T) {
 		{name: "with corrupt state", args: []string{"validate"}, corrupt: true},
 		{name: "explicit before command", args: []string{"--config", "project.toml", "validate"}, explicit: true},
 		{name: "explicit after command", args: []string{"validate", "--config", "project.toml"}, explicit: true},
-		{name: "reserved command", args: []string{"validate"}, suffix: "[commands.dashboard]\ncommand = ['echo']\n", wantError: "commands.dashboard"},
+		{name: "reserved command", args: []string{"validate"}, suffix: "[[commands]]\nname = 'dashboard'\ncommand = ['echo']\n", wantError: "commands[0].name"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Chdir(t.TempDir())

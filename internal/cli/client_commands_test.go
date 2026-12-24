@@ -153,7 +153,8 @@ image = 'example/web'
 [clients.tool]
 image = 'example/tool'
 %s
-[commands.run-tool]
+[[commands]]
+name = 'run-tool'
 client = 'tool'
 command = ['fixed value']
 `

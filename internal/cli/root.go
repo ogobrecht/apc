@@ -3,8 +3,6 @@ package cli
 import (
 	"errors"
 	"fmt"
-	"maps"
-	"slices"
 	"strings"
 
 	"github.com/ogobrecht/apc/internal/config"
@@ -79,15 +77,16 @@ func NewRootCommand(version string) *cobra.Command {
 		}
 		out := root.OutOrStdout()
 		fmt.Fprint(out, "\nConfigured Commands:\n")
-		for _, name := range slices.Sorted(maps.Keys(project.Commands)) {
-			fmt.Fprintf(out, "  %s", name)
-			for line := range strings.SplitSeq(project.Commands[name].Description, "\n") {
-				if summary := strings.TrimSpace(line); summary != "" {
-					fmt.Fprintf(out, "  %s", summary)
-					break
-				}
+		width := 0
+		for _, command := range project.Commands {
+			width = max(width, len(command.Name))
+		}
+		for _, command := range project.Commands {
+			if summary := commandSummary(command.Description); summary != "" {
+				fmt.Fprintf(out, "  %-*s %s\n", width, command.Name, summary)
+			} else {
+				fmt.Fprintf(out, "  %s\n", command.Name)
 			}
-			fmt.Fprintln(out)
 		}
 	}
 	root.SetHelpFunc(func(cmd *cobra.Command, args []string) {
@@ -109,8 +108,8 @@ func NewRootCommand(version string) *cobra.Command {
 			if err == nil && target == root {
 				project, err := loadProject(cmd)
 				if err == nil {
-					if command, ok := project.Commands[args[0]]; ok {
-						showCustomCommandHelp(cmd, args[0], command.Description)
+					if command, ok := project.LookupCommand(args[0]); ok {
+						showCustomCommandHelp(cmd, command.Name, command.Description)
 						return
 					}
 				}
@@ -124,6 +123,15 @@ func NewRootCommand(version string) *cobra.Command {
 		defaultHelpRun(cmd, args)
 	}
 	return root
+}
+
+func commandSummary(description string) string {
+	for line := range strings.SplitSeq(description, "\n") {
+		if summary := strings.TrimSpace(line); summary != "" {
+			return summary
+		}
+	}
+	return ""
 }
 
 func showCustomCommandHelp(cmd *cobra.Command, name, description string) {

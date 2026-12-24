@@ -23,6 +23,7 @@ san = ["127.0.0.1"]
 source = "./nginx.conf"
 target = "./downloaded/nginx.conf"
 
-[commands.check]
+[[commands]]
+name = 'check'
 client = "probe"
 command = ["curl", "--cacert", "/tmp/apc-root-ca.crt", "--fail", "https://localhost:8443/"]

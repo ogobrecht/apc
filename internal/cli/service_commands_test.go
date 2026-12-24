@@ -197,7 +197,7 @@ func addServiceCommand(t *testing.T, dir, containerID, state, role string) {
 		}
 	}
 	edit("project.toml", func(contents string) string {
-		return contents + "[commands.run-web]\nservice = 'web'\ncommand = ['program', 'fixed value']\n"
+		return contents + "[[commands]]\nname = 'run-web'\nservice = 'web'\ncommand = ['program', 'fixed value']\n"
 	})
 	edit("log-fixture.json", func(contents string) string {
 		return strings.ReplaceAll(contents, "web-id", containerID)

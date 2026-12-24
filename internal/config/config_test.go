@@ -172,7 +172,9 @@ image = "example/empty"
 [clients.sqlcl]
 image = "example/sqlcl"
 environment = ["PASS={{env.web.MODE}}:{{env.web.APP.MODE}}{{env.web.EMPTY}}", "HOST_*"]
-[commands.run]
+[[commands]]
+name = 'run-{{env.web.MODE}}'
+description = 'Run in {{env.web.MODE}} mode.'
 command = ["echo", "{{cwd}}:{{env.web.CWD}}:{{env.web.FORWARD}}:{{env.web.EMPTY}}"]
 `)
 
@@ -196,7 +198,11 @@ command = ["echo", "{{cwd}}:{{env.web.CWD}}:{{env.web.FORWARD}}:{{env.web.EMPTY}
 	if got := project.Clients["sqlcl"].Environment; !reflect.DeepEqual(got, []string{"PASS=prod:x=y", "HOST_*"}) {
 		t.Errorf("client environment = %q", got)
 	}
-	if got := project.Commands["run"].Command[1]; got != cwd+":"+cwd+":prod:x=y:" {
+	command, ok := project.LookupCommand("run-prod")
+	if !ok || command.Description != "Run in prod mode." {
+		t.Fatalf("expanded command lookup = %#v, found = %t", command, ok)
+	}
+	if got := command.Command[1]; got != cwd+":"+cwd+":prod:x=y:" {
 		t.Errorf("command argument = %q", got)
 	}
 	if got := project.Pod.Labels["{{env.web.FORWARD}}"]; got != "prod:x=y" {
@@ -243,15 +249,17 @@ target = "downloads/windows.zip"
 san = ["localhost", "ords.localhost", "127.0.0.1", "::1"]
 [certificates.ords]
 key_algorithm = "rsa"
-[commands.greet]
+[[commands]]
+name = 'repeat-{{env.web.SECRET}}'
+command = ["echo"]
+[[commands]]
+name = 'greet'
 command = ["echo", "hello"]
 description = """
 Say hello.
 
 Pass a name to greet someone.
 """
-[commands.repeat]
-command = ["echo"]
 `)
 	export := filepath.Join(dir, ".apc/config.json")
 	writeFile(t, export, "previous export")
@@ -276,10 +284,10 @@ command = ["echo"]
 	    "windows": {"source": "C:\\downloads\\file.zip", "target": "downloads/windows.zip"}
 	  },
 	  "certificates": {"web": {"san": ["localhost", "ords.localhost", "127.0.0.1", "::1"]}, "ords": {"key_algorithm": "rsa"}},
-	  "commands": {
-	    "greet": {"command": ["echo", "hello"], "description": "Say hello.\n\nPass a name to greet someone.\n"},
-	    "repeat": {"command": ["echo"]}
-	  }
+	  "commands": [
+	    {"name": "repeat-{{env.web.SECRET}}", "command": ["echo"]},
+	    {"name": "greet", "command": ["echo", "hello"], "description": "Say hello.\n\nPass a name to greet someone.\n"}
+	  ]
 	}`
 	var gotJSON, wantJSON any
 	if err := json.Unmarshal([]byte(readFile(t, export)), &gotJSON); err != nil {
@@ -360,11 +368,18 @@ func TestValidationPreservesExport(t *testing.T) {
 		{"bad SAN", minimal + "[certificates.web]\nsan = ['DO_NOT_PRINT.local']\n", []string{"certificates.web.san[0]"}},
 		{"unknown leaf key algorithm", minimal + "[certificates.web]\nkey_algorithm = 'DO_NOT_PRINT'\n", []string{"certificates.web.key_algorithm"}},
 		{"empty leaf key algorithm", minimal + "[certificates.web]\nkey_algorithm = ''\n", []string{"certificates.web.key_algorithm"}},
-		{"mutually exclusive targets", minimal + "[commands.x]\ncommand = ['echo']\nservice = 'web'\nclient = 'DO_NOT_PRINT'\n", []string{"commands.x", "at most one"}},
-		{"unknown service target", minimal + "[commands.x]\ncommand = ['echo']\nservice = 'DO_NOT_PRINT'\n", []string{"commands.x.service"}},
-		{"unknown client target", minimal + "[commands.x]\ncommand = ['echo']\nclient = 'DO_NOT_PRINT'\n", []string{"commands.x.client"}},
-		{"empty command", minimal + "[commands.x]\ncommand = []\n", []string{"commands.x.command"}},
-		{"reserved command", minimal + "[commands.help]\ncommand = ['echo']\n", []string{"commands.help", "reserved"}},
+		{"mutually exclusive targets", minimal + "[[commands]]\nname = 'x'\ncommand = ['echo']\nservice = 'web'\nclient = 'DO_NOT_PRINT'\n", []string{"commands[0]", "at most one"}},
+		{"unknown service target", minimal + "[[commands]]\nname = 'x'\ncommand = ['echo']\nservice = 'DO_NOT_PRINT'\n", []string{"commands[0].service"}},
+		{"unknown client target", minimal + "[[commands]]\nname = 'x'\ncommand = ['echo']\nclient = 'DO_NOT_PRINT'\n", []string{"commands[0].client"}},
+		{"empty command", minimal + "[[commands]]\nname = 'x'\ncommand = []\n", []string{"commands[0].command"}},
+		{"legacy command table", minimal + "[commands.x]\ncommand = ['echo']\n", []string{"commands must be an array of tables", "[[commands]]"}},
+		{"empty legacy commands table", minimal + "[commands]\n", []string{"commands must be an array of tables", "[[commands]]"}},
+		{"missing command name", minimal + "[[commands]]\ncommand = ['echo']\n", []string{"commands[0].name", "required field missing"}},
+		{"mis-cased command name field", minimal + "[[commands]]\nName = 'x'\ncommand = ['echo']\n", []string{"commands[0].Name", "unknown field"}},
+		{"invalid expanded command name", minimal + "environment = ['NAME=DO_NOT_PRINT']\n[[commands]]\nname = '{{env.web.NAME}}'\ncommand = ['echo']\n", []string{"commands[0].name", "must match"}},
+		{"duplicate expanded command name", minimal + "environment = ['NAME=run']\n[[commands]]\nname = 'run'\ncommand = ['echo']\n[[commands]]\nname = '{{env.web.NAME}}'\ncommand = ['echo']\n", []string{"commands[0].name", "commands[1].name", "duplicate command name"}},
+		{"reserved expanded command name", minimal + "environment = ['NAME=help']\n[[commands]]\nname = '{{env.web.NAME}}'\ncommand = ['echo']\n", []string{"commands[0].name", "reserved"}},
+		{"missing command name reference", minimal + "[[commands]]\nname = '{{env.web.DO_NOT_PRINT}}'\ncommand = ['echo']\n", []string{"commands[0].name", "no explicit assignment"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()

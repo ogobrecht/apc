@@ -37,12 +37,12 @@ func runCustomCommand(cmd *cobra.Command, loadProject func(*cobra.Command) (*con
 		return err
 	}
 	name := args[0]
-	command, ok := project.Commands[name]
+	command, ok := project.LookupCommand(name)
 	if !ok {
 		return cobra.NoArgs(cmd, args)
 	}
 
-	code, err := service.RunCustomCommand(cmd.Context(), backend, project, name, args[1:], service.CommandStreams{
+	code, err := service.RunCustomCommand(cmd.Context(), backend, project, command, args[1:], service.CommandStreams{
 		Stdin:  cmd.InOrStdin(),
 		Stdout: cmd.OutOrStdout(),
 		Stderr: cmd.ErrOrStderr(),

@@ -88,15 +88,20 @@ func (p *Project) validateContainers(section string, containers map[string]Conta
 }
 
 func (p *Project) validateCommands(reserved []string) error {
-	for _, name := range sortedKeys(p.Commands) {
-		command := p.Commands[name]
-		field := childPath("commands", name)
-		if !names.MatchesProjectNamePattern(name) {
-			return fmt.Errorf("%s: name must match [a-z0-9_-]+", field)
+	seen := make(map[string]string, len(p.Commands))
+	for i, command := range p.Commands {
+		field := fmt.Sprintf("commands[%d]", i)
+		nameField := field + ".name"
+		if !names.MatchesProjectNamePattern(command.Name) {
+			return fmt.Errorf("%s: must match [a-z0-9_-]+", nameField)
 		}
-		if slices.Contains(reserved, name) {
-			return fmt.Errorf("%s: reserved command name", field)
+		if slices.Contains(reserved, command.Name) {
+			return fmt.Errorf("%s: reserved command name", nameField)
 		}
+		if previous, exists := seen[command.Name]; exists {
+			return fmt.Errorf("%s: duplicate command name also defined at %s", nameField, previous)
+		}
+		seen[command.Name] = nameField
 		if len(command.Command) == 0 || command.Command[0] == "" {
 			return fmt.Errorf("%s.command: an executable is required", field)
 		}

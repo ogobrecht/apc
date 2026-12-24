@@ -31,7 +31,9 @@ func TestHostCustomCommand(t *testing.T) {
 name = 'demo'
 [services.web]
 image = 'example/web'
-[commands.run-local]
+environment = ['TARGET=local']
+[[commands]]
+name = 'run-{{env.web.TARGET}}'
 command = [%q, '-test.run=^TestHostCommandProcess$', '--', 'fixed value']
 `, exe)
 	if err := os.WriteFile(configPath, []byte(project), 0o600); err != nil {
@@ -82,7 +84,8 @@ name = 'demo'
 image = 'example/web'
 [clients.tool]
 image = 'example/tool'
-[commands.run-local]
+[[commands]]
+name = 'run-local'
 command = ['./missing']
 ` + tt.target + "\n"
 			if err := os.WriteFile("apc.toml", []byte(project), 0o600); err != nil {
@@ -113,7 +116,8 @@ name = 'demo'
 [services.web]
 image = 'example/web'
 environment = ['PRIVATE_COMMAND=` + value + `']
-[commands.run-local]
+[[commands]]
+name = 'run-local'
 command = ['{{env.web.PRIVATE_COMMAND}}']
 `
 	if err := os.WriteFile(path, []byte(project), 0o600); err != nil {

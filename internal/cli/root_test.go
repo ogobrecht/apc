@@ -14,7 +14,7 @@ import (
 
 func TestRootCommand(t *testing.T) {
 	const project = "version = 1\n[pod]\nname = 'demo'\n[services.web]\nimage = 'example/web'\n"
-	const custom = project + "[commands.greet]\ncommand = ['echo', 'hello']\n"
+	const custom = project + "[[commands]]\nname = 'greet'\ncommand = ['echo', 'hello']\n"
 	const described = custom + "description = \"\\n  \\nSay hello.\\n\\nPass a name to greet someone.\\n\"\n"
 	const customHeading = "Configured Commands:"
 	const customHelpError = "Cannot list configured custom commands:"
@@ -49,7 +49,7 @@ func TestRootCommand(t *testing.T) {
 			name: "bare command lists discovered custom commands",
 			args: []string{},
 			files: map[string]string{
-				"apc.toml": custom + "[commands.another]\ncommand = ['echo']\n",
+				"apc.toml": custom + "[[commands]]\nname = 'another'\ncommand = ['echo']\n",
 			},
 			wantRootHelp:    true,
 			wantCommandList: "\n  another\n  greet\n",
@@ -59,7 +59,7 @@ func TestRootCommand(t *testing.T) {
 			name: "root help selects explicit configuration",
 			args: []string{"--help", "--config", "selected/project.toml"},
 			files: map[string]string{
-				"apc.toml":              project + "[commands.discovered]\ncommand = ['echo']\n",
+				"apc.toml":              project + "[[commands]]\nname = 'discovered'\ncommand = ['echo']\n",
 				"selected/project.toml": custom,
 			},
 			wantRootHelp:    true,
@@ -78,23 +78,25 @@ func TestRootCommand(t *testing.T) {
 			wantExport:      ".apc/config.json",
 		},
 		{
-			name: "root help shows the first nonblank line of each description",
+			name: "root help aligns summaries using the longest custom command name",
 			args: []string{"--help"},
 			files: map[string]string{
-				"apc.toml": described + "[commands.another]\ncommand = ['echo']\ndescription = 'Say something else.'\n",
+				"apc.toml": described + "[[commands]]\nname = 'another'\ncommand = ['echo']\ndescription = 'Say something else.'\n" +
+					"[[commands]]\nname = 'longer-command'\ncommand = ['echo']\n",
 			},
 			wantRootHelp:    true,
-			wantCommandList: "\n  another  Say something else.\n  greet  Say hello.\n",
+			wantCommandList: "\n  another        Say something else.\n  greet          Say hello.\n  longer-command\n",
 			wantExport:      ".apc/config.json",
 		},
 		{
-			name: "custom command help uses the selected config and shows the full description",
-			args: []string{"help", "greet", "--config", "selected/project.toml"},
+			name: "custom command help uses the expanded name and description in the selected config",
+			args: []string{"help", "greet-alex", "--config", "selected/project.toml"},
 			files: map[string]string{
-				"apc.toml":              "[unterminated",
-				"selected/project.toml": custom + "description = \"\"\"\nSay hello.\n\nPass a name to greet someone.\n\"\"\"\n",
+				"apc.toml": "[unterminated",
+				"selected/project.toml": project + "environment = ['USER=alex']\n[[commands]]\nname = 'greet-{{env.web.USER}}'\ncommand = ['echo']\n" +
+					"description = \"\"\"\nSay hello to {{env.web.USER}}.\n\nPass a name to greet someone else.\n\"\"\"\n",
 			},
-			wantExactOutput: "Say hello.\n\nPass a name to greet someone.\n\nUsage:\n  apc greet [args...]\n",
+			wantExactOutput: "Say hello to alex.\n\nPass a name to greet someone else.\n\nUsage:\n  apc greet-alex [args...]\n",
 			wantExport:      "selected/.apc/config.json",
 		},
 		{
@@ -168,24 +170,24 @@ func TestRootCommand(t *testing.T) {
 		{
 			name:         "validation failure",
 			args:         []string{"--help"},
-			files:        map[string]string{"apc.toml": custom + "[commands.dashboard]\ncommand = ['echo']\n"},
-			wantStderr:   "commands.dashboard",
+			files:        map[string]string{"apc.toml": custom + "[[commands]]\nname = 'dashboard'\ncommand = ['echo']\n"},
+			wantStderr:   "commands[1].name: reserved command name",
 			wantRootHelp: true,
 		},
 		{
 			name: "certificates command name is reserved",
 			args: []string{"--help"},
 			files: map[string]string{
-				"apc.toml": project + "[commands.certificates]\ncommand = ['echo']\n",
+				"apc.toml": project + "[[commands]]\nname = 'certificates'\ncommand = ['echo']\n",
 			},
-			wantStderr:   "commands.certificates: reserved command name",
+			wantStderr:   "commands[0].name: reserved command name",
 			wantRootHelp: true,
 		},
 		{
 			name: "former certificate command names are available to custom commands",
 			args: []string{"--help"},
 			files: map[string]string{
-				"apc.toml": project + "[commands.certs]\ncommand = ['echo']\n[commands.certs-install-root]\ncommand = ['echo']\n",
+				"apc.toml": project + "[[commands]]\nname = 'certs'\ncommand = ['echo']\n[[commands]]\nname = 'certs-install-root'\ncommand = ['echo']\n",
 			},
 			wantRootHelp:    true,
 			wantCommandList: "\n  certs\n  certs-install-root\n",
