@@ -8,6 +8,7 @@ Start the body with `Closes #{{TASK_ID}}`, then use these sections.
 
 - **Summary** — explain what changed, why it mattered, and what the maintainer will see. Include a small diagram, tree, or diff sketch when it clarifies the change.
 - **Evidence** — show before-and-after behavior when you can verify it. List the checks you ran and their results. Call out any relevant checks you could not run. Use actual results.
+- **Release impact** — classify the change using the [CLI versioning policy](https://github.com/ogobrecht/apc/blob/main/docs/versioning.md). State the proposed bump and call out any compatibility breaks, including what users need to change.
 - **Merge Danger** — briefly say how easy the change is to reverse and what it affects.
 
 Check for an existing open pull request from `{{BRANCH}}` in this repository. If one exists, report its URL.

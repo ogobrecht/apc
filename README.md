@@ -54,5 +54,6 @@ to import the public Project CA certificate on macOS, Windows, or Linux.
 
 - [Configuration reference](docs/configuration.md)
 - [CLI commands](docs/cli-contract.md)
+- [CLI versioning](docs/versioning.md)
 - [Implementation and safety](docs/implementation.md#safety)
 - [Two-service localhost example](docs/experiments/two-service-localhost.md)
