@@ -84,84 +84,25 @@ and preserves completed stops if a later mutation fails.
 
 ### Named Service restart and removal
 
-Both operations hold the lifecycle lock during selection preflight and
-mutation. Restart requires every selected container to exist. APC uses
-Podman restart for running Services and Podman start for stopped Services.
-Podman start can also bring up the pod's infra container when it is stopped.
-Removal treats absent targets as successful no-ops. It checks for a
-container occupying each expected name even if the project pod is absent.
+Both operations hold the lifecycle lock during selection preflight and mutation. Restart requires every selected container to exist. APC uses Podman restart for running Services and Podman start for stopped Services. Podman start can also bring up the pod's infra container when it is stopped. Removal treats absent targets as successful no-ops. It checks for a container occupying each expected name even if the project pod is absent.
 
-Both commands use the engine-local CLI with the anchored full-ID filter and
-require the expected ID in successful output. Forced container removal can
-remove running and stopped targets and leaves named volumes untouched.
-APC reports each Service outcome and continues with subsequent verified
-targets after an individual backend failure.
-[Podman restart](https://docs.podman.io/en/v6.2.1/markdown/podman-restart.1.html) · [Podman removal](https://docs.podman.io/en/v6.2.1/markdown/podman-rm.1.html)
+Both commands use the engine-local CLI with the anchored full-ID filter and require the expected ID in successful output. Forced container removal can remove running and stopped targets and leaves named volumes untouched. APC reports each Service outcome and continues with subsequent verified targets after an individual backend failure. [Podman restart](https://docs.podman.io/en/v6.2.1/markdown/podman-restart.1.html) · [Podman removal](https://docs.podman.io/en/v6.2.1/markdown/podman-rm.1.html)
 
 ### Service startup
 
-APC stores the lifecycle lock at `~/.apc/<pod.name>/pod.lock` under the local
-OS account's home directory. Copies of a config that use the same pod name
-share the lock. Same-named pods in separate stores also share it. On Windows,
-APC prefixes a reserved device name with a dot when creating the directory.
-The lock wait is bounded to ten seconds or the caller's earlier deadline.
+APC stores the lifecycle lock at `~/.apc/<pod.name>/pod.lock` under the local OS account's home directory. Copies of a config that use the same pod name share the lock. Same-named pods in separate stores also share it. On Windows, APC prefixes a reserved device name with a dot when creating the directory. The lock wait is bounded to ten seconds or the caller's earlier deadline.
 
-Keep the lock file in place when APC commands can be running or waiting.
-An idle lock file occupies a directory entry, and its presence does not indicate
-a live lock. To retire a pod directory, stop APC activity for that name and
-resolve pending Client launch records before deleting the directory. Legacy
-`~/.apc-lifecycle/` files are left for manual cleanup.
+Keep the lock file in place when APC commands can be running or waiting. An idle lock file occupies a directory entry, and its presence does not indicate a live lock. To retire a pod directory, stop APC activity for that name and resolve pending Client launch records before deleting the directory. Legacy `~/.apc-lifecycle/` files are left for manual cleanup.
 
-On rootless Linux Podman 4.3.1 and 6.2.1, the pod's infra configuration
-reports effective publish bindings, including expanded ranges and assigned
-host ports. An omitted IPv4 host address appears as an empty string on
-4.3.1 and as `0.0.0.0` on 6.2.1. Service inspection retains APC's original
-create arguments alongside the effective command, environment, and mount
-fields. APC checks the original image spelling and compares configured
-settings using these observations. It uses the original image ID when it
-needs the image's command default. For environment drift, it can establish
-the configured values of literal assignments when later entries cannot
-override them. Bare names and wildcards depend on the backend's environment.
-APC warns about settings it cannot verify and still rejects confirmed drift.
-Mount checks use observed bind paths and volume identities. A complete mount
-list can confirm that a configured destination is missing.
+On rootless Linux Podman 4.3.1 and 6.2.1, the pod's infra configuration reports effective publish bindings, including expanded ranges and assigned host ports. An omitted IPv4 host address appears as an empty string on 4.3.1 and as `0.0.0.0` on 6.2.1. Service inspection retains APC's original create arguments alongside the effective command, environment, and mount fields. APC checks the original image spelling and compares configured settings using these observations. It uses the original image ID when it needs the image's command default. For environment drift, it can establish the configured values of literal assignments when later entries cannot override them. Bare names and wildcards depend on the backend's environment. APC warns about settings it cannot verify and still rejects confirmed drift. Mount checks use observed bind paths and volume identities. A complete mount list can confirm that a configured destination is missing.
 
-Startup uses `podman container start --filter 'id=^<full-ID>$'` and requires
-stdout to contain exactly the verified ID. On both tested local Linux engines, a
-disappeared ID yielded empty output and APC returned failure. A replacement
-named after the disappeared ID stayed in the created state. In each run an
-earlier selected Service had already started and remained running. The
-Linux checks also covered an all-selection preflight failure caused by
-drift in a running Service, concurrent first starts, and concurrent starts
-from two copies of a project with the same ID. The copied project waited
-before its first Podman call until the original finished its mutation.
+Startup uses `podman container start --filter 'id=^<full-ID>$'` and requires stdout to contain exactly the verified ID. On both tested local Linux engines, a disappeared ID yielded empty output and APC returned failure. A replacement named after the disappeared ID stayed in the created state. In each run an earlier selected Service had already started and remained running. The Linux checks also covered an all-selection preflight failure caused by drift in a running Service, concurrent first starts, and concurrent starts from two copies of a project with the same ID. The copied project waited before its first Podman call until the original finished its mutation.
 
-On the 6.2.1 remote CLI, Podman lists by exact ID and sends a separate
-start request that can resolve a replacement by name. When the original was
-replaced after the list, that CLI printed the original ID after starting the
-replacement. A stdout check alone would accept this response. The
-[remote selector probe](experiments/podman-mutations.md#remote-selection-and-execution)
-records the interleaving.
+On the 6.2.1 remote CLI, Podman lists by exact ID and sends a separate start request that can resolve a replacement by name. When the original was replaced after the list, that CLI printed the original ID after starting the replacement. A stdout check alone would accept this response. The [remote selector probe](experiments/podman-mutations.md#remote-selection-and-execution) records the interleaving.
 
-APC checks the selected backend's Podman info before starting a container.
-For a machine connection, it matches the local SSH port and user to one
-running machine and checks the account against the API socket. In one SSH
-session, APC verifies the guest user and UID, compares the guest hostname,
-graph root, run root, and rootless mode with the selected backend, and
-compares the inspected container's full ID, name, and pod ID with the Service
-preflight. It then invokes the guest-local filtered
-start and requires the expected ID in the output. Linux tests exercise the
-route with simulated host and guest commands, including ambiguous machine
-and connection metadata, mismatched guest identity, and a vanished target.
+APC checks the selected backend's Podman info before starting a container. For a machine connection, it matches the local SSH port and user to one running machine and checks the account against the API socket. In one SSH session, APC verifies the guest user and UID, compares the guest hostname, graph root, run root, and rootless mode with the selected backend, and compares the inspected container's full ID, name, and pod ID with the Service preflight. It then invokes the guest-local filtered start and requires the expected ID in the output. Linux tests exercise the route with simulated host and guest commands, including ambiguous machine and connection metadata, mismatched guest identity, and a vanished target.
 
-The 6.2.1 smoke test pulled a missing selected image from a local registry,
-left unselected Service and Client images absent, and used a local Download
-as a bind source. When a source disappeared after APC's host check, Podman
-rejected the bind and APC reported the backend failure without printing the
-path. The Linux sandbox runs used an isolated VFS store and network sandbox
-workarounds. The published-port check verified Podman creation and
-inspection. Traffic through published ports still needs a runtime check on
-a host with Podman's rootless networking prerequisites.
+The 6.2.1 smoke test pulled a missing selected image from a local registry, left unselected Service and Client images absent, and used a local Download as a bind source. When a source disappeared after APC's host check, Podman rejected the bind and APC reported the backend failure without printing the path. The Linux sandbox runs used an isolated VFS store and network sandbox workarounds. The published-port check verified Podman creation and inspection. Traffic through published ports still needs a runtime check on a host with Podman's rootless networking prerequisites.
 
 ## Downloads and pull
 
@@ -224,47 +165,18 @@ platform results, including Safari’s acceptance of the APC-issued 90-day leaf.
 
 ### Certificate publication and retry
 
-APC records leaf paths in `.apc/state.json` for reporting, including when it
-reuses a valid pair whose paths have never been recorded. It checks
-path spelling and rejects symlinks, non-regular files, and hard-linked outputs.
-Use the actual directory paths for custom outputs. Private keys use mode
-`0600` on Linux and macOS and a protected current-user ACL on Windows.
-Staging applies those restrictions before writing key material.
+APC records leaf paths in `.apc/state.json` for reporting, including when it reuses a valid pair whose paths have never been recorded. It checks path spelling and rejects symlinks, non-regular files, and hard-linked outputs. Use the actual directory paths for custom outputs. Private keys use mode `0600` on Linux and macOS and a protected current-user ACL on Windows. Staging applies those restrictions before writing key material.
 
-APC holds the project state lock, stages both files beside their eventual
-outputs, and saves an intent under `recovery.certificates` before publishing
-either file. The record lists each output path and its `.apc-cert-*` stage
-name in the same directory. Rerun `apc certificates` to finish an interrupted
-publication. APC verifies both files against the intent before resuming and
-rejects unexpected files. Move an unexpected occupant of a previously
-empty output path aside before retrying. Restore the verified files if a
-recorded stage or output has been moved. Stages left by an interruption
-before intent publication are ignored and may be moved aside once APC has
-exited and the state record confirms they are unreferenced.
+APC holds the project state lock, stages both files beside their eventual outputs, and saves an intent under `recovery.certificates` before publishing either file. The record lists each output path and its `.apc-cert-*` stage name in the same directory. Rerun `apc certificates` to finish an interrupted publication. APC verifies both files against the intent before resuming and rejects unexpected files. Move an unexpected occupant of a previously empty output path aside before retrying. Restore the verified files if a recorded stage or output has been moved. Stages left by an interruption before intent publication are ignored and may be moved aside once APC has exited and the state record confirms they are unreferenced.
 
-If a leaf path changes, APC issues a matched pair at the configured paths
-and reports former paths that are no longer configured for any Service.
-A file at a configured path can be refreshed. Warnings precede replacements,
-and APC reports when a running Service may need a reload or restart.
+If a leaf path changes, APC issues a matched pair at the configured paths and reports former paths that are no longer configured for any Service. A file at a configured path can be refreshed. Warnings precede replacements, and APC reports when a running Service may need a reload or restart.
 
 ### Manual CA recovery
 
-1. Stop other APC commands for this project. For a damaged pair, restore the
-   matching root certificate and key if available. On Linux and macOS, if a
-   valid key grants group or other permissions, run `apc certificates` to repair its
-   mode or set it to `0600` with `chmod 600 certificates/root-ca.key`. On
-   Windows, the key must have a protected current-user ACL.
-2. To generate a replacement, move aside any remaining
-   `certificates/root-ca.crt` and `certificates/root-ca.key` from the directory
-   containing the selected config. Treat any old key as private.
-3. For an interrupted publication, first restore the files needed to resume
-   it. If abandoning the publication, back up `.apc/state.json`, move aside the
-   stages listed in `recovery.certificates.files`, and handle partial outputs.
-   Each stage name is relative to the parent directory of its recorded path.
-   Remove the pending certificate record only after handling those files.
-4. Run `apc certificates`. APC creates a new root CA and updates configured leaves.
-   Follow the [local HTTPS trust guide](certificate-trust.md) to import the new
-   public root and retire the old trust entry.
+1. Stop other APC commands for this project. For a damaged pair, restore the matching root certificate and key if available. On Linux and macOS, if a valid key grants group or other permissions, run `apc certificates` to repair its mode or set it to `0600` with `chmod 600 certificates/root-ca.key`. On Windows, the key must have a protected current-user ACL.
+2. To generate a replacement, move aside any remaining `certificates/root-ca.crt` and `certificates/root-ca.key` from the directory containing the selected config. Treat any old key as private.
+3. For an interrupted publication, first restore the files needed to resume it. If abandoning the publication, back up `.apc/state.json`, move aside the stages listed in `recovery.certificates.files`, and handle partial outputs. Each stage name is relative to the parent directory of its recorded path. Remove the pending certificate record only after handling those files.
+4. Run `apc certificates`. APC creates a new root CA and updates configured leaves. Follow the [local HTTPS trust guide](certificate-trust.md) to import the new public root and retire the old trust entry.
 
 The whole project is intended for local development and prototyping.
 
@@ -297,37 +209,13 @@ The whole project is intended for local development and prototyping.
 - On execution or launch failure, normal exit, or cancellation after creation, attempt bounded cleanup using only the verified container ID. Give cleanup a separate timeout so execution cancellation does not prevent the attempt. Treat an already-absent verified ID as complete. If creation's outcome is uncertain and the ID cannot be established, report that a container may be left behind. A name match alone never authorizes cleanup.
 - Preserve a Client's nonzero exit status if cleanup also fails and report the cleanup error separately on stderr. If the Client exits successfully and cleanup fails, report the error and return a nonzero status.
 
-APC stores pending launches in `~/.apc/<pod.name>/client-launches.json`.
-Client commands and whole-pod restart use this file under the lifecycle lock. Atomic publication lets project copies run by
-the same OS account on the same host see the same pending launches. The
-entry key is the random `apc.invocation` label. Each entry records the
-selected store fingerprint, expected pod ID, generated container name,
-and configured Client name. APC adds the verified container ID before
-dispatching attached start. An entry without an ID can represent a create that
-has yet to commit. An entry with an ID can represent a start that has yet to
-commit. A successful empty token lookup leaves the first case unresolved.
-The same full ID being absent resolves the second case.
+APC stores pending launches in `~/.apc/<pod.name>/client-launches.json`. Client commands and whole-pod restart use this file under the lifecycle lock. Atomic publication lets project copies run by the same OS account on the same host see the same pending launches. The entry key is the random `apc.invocation` label. Each entry records the selected store fingerprint, expected pod ID, generated container name, and configured Client name. APC adds the verified container ID before dispatching attached start. An entry without an ID can represent a create that has yet to commit. An entry with an ID can represent a start that has yet to commit. A successful empty token lookup leaves the first case unresolved. The same full ID being absent resolves the second case.
 
-Records for a different Podman store remain available for invocations in that
-store. APC leaves legacy launch records for manual cleanup.
+Records for a different Podman store remain available for invocations in that store. APC leaves legacy launch records for manual cleanup.
 
-The infra container's membership and running state establish that the pod
-can host a Client. Podman can change the aggregate pod status as a Client is
-created or exits. The CLI create result is a full ID on stdout. An exit-125
-name-in-use diagnostic permits a suffix retry only if it identifies the
-attempted name and an incumbent that APC verifies by full ID. The tested
-missing-image rejection clears the record and returns the error. Other
-ambiguous responses require token reconciliation.
+The infra container's membership and running state establish that the pod can host a Client. Podman can change the aggregate pod status as a Client is created or exits. The CLI create result is a full ID on stdout. An exit-125 name-in-use diagnostic permits a suffix retry only if it identifies the attempted name and an incumbent that APC verifies by full ID. The tested missing-image rejection clears the record and returns the error. Other ambiguous responses require token reconciliation.
 
-The [Linux CLI integration check](experiments/test-client-command.sh) ran the
-APC binary against rootless Podman 6.2.1 with separate pipes, a host PTY, a
-workload trapping SIGINT, overlapping Client invocations, and a real
-create-time name conflict. The automated CLI fixture covers delayed and lost
-responses, replaced pods, absent exact IDs, and cleanup failures.
-The [Linux Client probe](experiments/podman-client.md#current-linux-client-verification)
-also exercises invocation-token recovery and launch observation with local and
-remote Podman 6.2.1. A CID file can be available before a workload starts, and
-the attached CLI can exit while the Client remains running.
+The [Linux CLI integration check](experiments/test-client-command.sh) ran the APC binary against rootless Podman 6.2.1 with separate pipes, a host PTY, a workload trapping SIGINT, overlapping Client invocations, and a real create-time name conflict. The automated CLI fixture covers delayed and lost responses, replaced pods, absent exact IDs, and cleanup failures. The [Linux Client probe](experiments/podman-client.md#current-linux-client-verification) also exercises invocation-token recovery and launch observation with local and remote Podman 6.2.1. A CID file can be available before a workload starts, and the attached CLI can exit while the Client remains running.
 
 ## Safety
 
@@ -342,30 +230,11 @@ the attached CLI can exit while the Client remains running.
 
 ## TUI
 
-- The Service view shows the configured pod and all configured Services in name
-  order. Confirmed absence appears as `missing`. The detail view shows the
-  original verified container inspection as scrollable JSON.
-- The shared service layer uses the same pod selection and Service membership
-  checks as `apc inspect`. The Images view shows local availability for each
-  unique Service or Client image. The Ports view shows each configured Service
-  or Client mapping and the published bindings reported by the verified pod,
-  including host ports assigned by Podman. Configured mappings appear first,
-  followed by published bindings. Each group sorts lexicographically by the full
-  displayed mapping. Published bindings belong to the shared pod network namespace
-  and can remain visible when a Service is stopped.
-- Certificates shows the configured leaf paths and additional SANs. Downloads
-  shows the configured destinations, fetch policy, and local source or HTTP(S)
-  origin. Both views observe file or directory presence. `incomplete` means
-  one of two configured outputs exists. These observations check entry types
-  and presence only. Commands shows the configured execution target, executable,
-  and argument count.
-- Bubble Tea commands perform observations asynchronously. Each view shows
-  loading and errors and marks its last successful observation as stale during
-  refresh or after failure. Successful observations in other views still update.
-  Pressing `r` during Service inspection also refreshes the selected inspection.
-- The project is loaded on entry, including the usual `.apc/config.json` export.
-  Refresh rechecks Podman and local output entries. Reopen the dashboard to
-  load TOML changes.
+- The Service view shows the configured pod and all configured Services in name order. Confirmed absence appears as `missing`. The detail view shows the original verified container inspection as scrollable JSON.
+- The shared service layer uses the same pod selection and Service membership checks as `apc inspect`. The Images view shows local availability for each unique Service or Client image. The Ports view shows each configured Service or Client mapping and the published bindings reported by the verified pod, including host ports assigned by Podman. Configured mappings appear first, followed by published bindings. Each group sorts lexicographically by the full displayed mapping. Published bindings belong to the shared pod network namespace and can remain visible when a Service is stopped.
+- Certificates shows the configured leaf paths and additional SANs. Downloads shows the configured destinations, fetch policy, and local source or HTTP(S) origin. Both views observe file or directory presence. `incomplete` means one of two configured outputs exists. These observations check entry types and presence only. Commands shows the configured execution target, executable, and argument count.
+- Bubble Tea commands perform observations asynchronously. Each view shows loading and errors and marks its last successful observation as stale during refresh or after failure. Successful observations in other views still update. Pressing `r` during Service inspection also refreshes the selected inspection.
+- The project is loaded on entry, including the usual `.apc/config.json` export. Refresh rechecks Podman and local output entries. Reopen the dashboard to load TOML changes.
 
 | Key | Action |
 | --- | --- |
@@ -382,33 +251,14 @@ the attached CLI can exit while the Client remains running.
 
 ### Dashboard demo
 
-Copy the example project to a fresh directory and open two terminals there.
-The example uses host port 18443. Choose a free loopback port in `apc.toml`
-if that port is in use. [Dashboard example](experiments/testdata/dashboard/)
+Copy the example project to a fresh directory and open two terminals there. The example uses host port 18443. Choose a free loopback port in `apc.toml` if that port is in use. [Dashboard example](experiments/testdata/dashboard/)
 
-1. Run `apc dashboard` in the first terminal. The `web` Service, leaf
-   certificate, and Download show as missing on a fresh project. The Ports
-   view already shows the configured loopback mapping.
-2. Run `apc certificates` and then `apc start web` in the second terminal. Check the
-   HTTPS response with
-   `curl --cacert certificates/root-ca.crt https://localhost:18443/`.
-3. Press `r` in the dashboard. Inspect `web` for its container JSON. Use
-   `Tab` to see the local Nginx image, the published port, and the certificate
-   and Download outputs. In Images, type `/nginx` and press `Enter` to show
-   only the Nginx reference. Press `Esc` to clear the filter.
-4. Open Commands and inspect `check` to see its Client target. Run
-   `apc check` in the second terminal to make the HTTPS request from inside
-   the pod. Refresh the dashboard to see the Client image's local availability.
+1. Run `apc dashboard` in the first terminal. The `web` Service, leaf certificate, and Download show as missing on a fresh project. The Ports view already shows the configured loopback mapping.
+2. Run `apc certificates` and then `apc start web` in the second terminal. Check the HTTPS response with `curl --cacert certificates/root-ca.crt https://localhost:18443/`.
+3. Press `r` in the dashboard. Inspect `web` for its container JSON. Use `Tab` to see the local Nginx image, the published port, and the certificate and Download outputs. In Images, type `/nginx` and press `Enter` to show only the Nginx reference. Press `Esc` to clear the filter.
+4. Open Commands and inspect `check` to see its Client target. Run `apc check` in the second terminal to make the HTTPS request from inside the pod. Refresh the dashboard to see the Client image's local availability.
 
-Linux arm64 terminal checks used live Podman 4.3.1 for the missing pod and
-local image queries. The checks exercised view switching, filters,
-inspection, refresh after certificate generation and Download target
-creation, and terminal restoration. Runtime fixtures cover verified Service
-states and published ports. The [maintainer-approved stack](https://github.com/ogobrecht/apc/issues/37) uses
-Bubble Tea v2, the Bubbles viewport, and Lip Gloss v2. See the upstream
-[Bubble Tea release notes](https://github.com/charmbracelet/bubbletea/releases),
-[Bubbles compatibility guide](https://github.com/charmbracelet/bubbles/blob/main/UPGRADE_GUIDE_V2.md),
-and [Lip Gloss release notes](https://github.com/charmbracelet/lipgloss/releases).
+Linux arm64 terminal checks used live Podman 4.3.1 for the missing pod and local image queries. The checks exercised view switching, filters, inspection, refresh after certificate generation and Download target creation, and terminal restoration. Runtime fixtures cover verified Service states and published ports. The [maintainer-approved stack](https://github.com/ogobrecht/apc/issues/37) uses Bubble Tea v2, the Bubbles viewport, and Lip Gloss v2. See the upstream [Bubble Tea release notes](https://github.com/charmbracelet/bubbletea/releases), [Bubbles compatibility guide](https://github.com/charmbracelet/bubbles/blob/main/UPGRADE_GUIDE_V2.md), and [Lip Gloss release notes](https://github.com/charmbracelet/lipgloss/releases).
 
 ## Tests and documentation
 
@@ -425,36 +275,17 @@ and [Lip Gloss release notes](https://github.com/charmbracelet/lipgloss/releases
 
 ## Open decisions
 
-- Verify the HTTPS dashboard demo on native macOS and Windows with Podman
-  machines. Check keyboard input, view switching, filtering, scrolling,
-  terminal resize and restoration, and quit while a query is in flight.
-- Verify host custom commands on native macOS and Windows. Repeat the
-  config-relative working directory, literal arguments, redirected streams, and
-  exit-status checks from the [Linux demo](experiments/host-custom-command.md)
-  and CLI tests. Check terminal behavior and cancellation on both platforms.
+- Verify the HTTPS dashboard demo on native macOS and Windows with Podman machines. Check keyboard input, view switching, filtering, scrolling, terminal resize and restoration, and quit while a query is in flight.
+- Verify host custom commands on native macOS and Windows. Repeat the config-relative working directory, literal arguments, redirected streams, and exit-status checks from the [Linux demo](experiments/host-custom-command.md) and CLI tests. Check terminal behavior and cancellation on both platforms.
 - Verify the cross-platform mechanisms for configuration file alias detection and atomic JSON publication. See the [config filesystem probe results](experiments/config-filesystem.md#observations) and [remaining gaps](experiments/config-filesystem.md#remaining-gaps), including Windows replacement and behavior on shared volumes.
 - Run the [project state filesystem follow-up](experiments/config-filesystem.md#open-decisions-for-project-state) on native Windows NTFS and the actual Podman machine shares in both directions. Until a share passes, keep all APC state writers on one side of the host and guest boundary. The tested Linux QEMU VirtioFS setup and macOS `applehv` home share both allowed each side to acquire the lock while the other held it.
 - Service selection and drift inspection: use the [rootless Linux capture](experiments/podman-inspect.md) as evidence for ownership fields and observed equivalences. Verify both modes of `apc inspect` against live current Podman releases and native macOS and Windows Podman machines. Include Service membership fields and exit statuses that distinguish missing containers from backend errors. Resolve the [verification gaps](experiments/podman-inspect.md#remaining-gaps) for original image references, command defaults, environment provenance, mount paths and options, and port forms.
 - Verify Service log following against a running workload on Linux and verify snapshots, following, output streams, terminal color, and cancellation on native Windows Podman machines. The [native macOS follow-up](experiments/two-service-localhost.md#observed-runs) verified snapshots with separate redirected streams, terminal color, live following, and SIGINT. On rootless Linux Podman 4.3.1, two verified containers with seeded k8s-file logs passed snapshot and terminal-color checks. The local sandbox blocked starting those workloads. Determine whether Podman offers an exact-ID log selector across supported backends so a container named after a vanished ID cannot take over a positional log lookup. See the [positional ID lookup results](experiments/podman-mutations.md#verified-ids-and-name-reuse).
 - Verify aligned Service log prefixes and per-Service colors on native macOS and Windows terminals with stdout and stderr redirected independently.
-- Verify lifecycle lock contention and release, Service startup inspection,
-  exact-ID filtering, progress, and bind diagnostics on native macOS and
-  Windows with Podman machines. Determine lifecycle coordination across
-  accounts or hosts that share a remote Podman backend.
-- Verify APC's [guest-local Service start routing](https://github.com/ogobrecht/apc/issues/32)
-  on native macOS and Windows. Exercise the selected rootless and rootful
-  machine connections, guest verification failures, and target disappearance.
-- Verify [APC Service stop](https://github.com/ogobrecht/apc/issues/26) against
-  running Services on native Linux, macOS, and Windows. Exercise selected and
-  default stops, repeated no-ops, guest routing on Podman machines, and
-  disappearance after preflight. The CLI and guest tests use Podman fixtures.
-- Verify [named Service restart and removal](https://github.com/ogobrecht/apc/issues/27)
-  against live Services on rootless Linux and on native macOS and Windows
-  Podman machines. Exercise running and stopped Services, volume preservation,
-  partial failures, and target disappearance. The CLI and guest tests use fixtures.
-  Determine whether Podman can distinguish removal from disappearance inside
-  the engine after the filter selects the container. Podman 6.2.1 can report
-  the selected ID for both outcomes. [Removal targeting evidence](experiments/podman-mutations.md#verified-ids-and-name-reuse)
+- Verify lifecycle lock contention and release, Service startup inspection, exact-ID filtering, progress, and bind diagnostics on native macOS and Windows with Podman machines. Determine lifecycle coordination across accounts or hosts that share a remote Podman backend.
+- Verify APC's [guest-local Service start routing](https://github.com/ogobrecht/apc/issues/32) on native macOS and Windows. Exercise the selected rootless and rootful machine connections, guest verification failures, and target disappearance.
+- Verify [APC Service stop](https://github.com/ogobrecht/apc/issues/26) against running Services on native Linux, macOS, and Windows. Exercise selected and default stops, repeated no-ops, guest routing on Podman machines, and disappearance after preflight. The CLI and guest tests use Podman fixtures.
+- Verify [named Service restart and removal](https://github.com/ogobrecht/apc/issues/27) against live Services on rootless Linux and on native macOS and Windows Podman machines. Exercise running and stopped Services, volume preservation, partial failures, and target disappearance. The CLI and guest tests use fixtures. Determine whether Podman can distinguish removal from disappearance inside the engine after the filter selects the container. Podman 6.2.1 can report the selected ID for both outcomes. [Removal targeting evidence](experiments/podman-mutations.md#verified-ids-and-name-reuse)
 - Verify image lookup, explicit image refresh, and selected-image preparation with Podman machines on macOS and Windows. Podman 4.3.1 lacks the standalone `pull --policy=missing` option used by startup. Repeat the whole-project `apc pull` check with mixed image and download results and an existing pod on native Windows. The [native macOS check](experiments/two-service-localhost.md#observed-runs) passed.
 - Verify issue #49's image pull announcements and per-image result timing with native macOS and Windows Podman machines.
 - Verify download progress and cancellation on native macOS and Windows terminals and with stderr redirected. Include narrow terminals with long and wide-character Download names.
@@ -465,18 +296,8 @@ and [Lip Gloss release notes](https://github.com/charmbracelet/lipgloss/releases
 - Verify extraction directory identities, no-replace renames, and backup recovery on native Windows NTFS and the actual Podman machine shares. Repeat the [extraction replacement checks](experiments/config-filesystem.md#extraction-replacement-verification) with both the stage and destination on each volume. Host and guest writers must also pass the project state lock verification before sharing a project across that boundary.
 - Run the issue #45 download tests on native macOS and Windows. Verify local source aliases, destination and parent changes during transfer, and preservation of unexpected backup descendants on the native filesystems. On macOS, use `TMPDIR=/private/tmp` if the default temporary path passes through the `/var` symlink.
 - Run the issue #46 regression checks on native macOS and Windows. On macOS, run `TestStartReusesArchiveBeforeCheckingBindSources` and the full suite with the default temporary directory. Run `TestRefreshPreservesSourceThroughDescendantBindMount` on a Linux host that permits test bind mounts.
-- Verify certificate generation and interrupted publication on native macOS
-  and Windows, including the root Common Name for 47- and 48-character pod
-  names and root and leaf reuse after a pod rename from issue #51. On Windows,
-  verify the protected private-key ACL and same-volume replacements on NTFS
-  and supported Podman machine shares. Repeat the path-alias and ownership
-  conflict checks on each platform.
-- Complete the [remaining native HTTPS checks](experiments/https-trust.md#remaining-native-checks).
-  Verify the documented current-user trust steps on native macOS and Windows,
-  including leaf validation with an installed root from a 48-character pod name.
-  Repeat the Linux Edge check with the APC-issued 90-day
-  leaf. Treat rejection of the specified lifetimes by a supported browser
-  as a release blocker.
+- Verify certificate generation and interrupted publication on native macOS and Windows, including the root Common Name for 47- and 48-character pod names and root and leaf reuse after a pod rename from issue #51. On Windows, verify the protected private-key ACL and same-volume replacements on NTFS and supported Podman machine shares. Repeat the path-alias and ownership conflict checks on each platform.
+- Complete the [remaining native HTTPS checks](experiments/https-trust.md#remaining-native-checks). Verify the documented current-user trust steps on native macOS and Windows, including leaf validation with an installed root from a 48-character pod name. Repeat the Linux Edge check with the APC-issued 90-day leaf. Treat rejection of the specified lifetimes by a supported browser as a release blocker.
 - Runtime baseline. The [machine setup and bind-mount probe](experiments/podman-machine-mounts.md) verifies config-relative directory and file binds with spaces and missing-source rejection on rootless Linux Podman 4.3.1 and 6.2.1 through local and remote CLIs. The 6.2.1 service returned the same error for hidden paths as for a missing source. Regular binds and a relative symlink worked under the alternate guest parent. An absolute symlink still pointing into the hidden parent failed.
   - On Apple Silicon macOS, the probe verified an existing running `applehv` machine using the selected rootless connection (client 6.2.1 and server 5.4.2). The connection matched the machine's SSH user and port. With `/Users` shared at the same path via virtiofs, SSH and both native and explicit guest binds returned the markers, including through relative and absolute symlinks. Both bind sets rejected the missing source.
   - Verify fresh initialization and startup, rootful mode, custom and unshared paths, macOS `libkrun`, and `applehv` on Intel. The native Windows WSL 2 and Hyper-V probes are deferred under issue #9's exception. Verify Windows drive path translation and repeat the Hyper-V share check from a fresh shell after closing the initialization console. For each run, record the provider, startup outcome, client and server versions, guest mount target and filesystem type, SSH and bind reads, and source-specific missing-path diagnostics.
