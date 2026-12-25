@@ -21,7 +21,7 @@ This document is the single source of truth for the public command surface. Comm
 
 `--config <path>` is a root persistent flag. It selects a specific configuration file, overrides discovery, and lets developers manage different pods from any working directory. The directory containing the resolved file is the config directory and the working directory for custom commands. Config-relative paths, project folders, and `.apc/config.json` are based there. Help and version remain usable without a project config. See [configuration discovery](configuration.md#discovery).
 
-`apc --version` does not discover or load project configuration or local state, even when they are invalid or corrupt.
+`apc --version` prints `apc version <version>` with the [APC CLI version](versioning.md) built into the executable. It does not discover or load project configuration or local state, even when they are invalid or corrupt.
 
 When command output includes a configured value, APC displays it without automatic masking. Lifecycle results show the actual pod or Service name. See the [local development safety rules](implementation.md#safety).
 

@@ -25,6 +25,7 @@ When a requirement remains undecided, record it under “Open decisions” in th
 - Ask before adding a dependency, changing the public CLI or config/JSON schema, or changing security-sensitive certificate/trust-store behavior.
 - Never run destructive Podman operations unless explicitly requested. Do not add automatic masking of configuration values. Avoid dumping credentials or private key material into diagnostics.
 - Do not commit generated files, binaries, editor settings, or local environment files. Keep commits focused with concise imperative messages; do not push directly to `main` unless explicitly asked.
+- Include a **Release impact** section in every pull request. Change the CLI version only in a dedicated release pull request. Follow the [CLI versioning policy](docs/versioning.md).
 
 ## Required checks for code changes
 
