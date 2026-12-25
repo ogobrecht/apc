@@ -1,15 +1,40 @@
 # APC
 
-APC runs a Podman pod for local development and prototyping. Services in the
-pod reach each other at `localhost:<port>`.
+APC is a small wrapper around [Podman](https://podman.io) that manages a pod
+from an `apc.toml` configuration. It is meant for local development and
+prototyping.
 
-**APC is insecure by design. Use it only for local development.** APC does not
-redact values from `apc.toml` during processing. Configured values can appear
-in CLI output, errors, and the dashboard. The generated `.apc/config.json`
-contains the original configuration and resolved environment values in
-plaintext. Keep credentials that need protection out of `apc.toml` and use
-[Podman's secret handling](https://docs.podman.io/en/latest/markdown/podman-secret.1.html)
-for workloads that need them.
+## Why a pod?
+
+Services in a pod share a network namespace, so they reach each other at
+`localhost:<port>`. Published ports are reachable at the same address from your
+browser.
+
+This helps when you test OpenID Connect flows. The issuer and redirect URLs must
+be identical for the services inside the pod and for the browser outside it.
+With Docker or Podman Compose, services reach each other by service name
+(`<service>:<container-port>`), while the browser has to use
+`localhost:<host-port>`. The two sides then disagree about the issuer URL, and
+the flow breaks. In an APC pod, services share a network namespace, so
+`localhost:<port>` works on both sides as long as you publish each port on the
+host under the same number.
+
+> [!WARNING]
+> **APC is insecure by design. Use it only for local development.**
+>
+> - APC does not redact values from `apc.toml` during processing. Configured
+>   values can appear in CLI output, errors, and the dashboard.
+> - The generated `.apc/config.json` contains the original configuration and
+>   resolved environment values in plaintext.
+>
+> Keep credentials that need protection out of `apc.toml`. Use
+> [Podman secrets](https://docs.podman.io/en/latest/markdown/podman-secret.1.html)
+> for workloads that need them.
+
+## Name
+
+APC stands for "a pod CLI". It also fits "a playground commander" and "another
+Podman compose", and many other expansions work as well.
 
 ## Quickstart
 
@@ -57,3 +82,4 @@ to import the public Project CA certificate on macOS, Windows, or Linux.
 - [CLI versioning](docs/versioning.md)
 - [Implementation and safety](docs/implementation.md#safety)
 - [Two-service localhost example](docs/experiments/two-service-localhost.md)
+- [Multi-service example which uses any feature](https://github.com/ogobrecht/apc-apex-playground/blob/main/apc.toml)
