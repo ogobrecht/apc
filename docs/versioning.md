@@ -25,12 +25,12 @@ fix and a new command released together after `0.3.0` produce `0.4.0`.
 ## Prepare a GitHub Release
 
 Once the version change and the release workflow are on `main`, tag the exact
-merged commit you want to ship. For the initial release, replace
-`<release-commit>` with that commit's SHA.
+merged commit you want to ship. Replace `<release-commit>` with that commit's
+SHA and use the version reported by its `apc --version`.
 
 ```sh
-git tag -a v0.3.0 -m 'APC 0.3.0' <release-commit>
-git push origin refs/tags/v0.3.0
+git tag -a v0.3.1 -m 'APC 0.3.1' <release-commit>
+git push origin refs/tags/v0.3.1
 gh run list --workflow release.yml --commit <release-commit>
 ```
 
@@ -43,6 +43,9 @@ used to create a draft GitHub Release with generated notes, six archives, and
 
 Review the draft and complete the applicable
 [platform verification](implementation.md#open-decisions) before publishing.
-Once it is ready, publish it on GitHub or run `gh release edit v0.3.0 --draft=false`.
+Once it is ready, publish it on GitHub or run `gh release edit v0.3.1 --draft=false`.
 If the upload fails, check whether a partial draft exists. Remove only the
 incomplete draft before rerunning the workflow and keep the tag in place.
+
+GitHub permanently reserves tags used by published immutable releases.
+To replace a deleted immutable release, prepare a release with a new version.

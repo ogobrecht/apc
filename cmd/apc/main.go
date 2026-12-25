@@ -8,7 +8,7 @@ import (
 	"github.com/ogobrecht/apc/internal/podman"
 )
 
-const version = "0.3.0"
+const version = "0.3.1"
 
 func main() {
 	ctx, stop := podman.CommandContext(context.Background())
