@@ -4,6 +4,22 @@ APC is a small wrapper around [Podman](https://podman.io) that manages a pod
 from an `apc.toml` configuration. It is meant for local development and
 prototyping.
 
+## Key features
+
+- **Shared localhost networking.** Services and clients in the pod reach each
+  other at `localhost:<port>`. Publish matching ports for host access at the
+  same address.
+- **Service lifecycle and logs.** Start, stop, or restart the whole project or
+  selected services. Follow their logs or inspect their containers as JSON.
+- **Custom commands.** Define project-specific `apc` commands that run on the
+  host, in a running service, or in a temporary client container inside the pod.
+- **Interactive dashboard.** Browse services, images, ports, certificates,
+  downloads, and custom commands with `apc dashboard`.
+- **Local HTTPS.** Generate a Project CA and issue certificates for configured
+  services.
+- **Images and downloads.** Use `apc pull` to fetch service and client images,
+  stage project files from URLs or local paths, and extract configured archives.
+
 ## Why a pod?
 
 Services in a pod share a network namespace, so they reach each other at
@@ -38,14 +54,18 @@ Podman compose", and many other expansions work as well.
 
 ## Quickstart
 
+Install commands for npm and Homebrew are coming soon. See the
+[distribution plan](docs/versioning.md#planned-npm-and-homebrew-distribution).
+
 Install [Podman](https://podman.io/) and Go 1.26 or later. If your setup uses a
-Podman machine, start it first. From the APC checkout, run:
+Podman machine, start it first. Install APC from a checkout with Go.
 
 ```sh
 go install ./cmd/apc
 ```
 
-With Go's binary directory on your `PATH`, create an `apc.toml` in your project:
+With Go's binary directory on your `PATH`, save this as `apc.toml` in your
+project.
 
 ```toml
 version = 1
@@ -54,17 +74,46 @@ version = 1
 name = "localdemo"
 
 [services.web]
-image = "docker.io/library/nginx:alpine"
-ports = ["127.0.0.1:8080:80"]
+image = "docker.io/library/busybox:1.37.0"
+ports = ["127.0.0.1:8080:8080"]
+command = ["/bin/sh", "-ec", '''
+printf 'Hello from web\n' > /tmp/index.html
+exec httpd -f -v -p 8080 -h /tmp
+''']
+
+[services.status]
+image = "docker.io/library/busybox:1.37.0"
+command = ["/bin/sh", "-ec", '''
+printf 'Status is OK\n' > /tmp/index.html
+exec httpd -f -p 127.0.0.1:8081 -h /tmp
+''']
+
+[clients.curl]
+image = "docker.io/curlimages/curl:8.12.1"
+
+[[commands]]
+name = "check"
+description = "Fetch a URL from inside the pod"
+client = "curl"
+command = ["--fail", "--silent", "--show-error"]
+arguments = ["<url>", "[--include]"]
 ```
 
-Run these commands from the project directory:
+Run these commands from the project directory.
 
 ```sh
 apc validate
 apc start
-curl http://127.0.0.1:8080/
+apc help check
+apc check http://localhost:8080/
+apc check http://localhost:8081/ --include
 ```
+
+Each `apc check` invocation runs curl in a temporary client container in the
+pod. The URL is required. Add `--include` to print the response headers along
+with the body. The published `web` service is also available in your browser at
+`http://localhost:8080/`. The `status` service is reachable on port 8081 from
+inside the pod.
 
 Use `apc logs web` to see the service logs and `apc stop` when you are done.
 Ignore the generated `.apc/` directory in Git.
@@ -81,5 +130,4 @@ to import the public Project CA certificate on macOS, Windows, or Linux.
 - [CLI commands](docs/cli-contract.md)
 - [CLI versioning](docs/versioning.md)
 - [Implementation and safety](docs/implementation.md#safety)
-- [Two-service localhost example](docs/experiments/two-service-localhost.md)
-- [Multi-service example which uses any feature](https://github.com/ogobrecht/apc-apex-playground/blob/main/apc.toml)
+- [Multi-service example which uses any feature (Oracle APEX Playground)](https://github.com/ogobrecht/apc-apex-playground/blob/main/apc.toml)
