@@ -183,6 +183,7 @@ The whole project is intended for local development and prototyping.
 ## Custom commands
 
 - Configured custom commands are exposed as `apc <name>`. Host commands run from the config directory and inherit APC's environment. Container commands use the target container or image's working directory and configured environment; APC adds no special environment variables.
+- Check the required argument count before starting a host process or contacting Podman for a custom command. Count only the arguments supplied after the custom command name.
 - Execute configured command arrays as literal arguments without implicit shell interpretation. Append all arguments after the custom command name literally, including `--`, as specified in the [CLI contract](cli-contract.md#custom-command-execution). Users who need shell syntax explicitly configure a shell, for example `['sh', '-c', '...']`.
 - Without an execution target, run on the host. With a service target, run through Podman in that service. With a client target, create an ephemeral client container as specified in [configuration](configuration.md#services-and-clients).
 - Inherit stdin, stdout, and stderr. For container execution, pass stdin through and allocate a TTY only when the relevant input and output are terminals, preserving pipes and redirection.
@@ -270,7 +271,7 @@ Linux arm64 terminal checks used live Podman 4.3.1 for the missing pod and local
 - Exercise the Client invocation through the custom command module with a fake Podman adapter. Cover refusal before image fetch if the pod is absent, stopped, or unverified, and refusal before creation if the verified pod stops, is replaced, or a required bind mount is missing. Cover confirmed name conflicts, uncertain creation outcomes, immediate exit and lock release, bounded cleanup on cancellation, name reuse, and exit status when cleanup fails.
 - Exercise the download module with temporary project directories and local archive fixtures. Cover extracting an existing archive, reusing an existing destination when its archive is missing, refreshing pre-existing outputs, and recreating a missing destination. Simulate interruptions before and after archive and extraction publication, and verify that recovery preserves unexpected content and refuses paths that can no longer be verified.
 - Mark integration tests and skip when Podman is unavailable. Use small fixtures. Add tests for every behavior change; for bug fixes, first add a failing regression test.
-- README updates are required for user-visible command, flag, schema, or behavior changes. Add docs/examples for nontrivial workflows, especially OIDC and localhost. Document every config field and corresponding JSON representation.
+- Keep the README focused on the project overview and quickstart, with links to the main project documentation. Update it when changes affect that overview, quickstart, or those links. Document commands, flags, and behavior in the CLI contract, and every config field and its JSON representation in the configuration reference. Add documentation and examples for nontrivial workflows, especially OIDC and localhost.
 - Project templates and examples must ignore `.apc/` and project CA private keys. Never commit private keys in examples.
 
 ## Open decisions

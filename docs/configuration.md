@@ -12,7 +12,7 @@
 
 ## Working directory substitution
 
-APC replaces every exact `{{cwd}}` occurrence in TOML string values with the absolute working directory from which you ran `apc`, including when you select a config in another directory with `--config`. Substitution applies to array elements and map values. Table names and keys keep their literal spelling.
+APC replaces every exact `{{cwd}}` occurrence in TOML string values with the absolute working directory from which you ran `apc`, including when you select a config in another directory with `--config`. Substitution applies to array elements and map values. Table names, keys, and custom command argument labels keep their literal spelling.
 
 APC expands the values before runtime validation and expands each occurrence once. For example, `volumes = ["{{cwd}}:/workdir"]` binds your working directory to `/workdir` in a service or client container. Relative paths such as `./data` still resolve from the config directory. The JSON export preserves the literal `{{cwd}}` placeholder.
 
@@ -59,6 +59,7 @@ This table is the v1 field inventory. Services, clients, downloads, and certific
 | `commands[].name` | String | Yes | CLI command name. Supports [environment references](#environment-references). The expanded name must be unique, match `^[a-z0-9]+[a-z0-9_-]+$`, and differ from every [reserved command name](cli-contract.md#reserved-command-names). |
 | `commands[].command` | Array of strings | Yes | For host and Service commands, the executable followed by its arguments. For Client commands, the image command, which is passed as arguments to the image's entrypoint when it has one. The first entry must be nonempty. |
 | `commands[].description` | String | No | Help text for the command. May span multiple lines and supports environment references. |
+| `commands[].arguments` | Array of strings | No | Argument labels for help and minimum argument count. Use `<label>` for required positions and `[label]` for optional positions. Omit the field or use an empty array for generic usage with no minimum. |
 | `commands[].service` | String | No | Run inside this configured service. Mutually exclusive with `client`. |
 | `commands[].client` | String | No | Run using this configured client. Mutually exclusive with `service`. |
 
@@ -166,6 +167,12 @@ Open Oracle SQLcl as {{env.db.USER_NAME}}.
 name = "sqlplus"
 command = ["sqlplus", "-S"]
 service = "db"
+
+[[commands]]
+name = "pdb-create"
+description = "Create a PDB"
+command = ["./scripts/pdb-create.sh"]
+arguments = ["<PDB name>", "[open mode]"]
 ```
 
 ## ORDS standalone HTTPS
@@ -199,6 +206,7 @@ key private and out of version control. Restart the Service with
 - Reserve `infra`: reject it as `pod.name`, a service name, or a client name. The infra container uses this suffix in the managed container naming convention.
 - Reject user-supplied `pod.labels.managed_by`, `pod.labels."apc.project_id"`, `pod.labels."apc.role"`, and `pod.labels."apc.name"`; APC reserves these labels for its metadata. The pod selection marker is `managed_by=apc`.
 - Expand custom command names before checking their syntax, uniqueness, and collisions with [reserved command names](cli-contract.md#reserved-command-names). Duplicate names report both entry positions. At most one target may be selected, and it must reference a configured service or client.
+- In `commands[].arguments`, place required labels before optional labels. Labels must contain nonblank printable text on one line inside matching delimiters. APC treats the text inside the delimiters literally, including spaces, ellipses such as `[multiple...]`, and flags such as `[--flag]`.
 - Each certificate entry must reference an existing service.
 - Accept only the exact values `ecdsa` and `rsa` for `key_algorithm`.
 - Validate port mappings and volume path syntax before execution.
@@ -227,7 +235,7 @@ Read the selected configuration once for each load. Validate and export from the
 
 - Decode TOML with `github.com/pelletier/go-toml/v2` and serialize the parsed data and the generated `env` object using Go's standard-library `encoding/json`.
 - Preserve the TOML field names, values, and structure, including `version = 1` as JSON `"version": 1`. Do not introduce a separate export version or metadata wrapper.
-- Export custom commands as a `commands` array in declaration order. Preserve the configured `name`, `command`, and `description` strings, including placeholders and line breaks. Omit the `description` field from an entry when the TOML omits it.
+- Export custom commands as a `commands` array in declaration order. Preserve the configured `name`, `command`, `description`, and `arguments` values, including placeholders, line breaks, and argument label order. Omit optional fields when the TOML omits them and preserve an explicit `arguments = []` as an empty JSON array.
 - Add a top-level `env` object keyed by service or client name. Each entry maps explicitly assigned environment keys to resolved strings, including substitutions for `{{cwd}}` and environment references. A service or client with no explicit assignments has an empty object. Define the assignments in `environment` arrays in TOML. `env` is generated during loading.
 - Represent `services`, `clients`, `downloads`, and `certificates` as JSON objects keyed by their TOML table keys. Each key identifies its entry.
 - Keep ports, volumes, and paths as configured strings, including relative paths. Do not normalize values, resolve paths, or insert runtime defaults into the export. Absent fields remain absent; explicitly empty arrays and tables remain empty JSON arrays and objects. Preserve array order; JSON object key order is not part of the contract.

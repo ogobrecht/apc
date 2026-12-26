@@ -90,7 +90,14 @@ func NewRootCommand(version string) *cobra.Command {
 			width = max(width, len(command.Name))
 		}
 		for _, command := range project.Commands {
-			if summary := commandSummary(command.Description); summary != "" {
+			summary := commandSummary(command.Description)
+			if labels := strings.Join(command.Arguments, " "); labels != "" {
+				if summary != "" {
+					summary += ": "
+				}
+				summary += labels
+			}
+			if summary != "" {
 				fmt.Fprintf(out, "  %-*s %s\n", width, command.Name, summary)
 			} else {
 				fmt.Fprintf(out, "  %s\n", command.Name)
@@ -108,7 +115,7 @@ func NewRootCommand(version string) *cobra.Command {
 				project, err := loadProject(cmd)
 				if err == nil {
 					if command, ok := project.LookupCommand(args[0]); ok {
-						showCustomCommandHelp(cmd, command.Name, command.Description)
+						showCustomCommandHelp(cmd, command)
 						return
 					}
 				}
@@ -132,10 +139,18 @@ func commandSummary(description string) string {
 	return ""
 }
 
-func showCustomCommandHelp(cmd *cobra.Command, name, description string) {
+func showCustomCommandHelp(cmd *cobra.Command, command config.Command) {
 	out := cmd.OutOrStdout()
-	if strings.TrimSpace(description) != "" {
-		fmt.Fprintf(out, "%s\n\n", strings.Trim(description, "\r\n"))
+	if strings.TrimSpace(command.Description) != "" {
+		fmt.Fprintf(out, "%s\n\n", strings.Trim(command.Description, "\r\n"))
 	}
-	fmt.Fprintf(out, "Usage:\n  %s %s [args...]\n", cmd.Root().CommandPath(), name)
+	fmt.Fprintln(out, customCommandUsage(cmd, command))
+}
+
+func customCommandUsage(cmd *cobra.Command, command config.Command) string {
+	arguments := strings.Join(command.Arguments, " ")
+	if arguments == "" {
+		arguments = "[args...]"
+	}
+	return fmt.Sprintf("Usage:\n  %s %s %s", cmd.Root().CommandPath(), command.Name, arguments)
 }

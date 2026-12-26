@@ -34,6 +34,9 @@ A configured long-lived workload in the **project pod**.
 **Custom command**:
 A named operation defined in the **project configuration** that runs on the host, in a **Service**, or in a **Client**.
 
+**Argument label**:
+The name shown in help for a required or optional argument to a **custom command**.
+
 **Client**:
 A configured on-demand workload that runs in the **project pod** for a **custom command** invocation.
 

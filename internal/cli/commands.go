@@ -48,6 +48,10 @@ func runCustomCommand(cmd *cobra.Command, loadProject func(*cobra.Command) (*con
 		Stderr: cmd.ErrOrStderr(),
 	})
 	if code == 0 {
+		var missing *service.MissingCommandArgumentsError
+		if errors.As(err, &missing) {
+			return fmt.Errorf("%w\n%s", err, customCommandUsage(cmd, command))
+		}
 		return err
 	}
 	var exitErr *exec.ExitError
