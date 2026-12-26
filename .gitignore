@@ -32,11 +32,8 @@ go.work.sum
 .idea/
 .vscode/
 
-# APC test pod folder
-.pod/
-
-# APC generated project files
-.apc/
+# APC test pod folders
+.pod*/
 
 # OS files
 .DS_Store
