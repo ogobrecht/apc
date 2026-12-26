@@ -131,7 +131,7 @@ func validateCommandArguments(field string, arguments []string) error {
 	seenOptional := false
 	for i, label := range arguments {
 		required := strings.HasPrefix(label, "<") && strings.HasSuffix(label, ">")
-		optional := strings.HasPrefix(label, "[") && strings.HasSuffix(label, "]")
+		optional := isOptionalArgumentLabel(label)
 		if (!required && !optional) || strings.TrimSpace(label[1:len(label)-1]) == "" ||
 			strings.ContainsFunc(label, func(r rune) bool { return !unicode.IsGraphic(r) }) {
 			return fmt.Errorf("%s.arguments[%d]: expected a nonblank, single-line <required label> or [optional label]", field, i)
@@ -142,6 +142,10 @@ func validateCommandArguments(field string, arguments []string) error {
 		seenOptional = optional
 	}
 	return nil
+}
+
+func isOptionalArgumentLabel(label string) bool {
+	return strings.HasPrefix(label, "[") && strings.HasSuffix(label, "]")
 }
 
 // PublishedPort holds the validated addresses and ranges for one publish argument.

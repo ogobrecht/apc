@@ -86,6 +86,16 @@ type Command struct {
 	Client      *string  `toml:"client"`
 }
 
+// RequiredArgumentCount returns the number of required labels in a validated command.
+func (c Command) RequiredArgumentCount() int {
+	for i, label := range c.Arguments {
+		if isOptionalArgumentLabel(label) {
+			return i
+		}
+	}
+	return len(c.Arguments)
+}
+
 // LookupCommand finds a custom command by its expanded name.
 func (p *Project) LookupCommand(name string) (Command, bool) {
 	for _, command := range p.Commands {

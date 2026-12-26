@@ -261,6 +261,10 @@ Say hello.
 
 Pass a name to greet someone.
 """
+[[commands]]
+name = 'echo'
+command = ["echo"]
+arguments = []
 `)
 	export := filepath.Join(dir, ".apc/config.json")
 	writeFile(t, export, "previous export")
@@ -287,7 +291,8 @@ Pass a name to greet someone.
 	  "certificates": {"web": {"san": ["localhost", "ords.localhost", "127.0.0.1", "::1"]}, "ords": {"key_algorithm": "rsa"}},
 	  "commands": [
 	    {"name": "repeat-{{env.web.SECRET}}", "command": ["echo"]},
-	    {"name": "greet", "command": ["echo", "hello"], "arguments": ["<guest name>", "[{{cwd}}]", "[{{env.web.SECRET}}]"], "description": "Say hello.\n\nPass a name to greet someone.\n"}
+	    {"name": "greet", "command": ["echo", "hello"], "arguments": ["<guest name>", "[{{cwd}}]", "[{{env.web.SECRET}}]"], "description": "Say hello.\n\nPass a name to greet someone.\n"},
+	    {"name": "echo", "command": ["echo"], "arguments": []}
 	  ]
 	}`
 	var gotJSON, wantJSON any

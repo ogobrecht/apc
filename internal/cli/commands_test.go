@@ -119,7 +119,6 @@ image = 'example/web'
 name = 'run-local'
 command = ['./missing', 'fixed value']
 arguments = ['<first value>', '<second value>', '[--flag]']
-service = 'web'
 `
 	if err := os.WriteFile(path, []byte(project), 0o600); err != nil {
 		t.Fatal(err)

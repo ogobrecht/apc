@@ -47,10 +47,7 @@ func (e *MissingCommandArgumentsError) Error() string {
 // status when the command ran.
 func RunCustomCommand(ctx context.Context, adapter CommandExecutor, project *config.Project, command config.Command, args []string, streams CommandStreams) (int, error) {
 	name := command.Name
-	required := slices.IndexFunc(command.Arguments, func(label string) bool { return strings.HasPrefix(label, "[") })
-	if required < 0 {
-		required = len(command.Arguments)
-	}
+	required := command.RequiredArgumentCount()
 	if len(args) < required {
 		return 0, &MissingCommandArgumentsError{Name: name, Labels: command.Arguments[len(args):required]}
 	}
