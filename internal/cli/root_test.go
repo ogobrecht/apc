@@ -89,14 +89,25 @@ func TestRootCommand(t *testing.T) {
 			wantExport:      ".apc/config.json",
 		},
 		{
+			name: "root help appends argument labels with or without a description",
+			args: []string{"--help"},
+			files: map[string]string{
+				"apc.toml": custom + "description = 'Say hello'\narguments = ['<guest name>', '[multiple...]', '[--flag]']\n" +
+					"[[commands]]\nname = 'farewell'\ncommand = ['echo']\narguments = ['[guest name]']\n",
+			},
+			wantRootHelp:    true,
+			wantCommandList: "\n  farewell [guest name]\n  greet    Say hello: <guest name> [multiple...] [--flag]\n",
+			wantExport:      ".apc/config.json",
+		},
+		{
 			name: "custom command help uses the expanded name and description in the selected config",
 			args: []string{"help", "greet-alex", "--config", "selected/project.toml"},
 			files: map[string]string{
 				"apc.toml": "[unterminated",
 				"selected/project.toml": project + "environment = ['USER=alex']\n[[commands]]\nname = 'greet-{{env.web.USER}}'\ncommand = ['echo']\n" +
-					"description = \"\"\"\n\nSay hello to {{env.web.USER}}.\n\nPass a name to greet someone else.\n\n\"\"\"\n",
+					"description = \"\"\"\n\nSay hello to {{env.web.USER}}.\n\nPass a name to greet someone else.\n\n\"\"\"\narguments = ['<guest name>', '[--flag]']\n",
 			},
-			wantExactOutput: "Say hello to alex.\n\nPass a name to greet someone else.\n\nUsage:\n  apc greet-alex [args...]\n",
+			wantExactOutput: "Say hello to alex.\n\nPass a name to greet someone else.\n\nUsage:\n  apc greet-alex <guest name> [--flag]\n",
 			wantExport:      "selected/.apc/config.json",
 		},
 		{
@@ -109,7 +120,7 @@ func TestRootCommand(t *testing.T) {
 		{
 			name:            "blank custom command description shows usage",
 			args:            []string{"help", "greet"},
-			files:           map[string]string{"apc.toml": custom + "description = '  '\n"},
+			files:           map[string]string{"apc.toml": custom + "description = '  '\narguments = []\n"},
 			wantExactOutput: "Usage:\n  apc greet [args...]\n",
 			wantExport:      ".apc/config.json",
 		},

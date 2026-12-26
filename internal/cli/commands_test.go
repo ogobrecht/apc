@@ -35,6 +35,7 @@ environment = ['TARGET=local']
 [[commands]]
 name = 'run-{{env.web.TARGET}}'
 command = [%q, '-test.run=^TestHostCommandProcess$', '--', 'fixed value']
+arguments = ['<first value>', '<second value>', '[--flag]']
 `, exe)
 	if err := os.WriteFile(configPath, []byte(project), 0o600); err != nil {
 		t.Fatal(err)
@@ -104,6 +105,33 @@ command = ['./missing']
 				t.Fatalf("want failure with %q on stderr, got %v and %q", tt.wantErr, err, &stderr)
 			}
 		})
+	}
+}
+
+func TestCustomCommandReportsMissingArgumentsAndUsage(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "apc.toml")
+	project := `version = 1
+[pod]
+name = 'demo'
+[services.web]
+image = 'example/web'
+[[commands]]
+name = 'run-local'
+command = ['./missing', 'fixed value']
+arguments = ['<first value>', '<second value>', '[--flag]']
+service = 'web'
+`
+	if err := os.WriteFile(path, []byte(project), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	cmd := cli.NewRootCommand("dev")
+	cmd.SetArgs([]string{"--config", path, "run-local", ""})
+	cmd.SetErr(&stderr)
+	err := cmd.Execute()
+	want := "Error: custom command \"run-local\" requires additional arguments: <second value>\nUsage:\n  apc run-local <first value> <second value> [--flag]\n"
+	if cli.ExitCode(err) != 1 || stderr.String() != want {
+		t.Fatalf("want status 1 and %q, got %v and %q", want, err, &stderr)
 	}
 }
 

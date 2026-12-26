@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ogobrecht/apc/internal/config"
@@ -32,10 +33,27 @@ type CommandStreams struct {
 	Stdout, Stderr io.Writer
 }
 
+// MissingCommandArgumentsError identifies the required positions still to fill.
+type MissingCommandArgumentsError struct {
+	Name   string
+	Labels []string
+}
+
+func (e *MissingCommandArgumentsError) Error() string {
+	return fmt.Sprintf("custom command %q requires additional arguments: %s", e.Name, strings.Join(e.Labels, " "))
+}
+
 // RunCustomCommand executes a validated custom command and returns its exit
 // status when the command ran.
 func RunCustomCommand(ctx context.Context, adapter CommandExecutor, project *config.Project, command config.Command, args []string, streams CommandStreams) (int, error) {
 	name := command.Name
+	required := slices.IndexFunc(command.Arguments, func(label string) bool { return strings.HasPrefix(label, "[") })
+	if required < 0 {
+		required = len(command.Arguments)
+	}
+	if len(args) < required {
+		return 0, &MissingCommandArgumentsError{Name: name, Labels: command.Arguments[len(args):required]}
+	}
 	argv := slices.Concat(command.Command, args)
 	if command.Service != nil {
 		serviceName := *command.Service

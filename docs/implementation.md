@@ -183,6 +183,7 @@ The whole project is intended for local development and prototyping.
 ## Custom commands
 
 - Configured custom commands are exposed as `apc <name>`. Host commands run from the config directory and inherit APC's environment. Container commands use the target container or image's working directory and configured environment; APC adds no special environment variables.
+- Check the required argument count before starting a host process or contacting Podman for a custom command. Count only the arguments supplied after the custom command name.
 - Execute configured command arrays as literal arguments without implicit shell interpretation. Append all arguments after the custom command name literally, including `--`, as specified in the [CLI contract](cli-contract.md#custom-command-execution). Users who need shell syntax explicitly configure a shell, for example `['sh', '-c', '...']`.
 - Without an execution target, run on the host. With a service target, run through Podman in that service. With a client target, create an ephemeral client container as specified in [configuration](configuration.md#services-and-clients).
 - Inherit stdin, stdout, and stderr. For container execution, pass stdin through and allocate a TTY only when the relevant input and output are terminals, preserving pipes and redirection.

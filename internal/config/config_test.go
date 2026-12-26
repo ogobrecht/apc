@@ -255,6 +255,7 @@ command = ["echo"]
 [[commands]]
 name = 'greet'
 command = ["echo", "hello"]
+arguments = ["<guest name>", "[{{cwd}}]", "[{{env.web.SECRET}}]"]
 description = """
 Say hello.
 
@@ -286,7 +287,7 @@ Pass a name to greet someone.
 	  "certificates": {"web": {"san": ["localhost", "ords.localhost", "127.0.0.1", "::1"]}, "ords": {"key_algorithm": "rsa"}},
 	  "commands": [
 	    {"name": "repeat-{{env.web.SECRET}}", "command": ["echo"]},
-	    {"name": "greet", "command": ["echo", "hello"], "description": "Say hello.\n\nPass a name to greet someone.\n"}
+	    {"name": "greet", "command": ["echo", "hello"], "arguments": ["<guest name>", "[{{cwd}}]", "[{{env.web.SECRET}}]"], "description": "Say hello.\n\nPass a name to greet someone.\n"}
 	  ]
 	}`
 	var gotJSON, wantJSON any
@@ -298,6 +299,10 @@ Pass a name to greet someone.
 	}
 	if !reflect.DeepEqual(gotJSON, wantJSON) {
 		t.Fatalf("export = %#v, want %#v", gotJSON, wantJSON)
+	}
+	greet, ok := project.LookupCommand("greet")
+	if want := []string{"<guest name>", "[{{cwd}}]", "[{{env.web.SECRET}}]"}; !ok || !reflect.DeepEqual(greet.Arguments, want) {
+		t.Errorf("runtime argument labels = %q, want %q", greet.Arguments, want)
 	}
 	if got := project.Services["web"].Volumes[0]; got != filepath.Join(project.Directory, "missing")+":/mnt:ro" {
 		t.Errorf("runtime bind mount = %q", got)
@@ -372,6 +377,9 @@ func TestValidationPreservesExport(t *testing.T) {
 		{"unknown service target", minimal + "[[commands]]\nname = 'xx'\ncommand = ['echo']\nservice = 'DO_NOT_PRINT'\n", []string{"commands[0].service"}},
 		{"unknown client target", minimal + "[[commands]]\nname = 'xx'\ncommand = ['echo']\nclient = 'DO_NOT_PRINT'\n", []string{"commands[0].client"}},
 		{"empty command", minimal + "[[commands]]\nname = 'xx'\ncommand = []\n", []string{"commands[0].command"}},
+		{"unwrapped argument label", minimal + "[[commands]]\nname = 'xx'\ncommand = ['echo']\narguments = ['DO_NOT_PRINT']\n", []string{"commands[0].arguments[0]", "expected"}},
+		{"blank argument label", minimal + "[[commands]]\nname = 'xx'\ncommand = ['echo']\narguments = ['[ ]']\n", []string{"commands[0].arguments[0]", "nonblank"}},
+		{"required follows optional", minimal + "[[commands]]\nname = 'xx'\ncommand = ['echo']\narguments = ['[extra]', '<name>']\n", []string{"commands[0].arguments[1]", "required arguments must precede optional arguments"}},
 		{"legacy command table", minimal + "[commands.x]\ncommand = ['echo']\n", []string{"commands must be an array of tables", "[[commands]]"}},
 		{"empty legacy commands table", minimal + "[commands]\n", []string{"commands must be an array of tables", "[[commands]]"}},
 		{"missing command name", minimal + "[[commands]]\ncommand = ['echo']\n", []string{"commands[0].name", "required field missing"}},

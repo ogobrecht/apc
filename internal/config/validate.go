@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/ogobrecht/apc/internal/names"
 )
@@ -106,6 +107,9 @@ func (p *Project) validateCommands(reserved []string) error {
 		if len(command.Command) == 0 || command.Command[0] == "" {
 			return fmt.Errorf("%s.command: a nonempty first entry is required", field)
 		}
+		if err := validateCommandArguments(field, command.Arguments); err != nil {
+			return err
+		}
 		if command.Service != nil && command.Client != nil {
 			return fmt.Errorf("%s: choose at most one of service and client", field)
 		}
@@ -119,6 +123,23 @@ func (p *Project) validateCommands(reserved []string) error {
 				return fmt.Errorf("%s.client: must reference a configured client", field)
 			}
 		}
+	}
+	return nil
+}
+
+func validateCommandArguments(field string, arguments []string) error {
+	seenOptional := false
+	for i, label := range arguments {
+		required := strings.HasPrefix(label, "<") && strings.HasSuffix(label, ">")
+		optional := strings.HasPrefix(label, "[") && strings.HasSuffix(label, "]")
+		if (!required && !optional) || strings.TrimSpace(label[1:len(label)-1]) == "" ||
+			strings.ContainsFunc(label, func(r rune) bool { return !unicode.IsGraphic(r) }) {
+			return fmt.Errorf("%s.arguments[%d]: expected a nonblank, single-line <required label> or [optional label]", field, i)
+		}
+		if required && seenOptional {
+			return fmt.Errorf("%s.arguments[%d]: required arguments must precede optional arguments", field, i)
+		}
+		seenOptional = optional
 	}
 	return nil
 }

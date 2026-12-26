@@ -76,11 +76,12 @@ type Certificate struct {
 	KeyAlgorithm *string  `toml:"key_algorithm"`
 }
 
-// Command defines a custom command, its help description, and its optional container target.
+// Command defines a custom command, its help metadata, and its optional container target.
 type Command struct {
 	Name        string   `toml:"name" required:"true"`
 	Command     []string `toml:"command" required:"true"`
 	Description string   `toml:"description"`
+	Arguments   []string `toml:"arguments" expand:"-"`
 	Service     *string  `toml:"service"`
 	Client      *string  `toml:"client"`
 }
@@ -183,7 +184,7 @@ func Load(ctx context.Context, options Options) (*Project, error) {
 	return project, nil
 }
 
-// expandStrings walks decoded TOML values and leaves map keys and runtime fields alone.
+// expandStrings walks decoded TOML values and skips map keys and fields marked as literal or runtime-only.
 func expandStrings(value reflect.Value, path string, expand func(string, string) (string, error)) error {
 	switch value.Kind() {
 	case reflect.String:
@@ -198,7 +199,8 @@ func expandStrings(value reflect.Value, path string, expand func(string, string)
 		}
 	case reflect.Struct:
 		for i := range value.NumField() {
-			if key := value.Type().Field(i).Tag.Get("toml"); key != "-" {
+			tag := value.Type().Field(i).Tag
+			if key := tag.Get("toml"); key != "-" && tag.Get("expand") != "-" {
 				if err := expandStrings(value.Field(i), childPath(path, key), expand); err != nil {
 					return err
 				}
