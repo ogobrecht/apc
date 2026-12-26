@@ -4,36 +4,28 @@ APC is a small wrapper around [Podman](https://podman.io) that manages a pod
 from an `apc.toml` configuration. It is meant for local development and
 prototyping.
 
+## Why a pod?
+
+Services and clients in a Podman pod share a network namespace. They reach each
+other at `localhost:<port>`. When you publish a port under the same number on
+the host, your browser can use that URL too.
+
+For example, when testing OpenID Connect, you can configure one issuer URL that
+works for both your browser and the services in the pod.
+
 ## Key features
 
-- **Shared localhost networking.** Services and clients in the pod reach each
-  other at `localhost:<port>`. Publish matching ports for host access at the
-  same address.
 - **Service lifecycle and logs.** Start, stop, or restart the whole project or
   selected services. Follow their logs or inspect their containers as JSON.
 - **Custom commands.** Define project-specific `apc` commands that run on the
   host, in a running service, or in a temporary client container inside the pod.
 - **Interactive dashboard.** Browse services, images, ports, certificates,
   downloads, and custom commands with `apc dashboard`.
-- **Local HTTPS.** Generate a Project CA and issue certificates for configured
-  services.
+- **Local HTTPS.** Use `apc certificates` to create or refresh the Project CA
+  and configured service certificates. To trust them on your host, follow the
+  [local HTTPS trust guide](docs/certificate-trust.md).
 - **Images and downloads.** Use `apc pull` to fetch service and client images,
   stage project files from URLs or local paths, and extract configured archives.
-
-## Why a pod?
-
-Services in a pod share a network namespace, so they reach each other at
-`localhost:<port>`. Published ports are reachable at the same address from your
-browser.
-
-This helps when you test OpenID Connect flows. The issuer and redirect URLs must
-be identical for the services inside the pod and for the browser outside it.
-With Docker or Podman Compose, services reach each other by service name
-(`<service>:<container-port>`), while the browser has to use
-`localhost:<host-port>`. The two sides then disagree about the issuer URL, and
-the flow breaks. In an APC pod, services share a network namespace, so
-`localhost:<port>` works on both sides as long as you publish each port on the
-host under the same number.
 
 > [!WARNING]
 > **APC is insecure by design. Use it only for local development.**
@@ -47,25 +39,25 @@ host under the same number.
 > [Podman secrets](https://docs.podman.io/en/latest/markdown/podman-secret.1.html)
 > for workloads that need them.
 
-## Name
-
-APC stands for "a pod CLI". It also fits "a playground commander" and "another
-Podman compose", and many other expansions work as well.
-
 ## Quickstart
 
-Install commands for npm and Homebrew are coming soon. See the
-[distribution plan](docs/versioning.md#planned-npm-and-homebrew-distribution).
+### Install APC
 
 Install [Podman](https://podman.io/) and Go 1.26 or later. If your setup uses a
-Podman machine, start it first. Install APC from a checkout with Go.
+Podman machine, start it first. Run this from the APC checkout.
 
 ```sh
 go install ./cmd/apc
 ```
 
+Install commands for npm and Homebrew are coming soon. See the
+[distribution plan](docs/versioning.md#planned-npm-and-homebrew-distribution).
+
+### Run the example
+
 With Go's binary directory on your `PATH`, save this as `apc.toml` in your
-project.
+project. The example runs two HTTP services, `web` and `status`, and defines
+`apc check` to query them.
 
 ```toml
 version = 1
@@ -118,16 +110,15 @@ inside the pod.
 Use `apc logs web` to see the service logs and `apc stop` when you are done.
 Ignore the generated `.apc/` directory in Git.
 
-## Local HTTPS
-
-Run `apc certificates` to create or refresh the Project CA and configured
-Service certificates. Use the [local HTTPS trust guide](docs/certificate-trust.md)
-to import the public Project CA certificate on macOS, Windows, or Linux.
-
 ## Docs
 
 - [Configuration reference](docs/configuration.md)
 - [CLI commands](docs/cli-contract.md)
 - [CLI versioning](docs/versioning.md)
 - [Implementation and safety](docs/implementation.md#safety)
-- [Multi-service example which uses any feature (Oracle APEX Playground)](https://github.com/ogobrecht/apc-apex-playground/blob/main/apc.toml)
+- [Oracle APEX Playground configuration example](https://github.com/ogobrecht/apc-apex-playground/blob/main/apc.toml)
+
+## Name
+
+APC stands for "a pod CLI". It also fits "a playground commander" and "another
+Podman compose", and many other expansions work as well.
