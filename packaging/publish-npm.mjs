@@ -3,28 +3,20 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
+import { packageName, platforms, requirePublishedRelease } from './distribution.mjs';
 
 const registry = 'https://registry.npmjs.org';
-const launcher = '@ogobrecht/apc';
-const platforms = ['darwin', 'linux', 'win32'].flatMap((os) => ['x64', 'arm64'].map((cpu) => `${launcher}-${os}-${cpu}`));
 
 async function publish(tag, packageDirectory) {
-  if (!/^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(tag ?? '') || !packageDirectory) {
+  if (!packageDirectory) {
     throw new Error('Usage: node packaging/publish-npm.mjs vMAJOR.MINOR.PATCH PACKED_NPM_DIR');
   }
-  const version = tag.slice(1);
-  const repository = 'ogobrecht/apc';
-  const release = JSON.parse(execFileSync('gh', [
-    'release', 'view', tag, '--repo', repository, '--json', 'tagName,isDraft,isPrerelease,publishedAt',
-  ], { encoding: 'utf8', timeout: 30_000 }));
-  if (release.tagName !== tag || release.isDraft || release.isPrerelease || !release.publishedAt) {
-    throw new Error(`${tag} must be a published GitHub Release without the prerelease flag.`);
-  }
+  const version = requirePublishedRelease(tag);
 
   const directory = resolve(packageDirectory);
   const packages = JSON.parse(await readFile(join(directory, 'packages.json'), 'utf8'));
-  const expected = [...platforms, launcher];
-  if (packages.length !== expected.length) throw new Error('Expected six platform packages and one launcher');
+  const expected = [...platforms.map(({ name }) => name), packageName];
+  if (packages.length !== expected.length) throw new Error(`Expected ${platforms.length} platform packages and one launcher`);
   const entries = [];
   for (const name of expected) {
     const entry = packages.find(({ manifest }) => manifest.name === name);
@@ -49,7 +41,12 @@ async function publish(tag, packageDirectory) {
 
   // Check for collisions before making changes and publish the launcher last.
   const existing = await Promise.all(entries.map(available));
-  const latestResponse = await fetch(`${registry}/${encodeURIComponent(launcher)}/latest`, { signal: AbortSignal.timeout(15_000) });
+  const pending = entries.filter((entry, index) => {
+    if (existing[index]) console.log(`${entry.name}@${version} is already published with matching integrity.`);
+    return !existing[index];
+  });
+  if (!pending.length) return;
+  const latestResponse = await fetch(`${registry}/${encodeURIComponent(packageName)}/latest`, { signal: AbortSignal.timeout(15_000) });
   if (latestResponse.ok) {
     const { version: latest } = await latestResponse.json();
     const parts = version.split('.').map(BigInt);
@@ -61,11 +58,7 @@ async function publish(tag, packageDirectory) {
   } else if (latestResponse.status !== 404) {
     throw new Error(`npm latest lookup returned HTTP ${latestResponse.status}`);
   }
-  for (const [index, entry] of entries.entries()) {
-    if (existing[index]) {
-      console.log(`${entry.name}@${version} is already published with matching integrity.`);
-      continue;
-    }
+  for (const entry of pending) {
     execFileSync('npm', ['publish', entry.path, '--access', 'public', '--tag', 'latest', '--ignore-scripts', '--registry', registry], {
       stdio: 'inherit', timeout: 120_000,
     });

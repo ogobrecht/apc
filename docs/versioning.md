@@ -79,9 +79,10 @@ tarballs and the Homebrew formula once and tests those artifacts. It installs
 the npm package from a temporary registry on all six platforms and installs
 the formula from a temporary tap on macOS and Linux, each on both architectures.
 The npm launcher requires Node.js 22 or newer and npm optional dependencies.
-The smoke test checks redirected streams on every runner and an interactive
-pseudo-terminal on Linux and macOS. Check interactive console behavior on
-native Windows before launch.
+The smoke test checks redirected streams on every runner. On Linux and macOS,
+it checks terminal attachment and interruption through the installed launcher,
+including interruption through the spawn fallback. Check interactive console
+behavior on native Windows before launch.
 
 For a local check on macOS or Linux, install Node.js 22 or newer, npm, the
 GitHub CLI, `tar`, `unzip`, and Python 3. From the repository root, run:
@@ -109,8 +110,10 @@ node packaging/publish-npm.mjs "$tag" /path/to/apc-distribution/npm
 
 The publisher checks the release state and the tarball integrity. It skips any
 version already in the registry with the same integrity and stops on a mismatch.
-It checks that each platform package is available before publishing the
-launcher. If a run stops partway through, rerun it with the same artifact.
+A fully published matching artifact can be retried after npm's latest tag
+advances. The publisher checks that each platform package is available before
+publishing the launcher. If a run stops partway through, rerun it with the same
+artifact.
 
 Put the artifact's `Formula/apc.rb` in the `ogobrecht/homebrew-tap` repository
 and review it through a tap PR. After merging, verify the public tap with

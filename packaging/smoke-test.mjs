@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { exec } from 'node:child_process';
+import { exec, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { createReadStream } from 'node:fs';
 import { access, copyFile, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { delimiter, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 
 const packagesDir = resolve(process.argv[2] ?? '');
 const packages = JSON.parse(await readFile(join(packagesDir, 'packages.json'), 'utf8'));
@@ -68,6 +69,9 @@ command = [${JSON.stringify(process.execPath)}, 'probe.cjs']
 const fs = require('node:fs');
 if (process.argv[2] === 'terminal') {
   console.log([process.stdin, process.stdout, process.stderr].every((stream) => stream.isTTY));
+} else if (process.argv[2] === 'interrupt') {
+  console.log(process.pid);
+  setTimeout(() => process.exit(38), 15_000);
 } else {
   console.log(JSON.stringify({ args: process.argv.slice(2), stdin: fs.readFileSync(0, 'utf8') }));
   console.error('probe stderr');
@@ -104,10 +108,16 @@ _, status = os.waitpid(pid, 0)
 raise SystemExit(os.waitstatus_to_exitcode(status))
 `);
     assert.equal((await run('python3 terminal.py')).stdout.trim(), 'true');
+    await checkInterrupt(env);
+    await writeFile(join(workspace, 'spawn-fallback.cjs'), 'process.execve = undefined;\n');
+    await checkInterrupt({
+      ...env, NODE_OPTIONS: [env.NODE_OPTIONS, '--require=./spawn-fallback.cjs'].filter(Boolean).join(' '),
+    });
   }
 
   const { stdout: modules } = await run('npm root -g');
   const installed = join(modules.trim(), '@ogobrecht', 'apc', 'launcher.cjs');
+  await copyFile(join(dirname(installed), 'package.json'), join(workspace, 'package.json'));
   await copyFile(installed, join(workspace, 'missing.cjs'));
   const missing = await run('node missing.cjs --version', { status: 1 });
   assert.match(missing.stderr, /executable package .* is missing.*--include=optional/);
@@ -115,6 +125,33 @@ raise SystemExit(os.waitstatus_to_exitcode(status))
 } finally {
   await new Promise((done) => server.close(done));
   await rm(workspace, { recursive: true, force: true, maxRetries: 3 });
+}
+
+async function checkInterrupt(environment) {
+  const child = spawn(join(bin, 'apc'), ['--config', 'apc.toml', 'packaging-probe', 'interrupt'], {
+    cwd: workspace, env: environment, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stdout = '';
+  let stderr = '';
+  let probePID;
+  child.stdout.setEncoding('utf8').on('data', (data) => {
+    stdout += data;
+    if (!probePID && /^\d+\n$/.test(stdout)) {
+      probePID = Number(stdout.trim());
+      child.kill('SIGINT');
+    }
+  });
+  child.stderr.setEncoding('utf8').on('data', (data) => { stderr += data; });
+  const deadline = setTimeout(() => child.kill('SIGKILL'), 10_000);
+  try {
+    const [status, signal] = await once(child, 'close');
+    assert.ok(probePID, `Interrupt probe did not start: ${stderr}`);
+    assert.deepEqual([status, signal], [1, null], stderr);
+    assert.match(stderr, /context canceled/);
+    assert.throws(() => process.kill(probePID, 0), { code: 'ESRCH' });
+  } finally {
+    clearTimeout(deadline);
+  }
 }
 
 function run(command, { input, status = 0 } = {}) {

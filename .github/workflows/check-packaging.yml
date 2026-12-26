@@ -31,6 +31,8 @@ jobs:
         with:
           node-version: '24.22.3'
           package-manager-cache: false
+      - name: Test npm publisher recovery
+        run: node --test packaging/publish-npm.test.mjs
       - name: Download the published release
         shell: bash
         env:
@@ -38,15 +40,11 @@ jobs:
           RELEASE_TAG: ${{ inputs.tag }}
           STABLE_ONLY: ${{ inputs.stable }}
         run: |
-          if [[ ! "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            printf 'Expected a release tag in vMAJOR.MINOR.PATCH form.\n' >&2
-            exit 1
-          fi
-          release=$(gh release view "$RELEASE_TAG" --repo ogobrecht/apc --json isDraft,isPrerelease,publishedAt)
-          jq -e --arg stable "$STABLE_ONLY" \
-            '(.isDraft | not) and (.publishedAt != null) and (($stable != "true") or (.isPrerelease | not))' \
-            <<< "$release" >/dev/null
-          gh release download "$RELEASE_TAG" --repo ogobrecht/apc --dir "$RUNNER_TEMP/release"
+          node --input-type=module -e '
+            import { downloadRelease } from "./packaging/distribution.mjs";
+            const { RELEASE_TAG, STABLE_ONLY, RUNNER_TEMP } = process.env;
+            downloadRelease(RELEASE_TAG, RUNNER_TEMP + "/release", { stable: STABLE_ONLY === "true" });
+          '
       - name: Verify checksums and build packages
         env:
           RELEASE_TAG: ${{ inputs.tag }}

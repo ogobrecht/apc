@@ -3,15 +3,15 @@
 
 const { spawn } = require('node:child_process');
 const { constants } = require('node:os');
+const { name, optionalDependencies } = require('./package.json');
 
 const { platform, arch } = process;
-const supported = ['darwin', 'linux', 'win32'].includes(platform) && ['x64', 'arm64'].includes(arch);
-if (!supported) {
+const packageName = `${name}-${platform}-${arch}`;
+if (!Object.hasOwn(optionalDependencies, packageName)) {
   console.error(`APC has no npm executable for ${platform}/${arch}.`);
   process.exit(1);
 }
 
-const packageName = `@ogobrecht/apc-${platform}-${arch}`;
 let binary;
 try {
   binary = require.resolve(`${packageName}/${platform === 'win32' ? 'apc.exe' : 'apc'}`);
