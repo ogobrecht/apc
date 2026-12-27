@@ -32,6 +32,7 @@ async function build(tag, assets, destination) {
   const tarballDir = join(output, 'npm');
   await mkdir(tarballDir);
   const license = await readFile(new URL('../LICENSE', import.meta.url));
+  const readme = await readFile(new URL('../README.md', import.meta.url));
   const launcher = await readFile(new URL('./launcher.cjs', import.meta.url));
   const dependencies = {};
   const packages = [];
@@ -89,10 +90,8 @@ end
     };
     await writeFile(join(stage, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`);
     await writeFile(join(stage, 'LICENSE'), license);
+    await writeFile(join(stage, 'README.md'), readme);
     await writeFile(join(stage, file), contents, { mode: 0o755 });
-    if (name === packageName) {
-      await writeFile(join(stage, 'README.md'), `# APC\n\nInstall with \`npm install -g ${packageName}\`. Run \`apc --help\` to get started.\n\nRequires Node.js 22 or newer and a separate [Podman](https://podman.io/) installation. Keep npm optional dependencies enabled so npm can install the executable for your platform. See the [APC project](${homepage}) for usage.\n`);
-    }
     const result = execFileSync('npm', ['pack', '--json', '--ignore-scripts', '--pack-destination', tarballDir], {
       cwd: stage, encoding: 'utf8', timeout: 120_000,
     });

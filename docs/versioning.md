@@ -133,8 +133,10 @@ the README once they have been verified.
 
 Configure an [npm trusted publisher](https://docs.npmjs.com/trusted-publishers/)
 on the launcher and all six platform packages with GitHub owner `ogobrecht`,
-repository `apc`, and workflow filename `publish-npm.yml`. Enable direct
-`npm publish` for the workflow. Use the `main` branch when dispatching
+repository `apc`, workflow filename `publish-npm.yml`, and environment name
+`npm-publish`. Enable direct `npm publish` for the workflow. The GitHub Actions
+environment `npm-publish` allows deployments from `main` only. Use the `main`
+branch when dispatching
 [Publish APC to npm](../.github/workflows/publish-npm.yml), and enter the
 published stable release tag. The workflow repeats the packaging checks before
 publishing. Update the Homebrew formula in a tap PR using the same workflow
