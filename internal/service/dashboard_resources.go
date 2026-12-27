@@ -79,11 +79,11 @@ func (d Dashboard) configureResources(snapshot *DashboardSnapshot) {
 			target = "Client " + *command.Client
 		}
 		details := map[string]any{
-			"Target":          target,
-			"Command entries": command.Command,
-			"Argument count":  len(command.Command) - 1,
+			"Target":                  target,
+			"Command entries":         command.Command,
+			"Entries after the first": len(command.Command) - 1,
 		}
-		if description := command.DisplayDescription(); description != "" {
+		if description := strings.Trim(command.DisplayDescription(), "\r\n\v\f\u0085\u2028\u2029"); description != "" {
 			details["Description"] = description
 		}
 		if len(command.Arguments) > 0 {

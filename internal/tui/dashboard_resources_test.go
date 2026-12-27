@@ -68,31 +68,40 @@ func TestDashboardFilterNavigationAndInspection(t *testing.T) {
 	expectView(t, model, "db", "> web")
 }
 
-func TestDashboardDisplaysCommandArgumentLabels(t *testing.T) {
-	fixture := &dashboardFixture{snapshot: service.DashboardSnapshot{PodName: "demo"}}
-	fixture.snapshot.Views[service.CommandsView].Rows = []service.DashboardRow{
-		{ID: "check", Name: "check", Status: "Host", Details: map[string]any{
-			"Description":     "Check the endpoint.",
-			"Argument labels": []string{"<request path>", "[extra options]"},
-		}},
+func TestDashboardRendersCommandDetails(t *testing.T) {
+	tests := []struct {
+		name    string
+		details map[string]any
+		want    []string
+	}{
+		{
+			name: "description and argument labels are readable",
+			details: map[string]any{
+				"Description":     "Check the endpoint.",
+				"Argument labels": []string{"<request path>", "[extra options]"},
+			},
+			want: []string{"Check the endpoint.", "<request path>", "[extra options]"},
+		},
+		{
+			name: "control characters are escaped",
+			details: map[string]any{
+				"Command entries": []string{"printf", "A\u0085B\u007fC\nD"},
+			},
+			want: []string{`"A\u0085B\u007fC\nD"`},
+		},
 	}
-	model := newDashboard(t.Context(), fixture)
-	model.Update(model.Init()())
-	model.Update(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
-	model.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-	expectView(t, model, "Inspect check", "Check the endpoint.", "<request path>", "[extra options]")
-}
-
-func TestDashboardEscapesControlCharactersInCommandEntries(t *testing.T) {
-	fixture := &dashboardFixture{snapshot: service.DashboardSnapshot{PodName: "demo"}}
-	fixture.snapshot.Views[service.CommandsView].Rows = []service.DashboardRow{
-		{ID: "check", Name: "check", Status: "Host", Details: map[string]any{
-			"Command entries": []string{"printf", "A\u0085B\u007fC\nD"},
-		}},
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fixture := &dashboardFixture{snapshot: service.DashboardSnapshot{PodName: "demo"}}
+			fixture.snapshot.Views[service.CommandsView].Rows = []service.DashboardRow{
+				{ID: "check", Name: "check", Status: "Host", Details: tt.details},
+			}
+			model := newDashboard(t.Context(), fixture)
+			model.Update(model.Init()())
+			model.Update(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
+			model.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+			expectView(t, model, "Inspect check")
+			expectView(t, model, tt.want...)
+		})
 	}
-	model := newDashboard(t.Context(), fixture)
-	model.Update(model.Init()())
-	model.Update(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
-	model.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-	expectView(t, model, `"A\u0085B\u007fC\nD"`)
 }

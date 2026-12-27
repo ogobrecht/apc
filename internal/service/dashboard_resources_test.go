@@ -37,9 +37,9 @@ func TestDashboardResources(t *testing.T) {
 	assertDashboardRows(t, configured, CommandsView, "check=Client probe")
 	commandDetails := configured.Views[CommandsView].Rows[0].Details
 	for field, want := range map[string]any{
-		"Target":         "Client probe",
-		"Description":    "Check the demo HTTPS endpoint from inside the project pod.",
-		"Argument count": 4,
+		"Target":                  "Client probe",
+		"Description":             "Check the demo HTTPS endpoint from inside the project pod.",
+		"Entries after the first": 4,
 	} {
 		if got := commandDetails[field]; got != want {
 			t.Errorf("command %s = %v, want %v", field, got, want)
@@ -105,6 +105,44 @@ func TestDashboardResources(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(dir, ".apc", "lock")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("dashboard created the project state lock: %v", err)
+	}
+}
+
+func TestDashboardDisplaysExpandedCommandDetails(t *testing.T) {
+	dir := t.TempDir()
+	data := `version = 1
+[pod]
+name = "demo"
+[services.web]
+image = "docker.io/library/nginx:alpine"
+[clients.probe]
+image = "docker.io/curlimages/curl:8.12.1"
+environment = ["ENDPOINT=https://example.invalid/health"]
+[[commands]]
+name = "check"
+client = "probe"
+command = ["{{env.probe.ENDPOINT}}"]
+description = "\u2028\r\nCheck the endpoint.\nUse HTTPS.\u0085\u2029"
+`
+	if err := os.WriteFile(filepath.Join(dir, "apc.toml"), []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	project, err := config.Load(t.Context(), config.Options{Directory: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := NewDashboard(&dashboardInspector{}, project)
+	snapshot := query.Configured()
+	assertDashboardRows(t, snapshot, CommandsView, "check=Client probe")
+	details := snapshot.Views[CommandsView].Rows[0].Details
+	if got := details["Entries after the first"]; got != 0 {
+		t.Errorf("entries after the first = %v, want 0", got)
+	}
+	if got, _ := details["Command entries"].([]string); !slices.Equal(got, []string{"https://example.invalid/health"}) {
+		t.Errorf("expanded command entries = %q", got)
+	}
+	if got, want := details["Description"], "Check the endpoint.\nUse HTTPS."; got != want {
+		t.Errorf("description = %q, want %q", got, want)
 	}
 }
 

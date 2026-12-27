@@ -479,7 +479,7 @@ func escapeJSONForTerminal(text string) string {
 	var escaped strings.Builder
 	escaped.Grow(len(text))
 	for _, r := range text {
-		if r != '\n' && unicode.IsControl(r) {
+		if isTerminalControl(r) {
 			fmt.Fprintf(&escaped, "\\u%04x", r)
 		} else {
 			escaped.WriteRune(r)
@@ -490,9 +490,13 @@ func escapeJSONForTerminal(text string) string {
 
 func terminalText(text string) string {
 	return strings.Map(func(r rune) rune {
-		if r != '\n' && unicode.IsControl(r) {
+		if isTerminalControl(r) {
 			return -1
 		}
 		return r
 	}, text)
+}
+
+func isTerminalControl(r rune) bool {
+	return r != '\n' && unicode.IsControl(r)
 }
