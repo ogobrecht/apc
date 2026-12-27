@@ -68,9 +68,10 @@ command = [${JSON.stringify(process.execPath)}, 'probe.cjs']
   await writeFile(join(workspace, 'probe.cjs'), `
 const fs = require('node:fs');
 if (process.argv[2] === 'terminal') {
-  console.log([process.stdin, process.stdout, process.stderr].every((stream) => stream.isTTY));
+  const attached = [process.stdin, process.stdout, process.stderr].every((stream) => stream.isTTY);
+  console.log(String(attached));
 } else if (process.argv[2] === 'interrupt') {
-  console.log(process.pid);
+  console.log(String(process.pid));
   setTimeout(() => process.exit(38), 15_000);
 } else {
   console.log(JSON.stringify({ args: process.argv.slice(2), stdin: fs.readFileSync(0, 'utf8') }));
