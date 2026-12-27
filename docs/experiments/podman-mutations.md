@@ -177,4 +177,4 @@ The pod mutation API offers no membership or running-Client precondition. A back
 
 - The first release requires exclusive lifecycle access. APC rechecks the verified pod, members, and Client launches under its project lifecycle lock before calling Podman with the full pod ID. Consult the [lifecycle contract](../cli-contract.md#lifecycle-rules) for the restrictions on other Podman writers.
 - Investigate a backend operation that can enforce exact identity, membership, and Client state in the presence of direct Podman changes.
-- Verify APC whole-pod operations on native Podman machines. The [native macOS probe](#native-macos-pod-targeting-and-membership) exercised Podman selection, late members, and Clients started after inspection. [Issue #35](https://github.com/ogobrecht/apc/issues/35) is the native Windows release gate.
+- Verify APC whole-pod operations on native Podman machines. The [native macOS probe](#native-macos-pod-targeting-and-membership) exercised Podman selection, late members, and Clients started after inspection. [Issue #35](https://github.com/ogobrecht/apc/issues/35) tracks the native Windows checks required for `1.x.x` releases.

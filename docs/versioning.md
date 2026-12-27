@@ -47,6 +47,14 @@ Once it is ready, publish it on GitHub or run `gh release edit v0.3.1 --draft=fa
 If the upload fails, check whether a partial draft exists. Remove only the
 incomplete draft before rerunning the workflow and keep the tag in place.
 
+Manual native Windows verification is a release gate for `1.x.x` releases.
+It covers [named Service mutations and exec](https://github.com/ogobrecht/apc/issues/33),
+[Client and whole-pod lifecycle](https://github.com/ogobrecht/apc/issues/35),
+and interactive console behavior through the npm launcher. For `0.x.x`
+releases, disclose pending native Windows verification when sharing install
+instructions. The automated Windows npm smoke tests are required for every
+npm and Homebrew release.
+
 GitHub permanently reserves tags used by published immutable releases.
 To replace a deleted immutable release, prepare a release with a new version.
 
@@ -54,10 +62,8 @@ To replace a deleted immutable release, prepare a release with a new version.
 
 Use the binaries and version from a published, maintainer-approved GitHub
 Release for both distribution channels. Verify the release archives against
-`SHA256SUMS` before packaging them. Use the `v0.3.1` prerelease to verify
-packaging. Launch both public install commands with the same non-prerelease
-version after the [native Windows release gate](https://github.com/ogobrecht/apc/issues/35)
-and the applicable platform checks are complete.
+`SHA256SUMS` before packaging them. Launch both public install commands with
+the same non-prerelease version after the applicable release checks pass.
 
 - `npm install -g @ogobrecht/apc` will install the `apc` launcher. It declares
   exact-version optional dependencies on six packages named
@@ -81,8 +87,8 @@ the formula from a temporary tap on macOS and Linux, each on both architectures.
 The npm launcher requires Node.js 22 or newer and npm optional dependencies.
 The smoke test checks redirected streams on every runner. On Linux and macOS,
 it checks terminal attachment and interruption through the installed launcher,
-including interruption through the spawn fallback. Check interactive console
-behavior on native Windows before launch.
+including interruption through the spawn fallback. Verify native Windows
+interactive console behavior for `1.x.x` releases as part of the manual gate.
 
 For a local check on macOS or Linux, install Node.js 22 or newer, npm, the
 GitHub CLI, `tar`, `unzip`, and Python 3. From the repository root, run:
