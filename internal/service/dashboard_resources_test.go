@@ -37,9 +37,8 @@ func TestDashboardResources(t *testing.T) {
 	assertDashboardRows(t, configured, CommandsView, "check=Client probe")
 	commandDetails := configured.Views[CommandsView].Rows[0].Details
 	for field, want := range map[string]any{
-		"Target":                  "Client probe",
-		"Description":             "Check the demo HTTPS endpoint from inside the project pod.",
-		"Entries after the first": 4,
+		"Target":      "Client probe",
+		"Description": "Check the demo HTTPS endpoint from inside the project pod.",
 	} {
 		if got := commandDetails[field]; got != want {
 			t.Errorf("command %s = %v, want %v", field, got, want)
@@ -51,6 +50,9 @@ func TestDashboardResources(t *testing.T) {
 	}
 	if _, ok := commandDetails["Executable"]; ok {
 		t.Error("command details still label the first Client command entry as the executable")
+	}
+	if _, ok := commandDetails["Entries after the first"]; ok {
+		t.Error("command details display a redundant entry count")
 	}
 	if got, _ := commandDetails["Argument labels"].([]string); !slices.Equal(got, []string{"[curl options...]"}) {
 		t.Errorf("command argument labels = %q", got)
@@ -135,9 +137,6 @@ description = "\u2028\r\nCheck the endpoint.\nUse HTTPS.\u0085\u2029"
 	snapshot := query.Configured()
 	assertDashboardRows(t, snapshot, CommandsView, "check=Client probe")
 	details := snapshot.Views[CommandsView].Rows[0].Details
-	if got := details["Entries after the first"]; got != 0 {
-		t.Errorf("entries after the first = %v, want 0", got)
-	}
 	if got, _ := details["Command entries"].([]string); !slices.Equal(got, []string{"https://example.invalid/health"}) {
 		t.Errorf("expanded command entries = %q", got)
 	}
