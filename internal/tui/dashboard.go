@@ -319,12 +319,16 @@ func (m *dashboard) updateResourceInspection() {
 		if row.ID != detail.id {
 			continue
 		}
-		data, err := json.MarshalIndent(row.Details, "", "  ")
-		if err != nil {
+		var data bytes.Buffer
+		encoder := json.NewEncoder(&data)
+		encoder.SetIndent("", "  ")
+		encoder.SetEscapeHTML(false)
+		if err := encoder.Encode(row.Details); err != nil {
 			detail.body.SetContent("Could not display resource details")
 			return
 		}
-		detail.body.SetContent(terminalText(row.Status + "\n\n" + string(data)))
+		body := escapeJSONForTerminal(strings.TrimSuffix(data.String(), "\n"))
+		detail.body.SetContent(terminalText(row.Status) + "\n\n" + body)
 		return
 	}
 	detail.body.SetContent("Resource is no longer observed")
@@ -470,11 +474,29 @@ func singleLine(text string) string {
 	return strings.Join(strings.Fields(terminalText(text)), " ")
 }
 
+// escapeJSONForTerminal quotes controls that encoding/json leaves literal inside strings.
+func escapeJSONForTerminal(text string) string {
+	var escaped strings.Builder
+	escaped.Grow(len(text))
+	for _, r := range text {
+		if isTerminalControl(r) {
+			fmt.Fprintf(&escaped, "\\u%04x", r)
+		} else {
+			escaped.WriteRune(r)
+		}
+	}
+	return escaped.String()
+}
+
 func terminalText(text string) string {
 	return strings.Map(func(r rune) rune {
-		if r != '\n' && unicode.IsControl(r) {
+		if isTerminalControl(r) {
 			return -1
 		}
 		return r
 	}, text)
+}
+
+func isTerminalControl(r rune) bool {
+	return r != '\n' && unicode.IsControl(r)
 }

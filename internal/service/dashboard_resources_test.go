@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -34,8 +35,30 @@ func TestDashboardResources(t *testing.T) {
 	assertDashboardRows(t, configured, CertificatesView, "web=unknown")
 	assertDashboardRows(t, configured, DownloadsView, "nginx=unknown")
 	assertDashboardRows(t, configured, CommandsView, "check=Client probe")
-	if got := configured.Views[CommandsView].Rows[0].Details["Executable"]; got != "curl" {
-		t.Errorf("command executable = %v", got)
+	commandDetails := configured.Views[CommandsView].Rows[0].Details
+	for field, want := range map[string]any{
+		"Target":      "Client probe",
+		"Description": "Check the demo HTTPS endpoint from inside the project pod.",
+	} {
+		if got := commandDetails[field]; got != want {
+			t.Errorf("command %s = %v, want %v", field, got, want)
+		}
+	}
+	wantEntries := []string{"curl", "--cacert", "/tmp/apc-root-ca.crt", "--fail", "https://localhost:8443/"}
+	if got, _ := commandDetails["Command entries"].([]string); !slices.Equal(got, wantEntries) {
+		t.Errorf("command entries = %q, want %q", got, wantEntries)
+	}
+	if _, ok := commandDetails["Executable"]; ok {
+		t.Error("command details still label the first Client command entry as the executable")
+	}
+	if _, ok := commandDetails["Entries after the first"]; ok {
+		t.Error("command details display a redundant entry count")
+	}
+	if got, _ := commandDetails["Argument labels"].([]string); !slices.Equal(got, []string{"[curl options...]"}) {
+		t.Errorf("command argument labels = %q", got)
+	}
+	if got := configured.Views[CertificatesView].Rows[0].Details["Configured key algorithm"]; got != "ecdsa" {
+		t.Errorf("default certificate key algorithm = %v, want ecdsa", got)
 	}
 
 	snapshot := query.Refresh(t.Context())
@@ -46,6 +69,8 @@ func TestDashboardResources(t *testing.T) {
 	// An unrelated Podman failure must not prevent new filesystem observations.
 	backend.podErr = errors.New("backend unavailable")
 	cert := project.Certificates["web"]
+	cert.KeyAlgorithm = new(config.CertificateKeyRSA)
+	project.Certificates["web"] = cert
 	download := project.Downloads["nginx"]
 	for _, path := range []string{*cert.CertPath, *cert.KeyPath, download.Target} {
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -59,6 +84,9 @@ func TestDashboardResources(t *testing.T) {
 	assertDashboardRows(t, snapshot, CertificatesView, "web=present")
 	assertDashboardRows(t, snapshot, DownloadsView, "nginx=present")
 	certDetails := snapshot.Views[CertificatesView].Rows[0].Details
+	if got := certDetails["Configured key algorithm"]; got != "rsa" {
+		t.Errorf("configured certificate key algorithm = %v, want rsa", got)
+	}
 	for _, field := range []string{"Certificate status", "Private key status"} {
 		if got := certDetails[field]; got != "present" {
 			t.Errorf("%s = %v, want present", field, got)
@@ -79,6 +107,41 @@ func TestDashboardResources(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(dir, ".apc", "lock")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("dashboard created the project state lock: %v", err)
+	}
+}
+
+func TestDashboardDisplaysExpandedCommandDetails(t *testing.T) {
+	dir := t.TempDir()
+	data := `version = 1
+[pod]
+name = "demo"
+[services.web]
+image = "docker.io/library/nginx:alpine"
+[clients.probe]
+image = "docker.io/curlimages/curl:8.12.1"
+environment = ["ENDPOINT=https://example.invalid/health"]
+[[commands]]
+name = "check"
+client = "probe"
+command = ["{{env.probe.ENDPOINT}}"]
+description = "\u2028\r\nCheck the endpoint.\nUse HTTPS.\u0085\u2029"
+`
+	if err := os.WriteFile(filepath.Join(dir, "apc.toml"), []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	project, err := config.Load(t.Context(), config.Options{Directory: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := NewDashboard(&dashboardInspector{}, project)
+	snapshot := query.Configured()
+	assertDashboardRows(t, snapshot, CommandsView, "check=Client probe")
+	details := snapshot.Views[CommandsView].Rows[0].Details
+	if got, _ := details["Command entries"].([]string); !slices.Equal(got, []string{"https://example.invalid/health"}) {
+		t.Errorf("expanded command entries = %q", got)
+	}
+	if got, want := details["Description"], "Check the endpoint.\nUse HTTPS."; got != want {
+		t.Errorf("description = %q, want %q", got, want)
 	}
 }
 

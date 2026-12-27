@@ -233,16 +233,20 @@ The [Linux CLI integration check](experiments/test-client-command.sh) ran the AP
 
 - The Service view shows the configured pod and all configured Services in name order. Confirmed absence appears as `missing`. The detail view shows the original verified container inspection as scrollable JSON.
 - The shared service layer uses the same pod selection and Service membership checks as `apc inspect`. The Images view shows local availability for each unique Service or Client image. The Ports view shows each configured Service or Client mapping and the published bindings reported by the verified pod, including host ports assigned by Podman. Configured mappings appear first, followed by published bindings. Each group sorts lexicographically by the full displayed mapping. Published bindings belong to the shared pod network namespace and can remain visible when a Service is stopped.
-- Certificates shows the configured leaf paths and additional SANs. Downloads shows the configured destinations, fetch policy, and local source or HTTP(S) origin. Both views observe file or directory presence. `incomplete` means one of two configured outputs exists. These observations check entry types and presence only. Commands shows the configured execution target, executable, and argument count.
-- Bubble Tea commands perform observations asynchronously. Each view shows loading and errors and marks its last successful observation as stale during refresh or after failure. Successful observations in other views still update. Pressing `r` during Service inspection also refreshes the selected inspection.
+- Certificates shows the configured leaf paths, additional SANs, and configured key algorithm, including the `ecdsa` default. Downloads shows the configured destinations, fetch policy, and local source or HTTP(S) origin. Both views observe file or directory presence. `incomplete` means one of two configured outputs exists. These observations check entry types and presence only.
+- Commands shows each custom command's execution target and all expanded entries from its configured `command` array in order. Command details escape control characters in JSON. The view also shows any argument labels and any nonblank description, with leading and trailing line breaks trimmed.
+- Bubble Tea commands perform observations asynchronously. Views with runtime or filesystem observations show loading and errors and mark their last successful observation as stale during refresh or after failure. Successful observations in other views still update. Commands shows configuration loaded on entry. Pressing `r` during Service inspection also refreshes the selected inspection.
 - The project is loaded on entry, including the usual `.apc/config.json` export. Refresh rechecks Podman and local output entries. Reopen the dashboard to load TOML changes.
+- When configuration fields or CLI behavior change, review the affected views, including details and runtime observations. Update their implementation, documented behavior, and regression coverage in the same change when needed.
+
+While editing a filter, printable keys such as `r`, `?`, and `q` enter text. Apply or cancel the filter to resume navigation and shortcuts. `Ctrl+C` quits in any mode.
 
 | Key | Action |
 | --- | --- |
-| `Tab` / `Shift+Tab` | Switch to the next or previous view. |
+| `Tab` / `Shift+Tab` | Switch to the next or previous view from the list. |
 | `↑` / `↓` or `k` / `j` | Select a row or scroll its details. |
 | `PgUp` / `PgDn` | Scroll details a page at a time. |
-| `/` | Edit the current view's case-insensitive name and status filter. The list previews matches as you type. |
+| `/` | Edit the case-insensitive name and status filter from the list. The list previews matches as you type. |
 | `Backspace` / `Ctrl+U` | Delete the last character or erase the filter text during editing. |
 | `Enter` | Apply an edited filter or inspect the selected row. |
 | `Esc` | Cancel editing, return from details, or clear the current filter. |
@@ -256,8 +260,8 @@ Copy the example project to a fresh directory and open two terminals there. The 
 
 1. Run `apc dashboard` in the first terminal. The `web` Service, leaf certificate, and Download show as missing on a fresh project. The Ports view already shows the configured loopback mapping.
 2. Run `apc certificates` and then `apc start web` in the second terminal. Check the HTTPS response with `curl --cacert certificates/root-ca.crt https://localhost:18443/`.
-3. Press `r` in the dashboard. Inspect `web` for its container JSON. Use `Tab` to see the local Nginx image, the published port, and the certificate and Download outputs. In Images, type `/nginx` and press `Enter` to show only the Nginx reference. Press `Esc` to clear the filter.
-4. Open Commands and inspect `check` to see its Client target. Run `apc check` in the second terminal to make the HTTPS request from inside the pod. Refresh the dashboard to see the Client image's local availability.
+3. Press `r` in the dashboard. Inspect `web` for its container JSON. Press `Esc` to return to the list, then use `Tab` to see the local Nginx image, the published port, and the certificate and Download outputs. In Images, type `/nginx` and press `Enter` to show only the Nginx reference. Press `Esc` to clear the filter.
+4. Open Commands and inspect `check` to see its Client target, description, and optional argument label. Run `apc check` in the second terminal to make the HTTPS request from inside the pod. Refresh the dashboard to see the Client image's local availability.
 
 Linux arm64 terminal checks used live Podman 4.3.1 for the missing pod and local image queries. The checks exercised view switching, filters, inspection, refresh after certificate generation and Download target creation, and terminal restoration. Runtime fixtures cover verified Service states and published ports. The [maintainer-approved stack](https://github.com/ogobrecht/apc/issues/37) uses Bubble Tea v2, the Bubbles viewport, and Lip Gloss v2. See the upstream [Bubble Tea release notes](https://github.com/charmbracelet/bubbletea/releases), [Bubbles compatibility guide](https://github.com/charmbracelet/bubbles/blob/main/UPGRADE_GUIDE_V2.md), and [Lip Gloss release notes](https://github.com/charmbracelet/lipgloss/releases).
 

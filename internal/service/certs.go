@@ -17,7 +17,7 @@ func MaintainCertificates(ctx context.Context, project *config.Project, report f
 	for _, name := range slices.Sorted(maps.Keys(project.Certificates)) {
 		definition := project.Certificates[name]
 		algorithm := x509.ECDSA
-		if definition.KeyAlgorithm != nil && *definition.KeyAlgorithm == config.CertificateKeyRSA {
+		if definition.EffectiveKeyAlgorithm() == config.CertificateKeyRSA {
 			algorithm = x509.RSA
 		}
 		leaves = append(leaves, certs.Leaf{

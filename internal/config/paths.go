@@ -53,7 +53,8 @@ func (p *Project) resolveResources() ([]resourcePath, error) {
 		if _, exists := p.Services[name]; !exists {
 			return nil, fmt.Errorf("%s: must reference a configured service", field)
 		}
-		if cert.KeyAlgorithm != nil && *cert.KeyAlgorithm != "ecdsa" && *cert.KeyAlgorithm != CertificateKeyRSA {
+		algorithm := cert.EffectiveKeyAlgorithm()
+		if algorithm != CertificateKeyECDSA && algorithm != CertificateKeyRSA {
 			return nil, fmt.Errorf("%s.key_algorithm: expected ecdsa or rsa", field)
 		}
 		for i, san := range cert.SAN {

@@ -47,9 +47,10 @@ func (d Dashboard) configureResources(snapshot *DashboardSnapshot) {
 	for _, name := range slices.Sorted(maps.Keys(d.project.Certificates)) {
 		cert := d.project.Certificates[name]
 		details := map[string]any{
-			"Service":        name,
-			certificateLabel: *cert.CertPath,
-			privateKeyLabel:  *cert.KeyPath,
+			"Service":                  name,
+			certificateLabel:           *cert.CertPath,
+			privateKeyLabel:            *cert.KeyPath,
+			"Configured key algorithm": cert.EffectiveKeyAlgorithm(),
 		}
 		if len(cert.SAN) > 0 {
 			details["Additional SANs"] = cert.SAN
@@ -78,9 +79,14 @@ func (d Dashboard) configureResources(snapshot *DashboardSnapshot) {
 			target = "Client " + *command.Client
 		}
 		details := map[string]any{
-			"Target":         target,
-			"Executable":     command.Command[0],
-			"Argument count": len(command.Command) - 1,
+			"Target":          target,
+			"Command entries": command.Command,
+		}
+		if description := strings.Trim(command.DisplayDescription(), "\r\n\v\f\u0085\u2028\u2029"); description != "" {
+			details["Description"] = description
+		}
+		if len(command.Arguments) > 0 {
+			details["Argument labels"] = command.Arguments
 		}
 		snapshot.Views[CommandsView].Rows = append(snapshot.Views[CommandsView].Rows, dashboardRow(command.Name, target, details))
 	}
