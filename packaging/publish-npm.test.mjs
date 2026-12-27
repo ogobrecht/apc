@@ -61,6 +61,15 @@ test('a retry with missing packages may not move latest backward', (t) => {
   assert.deepEqual(state.publications, []);
 });
 
+test('all platform uploads are submitted before waiting for npm scans', (t) => {
+  const { state, publish } = fixture(t);
+  state.scanPlatformsTogether = true;
+
+  const result = publish();
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(state.publications, names);
+});
+
 function fixture(t) {
   const directory = mkdtempSync(join(tmpdir(), 'apc-publisher-test-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
