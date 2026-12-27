@@ -43,21 +43,36 @@ works for both your browser and the services in the pod.
 
 ### Install APC
 
-Install [Podman](https://podman.io/) and Go 1.26 or later. If your setup uses a
-Podman machine, start it first. Run this from the APC checkout.
+Install [Podman](https://podman.io/). If your setup uses a Podman machine,
+start it first.
+
+Use Homebrew on macOS or Linux.
+
+```sh
+brew install ogobrecht/tap/apc
+```
+
+Use npm with Node.js 22 or later on macOS, Linux, or Windows. Keep npm optional
+dependencies enabled.
+
+```sh
+npm install -g @ogobrecht/apc
+```
+
+Native Windows Podman workflows and interactive npm console behavior are still
+awaiting manual verification. Report installation or runtime issues with your
+OS, architecture, Podman version, and reproduction steps. [GitHub Issues](https://github.com/ogobrecht/apc/issues)
+
+To install from an APC checkout, use Go 1.26 or later.
 
 ```sh
 go install ./cmd/apc
 ```
 
-Install commands for npm and Homebrew are coming soon. See the
-[distribution plan](docs/versioning.md#planned-npm-and-homebrew-distribution).
-
 ### Run the example
 
-With Go's binary directory on your `PATH`, save this as `apc.toml` in your
-project. The example runs two HTTP services, `web` and `status`, and defines
-`apc check` to query them.
+With `apc` on your `PATH`, save this as `apc.toml` in your project. The example
+runs two HTTP services, `web` and `status`, and defines `apc check` to query them.
 
 ```toml
 version = 1
