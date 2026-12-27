@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { performance } from 'node:perf_hooks';
 import { join, resolve } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { packageName, platforms, requirePublishedRelease } from './distribution.mjs';
@@ -58,19 +59,36 @@ async function publish(tag, packageDirectory) {
   } else if (latestResponse.status !== 404) {
     throw new Error(`npm latest lookup returned HTTP ${latestResponse.status}`);
   }
-  for (const entry of pending) {
+  function submit(entry) {
     execFileSync('npm', ['publish', entry.path, '--access', 'public', '--tag', 'latest', '--ignore-scripts', '--registry', registry], {
       stdio: 'inherit', timeout: 120_000,
     });
-    let visible = false;
-    for (let attempt = 0; attempt < 5; attempt++) {
-      if (await available(entry)) {
-        visible = true;
-        break;
+  }
+
+  async function waitForAvailability(uploaded) {
+    const deadline = performance.now() + 10 * 60_000;
+    let remaining = uploaded;
+    while (remaining.length) {
+      const visible = await Promise.all(remaining.map(available));
+      remaining = remaining.filter((_, index) => !visible[index]);
+      if (!remaining.length) return;
+      if (performance.now() >= deadline) {
+        const missing = remaining.map(({ name }) => `${name}@${version}`).join(', ');
+        throw new Error(`Not yet visible: ${missing}. Retry using the same tarballs after npm processing finishes.`);
       }
-      await setTimeout(2000);
+      await setTimeout(10_000);
     }
-    if (!visible) throw new Error(`${entry.name}@${version} is not yet visible. Retry using the same tarballs.`);
+  }
+
+  // npm scans uploads before making them installable. Submit the platform
+  // packages as a batch, and check availability before publishing the launcher.
+  const pendingPlatforms = pending.filter(({ name }) => name !== packageName);
+  for (const entry of pendingPlatforms) submit(entry);
+  await waitForAvailability(pendingPlatforms);
+  const launcher = pending.find(({ name }) => name === packageName);
+  if (launcher) {
+    submit(launcher);
+    await waitForAvailability([launcher]);
   }
 }
 

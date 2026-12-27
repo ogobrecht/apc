@@ -58,20 +58,20 @@ npm and Homebrew release.
 GitHub permanently reserves tags used by published immutable releases.
 To replace a deleted immutable release, prepare a release with a new version.
 
-## Planned npm and Homebrew distribution
+## npm and Homebrew distribution
 
 Use the binaries and version from a published, maintainer-approved GitHub
 Release for both distribution channels. Verify the release archives against
 `SHA256SUMS` before packaging them. Launch both public install commands with
 the same non-prerelease version after the applicable release checks pass.
 
-- `npm install -g @ogobrecht/apc` will install the `apc` launcher. It declares
+- `npm install -g @ogobrecht/apc` installs the `apc` launcher. It declares
   exact-version optional dependencies on six packages named
   `@ogobrecht/apc-<os>-<cpu>`, using npm's `darwin`, `linux`, and `win32` OS
   values and `x64` and `arm64` CPU values. Publish the six platform packages
   before the launcher. A maintainer publishes the first versions and then
   configures npm trusted publishing for each package.
-- `brew install ogobrecht/tap/apc` will install the macOS or Linux executable.
+- `brew install ogobrecht/tap/apc` installs the macOS or Linux executable.
   The formula uses the four macOS and Linux release archives and their
   checksums. A maintainer reviews the tap PR for each update initially.
 
@@ -118,8 +118,9 @@ The publisher checks the release state and the tarball integrity. It skips any
 version already in the registry with the same integrity and stops on a mismatch.
 A fully published matching artifact can be retried after npm's latest tag
 advances. The publisher checks that each platform package is available before
-publishing the launcher. If a run stops partway through, rerun it with the same
-artifact.
+publishing the launcher. npm scans uploads before making them installable. If a
+run stops partway through, let npm finish processing any accepted uploads, then
+rerun with the same artifact.
 
 Put the artifact's `Formula/apc.rb` in the `ogobrecht/homebrew-tap` repository
 and review it through a tap PR. After merging, verify the public tap with
