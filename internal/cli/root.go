@@ -141,8 +141,8 @@ func commandSummary(description string) string {
 
 func showCustomCommandHelp(cmd *cobra.Command, command config.Command) {
 	out := cmd.OutOrStdout()
-	if strings.TrimSpace(command.Description) != "" {
-		fmt.Fprintf(out, "%s\n\n", strings.Trim(command.Description, "\r\n"))
+	if description := command.DisplayDescription(); description != "" {
+		fmt.Fprintf(out, "%s\n\n", description)
 	}
 	fmt.Fprintln(out, customCommandUsage(cmd, command))
 }

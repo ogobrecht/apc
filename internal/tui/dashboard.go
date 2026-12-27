@@ -327,7 +327,8 @@ func (m *dashboard) updateResourceInspection() {
 			detail.body.SetContent("Could not display resource details")
 			return
 		}
-		detail.body.SetContent(terminalText(row.Status + "\n\n" + strings.TrimSuffix(data.String(), "\n")))
+		body := escapeJSONForTerminal(strings.TrimSuffix(data.String(), "\n"))
+		detail.body.SetContent(terminalText(row.Status) + "\n\n" + body)
 		return
 	}
 	detail.body.SetContent("Resource is no longer observed")
@@ -471,6 +472,20 @@ func requestStatus(loading, previous bool, err error) string {
 
 func singleLine(text string) string {
 	return strings.Join(strings.Fields(terminalText(text)), " ")
+}
+
+// escapeJSONForTerminal quotes controls that encoding/json leaves literal inside strings.
+func escapeJSONForTerminal(text string) string {
+	var escaped strings.Builder
+	escaped.Grow(len(text))
+	for _, r := range text {
+		if r != '\n' && unicode.IsControl(r) {
+			fmt.Fprintf(&escaped, "\\u%04x", r)
+		} else {
+			escaped.WriteRune(r)
+		}
+	}
+	return escaped.String()
 }
 
 func terminalText(text string) string {

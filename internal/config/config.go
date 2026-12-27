@@ -65,8 +65,12 @@ type Download struct {
 	FetchAlways bool    `toml:"fetch_always"`
 }
 
-// CertificateKeyRSA selects an RSA leaf key.
-const CertificateKeyRSA = "rsa"
+const (
+	// CertificateKeyECDSA selects an ECDSA leaf key and is the default.
+	CertificateKeyECDSA = "ecdsa"
+	// CertificateKeyRSA selects an RSA leaf key.
+	CertificateKeyRSA = "rsa"
+)
 
 // Certificate defines leaf certificate settings for a service.
 type Certificate struct {
@@ -74,6 +78,14 @@ type Certificate struct {
 	CertPath     *string  `toml:"cert_path"`
 	KeyPath      *string  `toml:"key_path"`
 	KeyAlgorithm *string  `toml:"key_algorithm"`
+}
+
+// EffectiveKeyAlgorithm returns the configured leaf key algorithm or its default.
+func (c Certificate) EffectiveKeyAlgorithm() string {
+	if c.KeyAlgorithm != nil {
+		return *c.KeyAlgorithm
+	}
+	return CertificateKeyECDSA
 }
 
 // Command defines a custom command, its help metadata, and its optional container target.
@@ -84,6 +96,15 @@ type Command struct {
 	Arguments   []string `toml:"arguments" expand:"-"`
 	Service     *string  `toml:"service"`
 	Client      *string  `toml:"client"`
+}
+
+// DisplayDescription returns the command description without surrounding line breaks.
+// Whitespace-only descriptions are omitted.
+func (c Command) DisplayDescription() string {
+	if strings.TrimSpace(c.Description) == "" {
+		return ""
+	}
+	return strings.Trim(c.Description, "\r\n")
 }
 
 // RequiredArgumentCount returns the number of required labels in a validated command.

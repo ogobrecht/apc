@@ -37,8 +37,9 @@ func TestDashboardResources(t *testing.T) {
 	assertDashboardRows(t, configured, CommandsView, "check=Client probe")
 	commandDetails := configured.Views[CommandsView].Rows[0].Details
 	for field, want := range map[string]any{
-		"Target":      "Client probe",
-		"Description": "Check the demo HTTPS endpoint from inside the project pod.",
+		"Target":         "Client probe",
+		"Description":    "Check the demo HTTPS endpoint from inside the project pod.",
+		"Argument count": 4,
 	} {
 		if got := commandDetails[field]; got != want {
 			t.Errorf("command %s = %v, want %v", field, got, want)
@@ -48,10 +49,8 @@ func TestDashboardResources(t *testing.T) {
 	if got, _ := commandDetails["Command entries"].([]string); !slices.Equal(got, wantEntries) {
 		t.Errorf("command entries = %q, want %q", got, wantEntries)
 	}
-	for _, field := range []string{"First command entry", "Additional command entries"} {
-		if _, ok := commandDetails[field]; ok {
-			t.Errorf("command details still contain %q", field)
-		}
+	if _, ok := commandDetails["Executable"]; ok {
+		t.Error("command details still label the first Client command entry as the executable")
 	}
 	if got, _ := commandDetails["Argument labels"].([]string); !slices.Equal(got, []string{"[curl options...]"}) {
 		t.Errorf("command argument labels = %q", got)

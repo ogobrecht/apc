@@ -82,3 +82,17 @@ func TestDashboardDisplaysCommandArgumentLabels(t *testing.T) {
 	model.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	expectView(t, model, "Inspect check", "Check the endpoint.", "<request path>", "[extra options]")
 }
+
+func TestDashboardEscapesControlCharactersInCommandEntries(t *testing.T) {
+	fixture := &dashboardFixture{snapshot: service.DashboardSnapshot{PodName: "demo"}}
+	fixture.snapshot.Views[service.CommandsView].Rows = []service.DashboardRow{
+		{ID: "check", Name: "check", Status: "Host", Details: map[string]any{
+			"Command entries": []string{"printf", "A\u0085B\u007fC\nD"},
+		}},
+	}
+	model := newDashboard(t.Context(), fixture)
+	model.Update(model.Init()())
+	model.Update(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
+	model.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	expectView(t, model, `"A\u0085B\u007fC\nD"`)
+}
