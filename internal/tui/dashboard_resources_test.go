@@ -67,3 +67,18 @@ func TestDashboardFilterNavigationAndInspection(t *testing.T) {
 	key(tea.KeyEscape)
 	expectView(t, model, "db", "> web")
 }
+
+func TestDashboardDisplaysCommandArgumentLabels(t *testing.T) {
+	fixture := &dashboardFixture{snapshot: service.DashboardSnapshot{PodName: "demo"}}
+	fixture.snapshot.Views[service.CommandsView].Rows = []service.DashboardRow{
+		{ID: "check", Name: "check", Status: "Host", Details: map[string]any{
+			"Description":     "Check the endpoint.",
+			"Argument labels": []string{"<request path>", "[extra options]"},
+		}},
+	}
+	model := newDashboard(t.Context(), fixture)
+	model.Update(model.Init()())
+	model.Update(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
+	model.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	expectView(t, model, "Inspect check", "Check the endpoint.", "<request path>", "[extra options]")
+}

@@ -319,12 +319,15 @@ func (m *dashboard) updateResourceInspection() {
 		if row.ID != detail.id {
 			continue
 		}
-		data, err := json.MarshalIndent(row.Details, "", "  ")
-		if err != nil {
+		var data bytes.Buffer
+		encoder := json.NewEncoder(&data)
+		encoder.SetIndent("", "  ")
+		encoder.SetEscapeHTML(false)
+		if err := encoder.Encode(row.Details); err != nil {
 			detail.body.SetContent("Could not display resource details")
 			return
 		}
-		detail.body.SetContent(terminalText(row.Status + "\n\n" + string(data)))
+		detail.body.SetContent(terminalText(row.Status + "\n\n" + strings.TrimSuffix(data.String(), "\n")))
 		return
 	}
 	detail.body.SetContent("Resource is no longer observed")

@@ -27,3 +27,5 @@ target = "./downloaded/nginx.conf"
 name = 'check'
 client = "probe"
 command = ["curl", "--cacert", "/tmp/apc-root-ca.crt", "--fail", "https://localhost:8443/"]
+description = "Check the demo HTTPS endpoint from inside the project pod."
+arguments = ["[curl options...]"]
