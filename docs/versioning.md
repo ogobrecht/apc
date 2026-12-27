@@ -69,11 +69,11 @@ the same non-prerelease version after the applicable release checks pass.
   exact-version optional dependencies on six packages named
   `@ogobrecht/apc-<os>-<cpu>`, using npm's `darwin`, `linux`, and `win32` OS
   values and `x64` and `arm64` CPU values. Publish the six platform packages
-  before the launcher. A maintainer publishes the first versions and then
-  configures npm trusted publishing for each package.
+  before the launcher. The publish workflow authenticates to npm through
+  GitHub Actions OIDC.
 - `brew install ogobrecht/tap/apc` installs the macOS or Linux executable.
   The formula uses the four macOS and Linux release archives and their
-  checksums. A maintainer reviews the tap PR for each update initially.
+  checksums. A maintainer reviews and merges the tap PR for each update.
 
 Podman remains a separately documented runtime prerequisite.
 
@@ -101,18 +101,25 @@ node packaging/build.mjs "$tag" "$scratch/assets" "$scratch/distribution"
 node packaging/smoke-test.mjs "$scratch/distribution/npm"
 ```
 
-### Publish the first packages
+### Publish to npm
 
-After the checks pass for the first stable release, download the
-`apc-distribution` artifact from that workflow run and extract it. Keep those
-tarballs for retries. Before publishing, confirm `npm whoami` reports the
-account that owns the `ogobrecht` scope. From the repository root, set `tag` to
-the tested release tag and pass the artifact's `npm` directory to the publisher:
+In GitHub Actions, open
+[Publish APC to npm](https://github.com/ogobrecht/apc/actions/workflows/publish-npm.yml),
+select **Run workflow**, choose `main`, and enter the published stable release
+tag. To publish `v0.5.0` with the GitHub CLI, run the following command.
 
 ```sh
-npm whoami --registry=https://registry.npmjs.org/
-node packaging/publish-npm.mjs "$tag" /path/to/apc-distribution/npm
+gh workflow run publish-npm.yml --repo ogobrecht/apc --ref main -f tag=v0.5.0
 ```
+
+The workflow runs the distribution checks and then publishes the tested npm
+tarballs. A separate **Check distribution packages** run is optional.
+All seven packages use [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/).
+Their trusted publisher settings identify GitHub owner `ogobrecht`, repository
+`apc`, workflow filename `publish-npm.yml`, and environment `npm-publish`,
+with direct `npm publish` enabled. The GitHub Actions environment allows
+deployments from `main` only. npm issues the publish credentials for the job
+through OIDC.
 
 The publisher checks the release state and the tarball integrity. It skips any
 version already in the registry with the same integrity and stops on a mismatch.
@@ -120,24 +127,39 @@ A fully published matching artifact can be retried after npm's latest tag
 advances. The publisher checks that each platform package is available before
 publishing the launcher. npm scans uploads before making them installable. If a
 run stops partway through, let npm finish processing any accepted uploads, then
-rerun with the same artifact.
+rerun the failed publish job so it reuses the tested artifact.
 
-Put the artifact's `Formula/apc.rb` in the `ogobrecht/homebrew-tap` repository
-and review it through a tap PR. After merging, verify the public tap with
-`brew install ogobrecht/tap/apc`, `brew test ogobrecht/tap/apc`, and
-`apc --version`. If Homebrew requests trust for the formula, review it and use
-`brew trust --formula ogobrecht/tap/apc`. Add the public install commands to
-the README once they have been verified.
+### Update the Homebrew tap
 
-### Publish later npm releases
+Set up the `homebrew-publish` GitHub Actions environment in `ogobrecht/apc`
+and restrict deployments to the `main` branch. Add an environment secret named
+`HOMEBREW_TAP_TOKEN`. Use a
+[fine-grained personal access token](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens#creating-a-fine-grained-personal-access-token)
+with resource owner `ogobrecht`, repository access limited to `homebrew-tap`,
+and read and write access to **Contents** and **Pull requests**.
 
-Configure an [npm trusted publisher](https://docs.npmjs.com/trusted-publishers/)
-on the launcher and all six platform packages with GitHub owner `ogobrecht`,
-repository `apc`, workflow filename `publish-npm.yml`, and environment name
-`npm-publish`. Enable direct `npm publish` for the workflow. The GitHub Actions
-environment `npm-publish` allows deployments from `main` only. Use the `main`
-branch when dispatching
-[Publish APC to npm](../.github/workflows/publish-npm.yml), and enter the
-published stable release tag. The workflow repeats the packaging checks before
-publishing. Update the Homebrew formula in a tap PR using the same workflow
-artifact.
+On `main`, manually run
+[Publish APC to Homebrew](../.github/workflows/publish-homebrew.yml)
+with the same published release tag used for npm. This command runs the
+workflow for `v0.5.0`.
+
+```sh
+gh workflow run publish-homebrew.yml --repo ogobrecht/apc --ref main -f tag=v0.5.0
+```
+
+The workflow runs the distribution checks independently and opens a PR against
+[`ogobrecht/homebrew-tap`](https://github.com/ogobrecht/homebrew-tap) with the
+tested `Formula/apc.rb` from that run. It links the PR in the run summary.
+Review the formula and merge the PR to make the version available in the tap.
+If the tap advances while the PR is open, verify the version against the
+current tap before merging.
+
+Rerun the failed PR job to reuse its tested artifact. A retry reuses a matching
+branch or open PR. If the tap already offers the same formula, the workflow
+reports that in the run summary.
+
+After merging, run `brew update`, then `brew install ogobrecht/tap/apc` for a
+fresh installation or `brew upgrade ogobrecht/tap/apc` for an existing one.
+Run `brew test ogobrecht/tap/apc` and confirm `apc --version` reports the release
+version. If Homebrew requests trust for the formula, review it and use
+`brew trust --formula ogobrecht/tap/apc`.
