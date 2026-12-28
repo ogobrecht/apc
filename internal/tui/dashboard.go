@@ -2,18 +2,14 @@
 package tui
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"slices"
 	"strings"
 	"unicode"
 
-	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 	"github.com/ogobrecht/apc/internal/service"
 )
 
@@ -31,7 +27,6 @@ func RunDashboard(ctx context.Context, query service.Dashboard, in io.Reader, ou
 type dashboardQuery interface {
 	Configured() service.DashboardSnapshot
 	Refresh(context.Context) service.DashboardSnapshot
-	Inspect(context.Context, string) (json.RawMessage, error)
 }
 
 type viewState struct {
@@ -41,39 +36,23 @@ type viewState struct {
 }
 
 type dashboard struct {
-	ctx         context.Context
-	query       dashboardQuery
-	snapshot    service.DashboardSnapshot
-	podLoaded   bool
-	refreshing  bool
-	current     service.DashboardView
-	views       [service.DashboardViewCount]viewState
-	editing     bool
-	filterDraft []rune
-	help        bool
-	width       int
-	height      int
-	detail      *inspection
-}
-
-type inspection struct {
-	id      string
-	name    string
-	loading bool
-	loaded  bool
-	err     error
-	cancel  context.CancelFunc
-	body    viewport.Model
+	ctx           context.Context
+	query         dashboardQuery
+	snapshot      service.DashboardSnapshot
+	podLoaded     bool
+	refreshing    bool
+	current       service.DashboardView
+	views         [service.DashboardViewCount]viewState
+	editing       bool
+	filterDraft   []rune
+	help          bool
+	width         int
+	height        int
+	previewOffset int
 }
 
 type refreshResult struct {
 	snapshot service.DashboardSnapshot
-}
-
-type inspectionResult struct {
-	target *inspection
-	text   string
-	err    error
 }
 
 func newDashboard(ctx context.Context, query dashboardQuery) *dashboard {
@@ -97,26 +76,6 @@ func (m *dashboard) startRefresh() tea.Cmd {
 	}
 }
 
-func (m *dashboard) startInspection() tea.Cmd {
-	target := m.detail
-	if m.current != service.ServicesView || target == nil || target.loading {
-		return nil
-	}
-	ctx, cancel := context.WithCancel(m.ctx)
-	target.cancel = cancel
-	target.loading = true
-	query, name := m.query, target.name
-	return func() tea.Msg {
-		defer cancel()
-		raw, err := query.Inspect(ctx, name)
-		var formatted bytes.Buffer
-		if err == nil {
-			err = json.Indent(&formatted, raw, "", "  ")
-		}
-		return inspectionResult{target: target, text: terminalText(formatted.String()), err: err}
-	}
-}
-
 func (m *dashboard) applyRefresh(snapshot service.DashboardSnapshot) {
 	m.refreshing = false
 	// Keep the most recent complete observation for each view independently.
@@ -137,7 +96,6 @@ func (m *dashboard) applyRefresh(snapshot service.DashboardSnapshot) {
 	if !m.editing {
 		m.rememberSelection()
 	}
-	m.updateResourceInspection()
 }
 
 func (m *dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -148,18 +106,6 @@ func (m *dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case refreshResult:
 		m.applyRefresh(msg.snapshot)
-	case inspectionResult:
-		// A canceled inspection may still finish after its view closes.
-		if m.detail != msg.target {
-			break
-		}
-		detail := m.detail
-		detail.loading, detail.err = false, msg.err
-		if msg.err == nil {
-			detail.loaded = true
-			detail.body.SetContent(msg.text)
-			detail.body.GotoTop()
-		}
 	case tea.KeyPressMsg:
 		return m, m.handleKey(msg)
 	case tea.PasteMsg:
@@ -190,43 +136,43 @@ func (m *dashboard) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		m.handleFilterKey(key, msg.Text)
 		return nil
 	}
+	if key == "enter" {
+		return nil
+	}
 
+	if key == "pgup" || key == "pgdown" {
+		_, preview := m.bottomPreview(m.layoutHeight(m.footer()))
+		if key == "pgup" {
+			preview.PageUp()
+		} else {
+			preview.PageDown()
+		}
+		m.previewOffset = preview.YOffset()
+		return nil
+	}
+
+	m.previewOffset = 0
 	switch key {
 	case "q":
 		return tea.Quit
 	case "?":
 		m.help = !m.help
-		return nil
 	case "r":
-		var refresh tea.Cmd
 		if !m.refreshing {
-			refresh = m.startRefresh()
+			return m.startRefresh()
 		}
-		return tea.Batch(refresh, m.startInspection())
 	case "esc":
 		state := &m.views[m.current]
-		switch {
-		case m.detail != nil:
-			if m.detail.cancel != nil {
-				m.detail.cancel()
-			}
-			m.detail = nil
-		case state.filter != "":
+		if state.filter != "" {
 			state.filter = ""
 			m.rememberSelection()
-		default:
+		} else {
 			m.help = false
 		}
-		return nil
+	default:
+		m.handleListKey(key)
 	}
-
-	if detail := m.detail; detail != nil {
-		m.sizeInspectionViewport(&detail.body, m.detailHeader(), m.footer())
-		var cmd tea.Cmd
-		detail.body, cmd = detail.body.Update(msg)
-		return cmd
-	}
-	return m.handleListKey(key)
+	return nil
 }
 
 func (m *dashboard) handleFilterKey(key, input string) {
@@ -246,7 +192,7 @@ func (m *dashboard) handleFilterKey(key, input string) {
 	}
 }
 
-func (m *dashboard) handleListKey(key string) tea.Cmd {
+func (m *dashboard) handleListKey(key string) {
 	switch key {
 	case "tab":
 		m.current = (m.current + 1) % service.DashboardViewCount
@@ -261,20 +207,7 @@ func (m *dashboard) handleListKey(key string) tea.Cmd {
 		m.moveSelection(-1)
 	case "down", "j":
 		m.moveSelection(1)
-	case "enter":
-		rows, selected := m.visibleRows()
-		if len(rows) == 0 {
-			return nil
-		}
-		row := rows[selected]
-		m.views[m.current].selectedID = row.ID
-		body := viewport.New()
-		body.SoftWrap = true
-		m.detail = &inspection{id: row.ID, name: row.Name, body: body}
-		m.updateResourceInspection()
-		return m.startInspection()
 	}
-	return nil
 }
 
 func (m *dashboard) visibleRows() ([]service.DashboardRow, int) {
@@ -310,147 +243,11 @@ func (m *dashboard) moveSelection(offset int) {
 	}
 }
 
-func (m *dashboard) updateResourceInspection() {
-	if m.detail == nil || m.current == service.ServicesView {
-		return
-	}
-	detail := m.detail
-	for _, row := range m.snapshot.Views[m.current].Rows {
-		if row.ID != detail.id {
-			continue
-		}
-		var data bytes.Buffer
-		encoder := json.NewEncoder(&data)
-		encoder.SetIndent("", "  ")
-		encoder.SetEscapeHTML(false)
-		if err := encoder.Encode(row.Details); err != nil {
-			detail.body.SetContent("Could not display resource details")
-			return
-		}
-		body := escapeJSONForTerminal(strings.TrimSuffix(data.String(), "\n"))
-		detail.body.SetContent(terminalText(row.Status) + "\n\n" + body)
-		return
-	}
-	detail.body.SetContent("Resource is no longer observed")
-}
-
-func (m *dashboard) View() tea.View {
-	var content string
-	if m.detail == nil {
-		content = m.listView()
-	} else {
-		header, footer := m.detailHeader(), m.footer()
-		body := m.detail.body
-		m.sizeInspectionViewport(&body, header, footer)
-		content = header + "\n" + body.View() + "\n" + footer
-	}
-	view := tea.NewView(lipgloss.NewStyle().MaxWidth(m.width).MaxHeight(m.height).Render(content))
-	view.AltScreen = true
-	return view
-}
-
-func (m *dashboard) listView() string {
-	title := lipgloss.NewStyle().Bold(true)
-	header := title.Render("Pod "+m.snapshot.PodName) + "  " + singleLine(m.snapshot.PodStatus)
-	if m.podLoaded && (m.refreshing || m.snapshot.PodErr != nil) {
-		header += " (stale)"
-	}
-	tabs := [service.DashboardViewCount]string{
-		service.ServicesView:     "Services",
-		service.ImagesView:       "Images",
-		service.PortsView:        "Ports",
-		service.CertificatesView: "Certificates",
-		service.DownloadsView:    "Downloads",
-		service.CommandsView:     "Commands",
-	}
-	viewName := tabs[m.current]
-	tabs[m.current] = "[" + viewName + "]"
-	tabBar := strings.Join(tabs[:], "  ")
-	if lipgloss.Width(tabBar) > m.width {
-		tabBar = tabs[m.current]
-	}
-	header += "\n" + title.Render(tabBar)
-	if status := m.viewStatus(); status != "" {
-		header += "\n" + status
-	}
-	if m.editing {
-		input := m.filterDraft
-		for len(input) > 0 && lipgloss.Width(string(input)) > m.width-len("Filter: _") {
-			input = input[1:]
-		}
-		header += "\nFilter: " + string(input) + "_"
-	} else if filter := m.views[m.current].filter; filter != "" {
-		header += "\nFilter: " + singleLine(filter)
-	}
-
-	footer := m.footer()
-	rows, selected := m.visibleRows()
-	if len(rows) == 0 {
-		empty := "No configured " + viewName
-		switch {
-		case m.editing || m.views[m.current].filter != "":
-			empty = "No matching " + viewName
-		case m.current == service.PortsView:
-			empty = "No configured or observed Ports"
-		}
-		return header + "\n" + empty + "\n" + footer
-	}
-
-	height := max(1, m.height-lipgloss.Height(header)-lipgloss.Height(footer))
-	start := min(max(0, selected-height+1), max(0, len(rows)-height))
-	var content strings.Builder
-	content.WriteString(header + "\n")
-	for i := start; i < min(len(rows), start+height); i++ {
-		name, status := singleLine(rows[i].Name), singleLine(rows[i].Status)
-		name = lipgloss.NewStyle().MaxWidth(max(1, m.width-lipgloss.Width(status)-4)).Render(name)
-		row := name + "  " + status
-		if i == selected {
-			content.WriteString(title.Render("> "+row) + "\n")
-		} else {
-			content.WriteString("  " + row + "\n")
-		}
-	}
-	content.WriteString(footer)
-	return content.String()
-}
-
 func (m *dashboard) viewStatus() string {
 	if m.current == service.CommandsView {
 		return ""
 	}
 	return requestStatus(m.refreshing, m.views[m.current].loaded, m.snapshot.Views[m.current].Err)
-}
-
-func (m *dashboard) detailHeader() string {
-	header := lipgloss.NewStyle().Bold(true).Render("Inspect " + singleLine(m.detail.name))
-	status := m.viewStatus()
-	if m.current == service.ServicesView {
-		status = requestStatus(m.detail.loading, m.detail.loaded, m.detail.err)
-	}
-	if status != "" {
-		header += "\n" + status
-	}
-	return header
-}
-
-func (m *dashboard) sizeInspectionViewport(body *viewport.Model, header, footer string) {
-	body.SetWidth(m.width)
-	body.SetHeight(max(1, m.height-lipgloss.Height(header)-lipgloss.Height(footer)))
-}
-
-func (m *dashboard) footer() string {
-	switch {
-	case m.editing:
-		return "Enter Apply · Esc Cancel · Ctrl+C Quit"
-	case m.detail != nil && m.help:
-		return "↑/↓ or j/k Scroll · PgUp/PgDn Page\nEsc Back · r Refresh · ? Hide help · q or Ctrl+C Quit"
-	case m.detail != nil:
-		return "Esc Back · ? Help · q Quit"
-	case m.help:
-		return "Tab/Shift+Tab Switch · ↑/↓ or j/k Select · Enter Inspect\n/ Filter · Esc Clear · r Refresh · ? Hide help · q or Ctrl+C Quit"
-	default:
-		return "? Help · Tab Switch · / Filter · q Quit"
-	}
 }
 
 func requestStatus(loading, previous bool, err error) string {
@@ -472,20 +269,6 @@ func requestStatus(loading, previous bool, err error) string {
 
 func singleLine(text string) string {
 	return strings.Join(strings.Fields(terminalText(text)), " ")
-}
-
-// escapeJSONForTerminal quotes controls that encoding/json leaves literal inside strings.
-func escapeJSONForTerminal(text string) string {
-	var escaped strings.Builder
-	escaped.Grow(len(text))
-	for _, r := range text {
-		if isTerminalControl(r) {
-			fmt.Fprintf(&escaped, "\\u%04x", r)
-		} else {
-			escaped.WriteRune(r)
-		}
-	}
-	return escaped.String()
 }
 
 func terminalText(text string) string {
