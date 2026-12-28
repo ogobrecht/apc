@@ -28,14 +28,16 @@ func TestDashboardFilterNavigationAndPreview(t *testing.T) {
 		return cmd
 	}
 	key(tea.KeyTab)
-	expectView(t, model, "Images", "› db")
+	expectView(t, model, "Images")
+	expectSelectedResource(t, model, "db")
 	key(tea.KeyDown)
 	key('/')
 	for _, letter := range "WEB" {
 		key(letter)
 	}
 	key(tea.KeyEnter)
-	expectView(t, model, "WEB", "› web")
+	expectView(t, model, "WEB")
+	expectSelectedResource(t, model, "web")
 	if strings.Contains(model.View().Content, "db") {
 		t.Fatal("filter kept nonmatching image")
 	}
@@ -45,25 +47,30 @@ func TestDashboardFilterNavigationAndPreview(t *testing.T) {
 	fixture.snapshot.Views[service.ImagesView].Rows[1].Status = "unknown"
 	fixture.snapshot.Views[service.DownloadsView].Rows[0].Status = "present"
 	model.Update(key('r')())
-	expectView(t, model, "stale", "image backend failed", "› web  missing")
+	expectView(t, model, "stale", "image backend failed", "  web  missing")
+	expectSelectedResource(t, model, "web")
 	for range 3 {
 		key(tea.KeyTab)
 	}
-	expectView(t, model, "Downloads", "› archive  present")
+	expectView(t, model, "Downloads", "  archive  present")
+	expectSelectedResource(t, model, "archive")
 	if strings.Contains(model.View().Content, "stale") {
 		t.Fatal("unrelated image error marked downloads stale")
 	}
 	for range 3 {
 		model.Update(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
 	}
-	expectView(t, model, "WEB", "› web")
+	expectView(t, model, "WEB")
+	expectSelectedResource(t, model, "web")
 	key('/')
 	key('x')
 	expectView(t, model, "No matching")
 	key(tea.KeyEscape)
-	expectView(t, model, "WEB", "› web")
+	expectView(t, model, "WEB")
+	expectSelectedResource(t, model, "web")
 	key(tea.KeyEscape)
-	expectView(t, model, "db", "› web")
+	expectView(t, model, "db")
+	expectSelectedResource(t, model, "web")
 }
 
 func TestDashboardRendersCommandDetails(t *testing.T) {
@@ -104,7 +111,7 @@ func TestDashboardRendersCommandDetails(t *testing.T) {
 			model := newDashboard(t.Context(), fixture)
 			model.Update(model.Init()())
 			model.Update(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
-			expectView(t, model, "› check")
+			expectSelectedResource(t, model, "check")
 			expectView(t, model, tt.want...)
 		})
 	}

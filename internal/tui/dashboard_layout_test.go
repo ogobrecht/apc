@@ -10,6 +10,28 @@ import (
 	"github.com/ogobrecht/apc/internal/service"
 )
 
+func TestDashboardSelectionStyling(t *testing.T) {
+	fixture := &dashboardFixture{snapshot: serviceFixture("Running", "running", "missing")}
+	model := newDashboard(t.Context(), fixture)
+	model.Update(model.Init()())
+	model.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
+
+	active := strings.Split(model.tabStrip(), "\n")
+	if want := dashboardActive.Render("Services"); !strings.Contains(active[1], want) {
+		t.Fatalf("active tab line %q does not contain styled label %q", active[1], want)
+	}
+	expectSelectedResource(t, model, "db")
+	model.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	expectSelectedResource(t, model, "web")
+	model.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	inactive := strings.Split(model.tabStrip(), "\n")
+	for _, line := range []int{0, 2} {
+		if active[line] != inactive[line] {
+			t.Errorf("switching tabs changed the horizontal borders on line %d", line+1)
+		}
+	}
+}
+
 func TestDashboardAlignsAndScrollsPreview(t *testing.T) {
 	for _, size := range []struct {
 		width, height, tabHeight int
@@ -47,7 +69,8 @@ func TestDashboardAlignsAndScrollsPreview(t *testing.T) {
 				listStart := 2 + size.tabHeight
 				check := func(wantName string) (int, int) {
 					t.Helper()
-					screen := strings.Split(ansi.Strip(model.View().Content), "\n")
+					content := model.View().Content
+					screen := strings.Split(ansi.Strip(content), "\n")
 					top, bottom := -1, -1
 					for i, line := range screen {
 						if strings.Count(line, "─") != size.width-2 {
@@ -74,11 +97,13 @@ func TestDashboardAlignsAndScrollsPreview(t *testing.T) {
 					}
 					column := ansi.StringWidth(title[:at])
 					selected := false
-					for _, row := range screen[listStart:top] {
+					stylePrefix, _, _ := strings.Cut(dashboardActive.Render(wantName), wantName)
+					for _, rendered := range strings.Split(content, "\n")[listStart:top] {
+						row := ansi.Strip(rendered)
 						if at := strings.Index(row, status); at >= 0 && ansi.StringWidth(row[:at]) != column {
 							t.Fatalf("status %q is misaligned: %q versus %q", status, row, title)
 						}
-						if strings.HasPrefix(row, "› "+wantName) {
+						if strings.HasPrefix(rendered, "  "+stylePrefix+wantName) {
 							selected = true
 						}
 					}
@@ -174,9 +199,8 @@ func TestDashboardSharesListHeightAcrossViews(t *testing.T) {
 				for i := 1; i < len(ports.Rows); i++ {
 					model.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 				}
-				if list := check(); !strings.Contains(list, "› "+ports.Rows[len(ports.Rows)-1].Name) {
-					t.Fatalf("could not scroll to the last published port in %q", list)
-				}
+				check()
+				expectSelectedResource(t, model, ports.Rows[len(ports.Rows)-1].Name)
 			}
 		})
 	}
@@ -193,13 +217,16 @@ func TestDashboardFiltersSingleService(t *testing.T) {
 			model.Update(model.Init()())
 			model.Update(tea.WindowSizeMsg{Width: 100, Height: height})
 			if height == 9 {
-				expectView(t, model, "› web", "Certificates", "Downloads", "Commands")
+				expectView(t, model, "Certificates", "Downloads", "Commands")
+				expectSelectedResource(t, model, "web")
 			}
 			model.Update(tea.KeyPressMsg{Code: '/'})
 			model.Update(tea.PasteMsg{Content: "we"})
-			expectView(t, model, "Filter: we_", "› web")
+			expectView(t, model, "Filter: we_")
+			expectSelectedResource(t, model, "web")
 			model.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-			expectView(t, model, "Filter: we", "› web")
+			expectView(t, model, "Filter: we")
+			expectSelectedResource(t, model, "web")
 			model.Update(tea.KeyPressMsg{Code: '/'})
 			model.Update(tea.PasteMsg{Content: "x"})
 			expectView(t, model, "Filter: wex_", "No matching Services")
@@ -216,9 +243,11 @@ func TestDashboardCompactHelpLeavesBothPanesVisible(t *testing.T) {
 	model.Update(model.Init()())
 	model.Update(tea.WindowSizeMsg{Width: 32, Height: 8})
 	model.Update(tea.KeyPressMsg{Code: '?'})
-	expectView(t, model, "Services", "› web", "Tab ↑/↓")
+	expectView(t, model, "Services", "Tab ↑/↓")
+	expectSelectedResource(t, model, "web")
 	for range 3 {
 		model.Update(tea.KeyPressMsg{Code: tea.KeyPgDown})
 	}
-	expectView(t, model, "› web", "Configured image: nginx")
+	expectView(t, model, "Configured image: nginx")
+	expectSelectedResource(t, model, "web")
 }

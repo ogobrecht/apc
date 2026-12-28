@@ -241,6 +241,8 @@ The [Linux CLI integration check](experiments/test-client-command.sh) ran the AP
 
 The dashboard uses boxed tabs above the resource list and a persistent bottom preview. Column widths come from the active view’s unfiltered rows, and long names truncate to leave room for the status or target. The list scrolls as the selection moves. Its height comes from the largest unfiltered row count, with a minimum of two rows when space permits and a cap of half the rows available below the tabs, rounded down. The Ports view contributes only its configured mappings to that count. Published bindings remain accessible by scrolling. The preview uses the remaining rows, including its border when there is room for one. The list height stays stable when switching views or filtering. A visible filter prompt uses a list row when the list can also show a match or empty-state message. In a shorter terminal, the prompt uses the status line. Tabs collapse to the active tab if they cannot fit with both panes. The footer switches to compact key hints when its full text would crowd out the panes.
 
+Tab borders share one color. The active tab label and selected resource name share the same foreground and background colors.
+
 While editing a filter, printable keys such as `r`, `?`, and `q` enter text. Apply or cancel the filter to resume navigation and shortcuts. `Ctrl+C` quits in any mode.
 
 | Key | Action |

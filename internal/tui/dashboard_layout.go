@@ -177,13 +177,12 @@ func (m *dashboard) resourceList(height int, filter string, rows []service.Dashb
 		lines = append(lines, ansi.Truncate(m.emptyList(), m.width, "…"))
 	}
 	start := max(0, selected-rowLimit+1)
-	selectedStyle := dashboardAccent.Bold(true)
 	for i := start; i < min(len(rows), start+rowLimit); i++ {
+		nameStyle := lipgloss.NewStyle()
 		if i == selected {
-			lines = append(lines, selectedStyle.Render("› ")+columns(rows[i], selectedStyle))
-		} else {
-			lines = append(lines, "  "+columns(rows[i], lipgloss.NewStyle()))
+			nameStyle = dashboardActive
 		}
+		lines = append(lines, "  "+columns(rows[i], nameStyle))
 	}
 	return lipgloss.NewStyle().Height(height).Render(strings.Join(lines, "\n"))
 }
@@ -212,12 +211,11 @@ func (m *dashboard) tabStrip() string {
 	var lines []string
 	line := ""
 	for i, label := range dashboardTabs {
-		active := i == int(m.current)
-		style := dashboardMuted.BorderForeground(dashboardBorder)
-		if active {
-			style = dashboardActive.BorderForeground(lipgloss.Color("#87D7FF"))
+		style := dashboardMuted
+		if i == int(m.current) {
+			style = dashboardActive
 		}
-		style = style.Padding(0, 1).Border(lipgloss.RoundedBorder())
+		style = style.Padding(0, 1).Border(lipgloss.RoundedBorder()).BorderForeground(dashboardBorder)
 		cell := style.Render(label)
 		if line != "" && lipgloss.Width(line)+lipgloss.Width(cell) > m.width {
 			lines = append(lines, line)

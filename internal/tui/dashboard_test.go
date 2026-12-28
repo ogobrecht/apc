@@ -23,7 +23,8 @@ func TestDashboardRefresh(t *testing.T) {
 		t.Fatal("Init performed I/O before running its command")
 	}
 	model.Update(run())
-	expectView(t, model, "Running", "running", "missing", "› db")
+	expectView(t, model, "Running", "running", "missing")
+	expectSelectedResource(t, model, "db")
 
 	_, run = model.Update(tea.KeyPressMsg{Code: 'r'})
 	expectView(t, model, "Refreshing", "stale", "running")
@@ -41,7 +42,8 @@ func TestDashboardRefresh(t *testing.T) {
 	fixture.snapshot.Views[service.ServicesView].Rows[0].Status = "missing"
 	_, run = model.Update(tea.KeyPressMsg{Code: 'r'})
 	model.Update(run())
-	expectView(t, model, "demo", "missing", "› db")
+	expectView(t, model, "demo", "missing")
+	expectSelectedResource(t, model, "db")
 	if strings.Contains(model.View().Content, "stale") {
 		t.Fatal("successful refresh did not clear the stale indication")
 	}
@@ -59,16 +61,18 @@ func TestDashboardPreviewAndKeys(t *testing.T) {
 	for _, code := range []rune{'j', 'k', tea.KeyDown} {
 		model.Update(tea.KeyPressMsg{Code: code})
 	}
-	expectView(t, model, "› web", "web-image", "Configured mounts")
+	expectView(t, model, "web-image", "Configured mounts")
+	expectSelectedResource(t, model, "web")
 	if _, cmd := model.Update(tea.KeyPressMsg{Code: tea.KeyEnter}); cmd != nil {
 		t.Fatal("Enter started a command outside filter editing")
 	}
 	model.Update(tea.KeyPressMsg{Code: tea.KeyPgDown})
-	expectView(t, model, "› web", "mount-8")
+	expectView(t, model, "mount-8")
+	expectSelectedResource(t, model, "web")
 	model.Update(tea.KeyPressMsg{Code: tea.KeyPgUp})
 	expectView(t, model, "Configured image")
 	model.Update(tea.KeyPressMsg{Code: tea.KeyUp})
-	expectView(t, model, "› db")
+	expectSelectedResource(t, model, "db")
 	model.Update(tea.KeyPressMsg{Code: '?'})
 	expectView(t, model, "j/k", "r Refresh")
 	_, quit := model.Update(tea.KeyPressMsg{Code: 'q'})
@@ -99,6 +103,16 @@ func expectView(t *testing.T, model *dashboard, fragments ...string) {
 			t.Errorf("view does not contain %q:\n%s", fragment, view)
 		}
 	}
+}
+
+func expectSelectedResource(t *testing.T, model *dashboard, name string) {
+	t.Helper()
+	for line := range strings.SplitSeq(model.View().Content, "\n") {
+		if strings.HasPrefix(line, "  "+dashboardActive.Render(name)) {
+			return
+		}
+	}
+	t.Errorf("no list row starts with highlighted resource %q", name)
 }
 
 type dashboardFixture struct {
