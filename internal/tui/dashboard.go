@@ -99,6 +99,23 @@ func (m *dashboard) applyRefresh(snapshot service.DashboardSnapshot) {
 }
 
 func (m *dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if m.previewOffset > 0 {
+		view, id := m.current, m.previewResourceID()
+		width, height, help := m.width, m.height, m.help
+		defer func() {
+			_, refreshed := msg.(refreshResult)
+			switch {
+			case m.current != view || m.previewResourceID() != id:
+				m.previewOffset = 0
+			case refreshed || m.width != width || m.height != height || m.help != help:
+				layout := m.resourceLayout()
+				if layout.previewHeight > 0 {
+					preview := m.previewViewport(layout)
+					m.previewOffset = preview.YOffset()
+				}
+			}
+		}()
+	}
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		if msg.Width > 0 && msg.Height > 0 {
@@ -141,12 +158,11 @@ func (m *dashboard) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	}
 
 	if key == "pgup" || key == "pgdown" {
-		layout := m.resourceLayout(m.layoutHeight(m.footer()))
+		layout := m.resourceLayout()
 		if layout.previewHeight == 0 {
 			return nil
 		}
-		rows, selected := m.visibleRows()
-		preview, _ := m.resourcePreview(layout.previewHeight, rows, selected, m.resourceColumns())
+		preview := m.previewViewport(layout)
 		if key == "pgup" {
 			preview.PageUp()
 		} else {
@@ -156,7 +172,6 @@ func (m *dashboard) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 
-	m.previewOffset = 0
 	switch key {
 	case "q":
 		return tea.Quit
@@ -240,6 +255,14 @@ func (m *dashboard) rememberSelection() {
 	m.moveSelection(0)
 }
 
+func (m *dashboard) previewResourceID() string {
+	rows, selected := m.visibleRows()
+	if len(rows) == 0 {
+		return ""
+	}
+	return rows[selected].ID
+}
+
 func (m *dashboard) moveSelection(offset int) {
 	rows, selected := m.visibleRows()
 	if len(rows) != 0 {
@@ -248,19 +271,22 @@ func (m *dashboard) moveSelection(offset int) {
 	}
 }
 
-func (m *dashboard) viewStatus() string {
+func (m *dashboard) viewStatus(compact bool) string {
 	if m.current == service.CommandsView {
 		return ""
 	}
-	return requestStatus(m.refreshing, m.views[m.current].loaded, m.snapshot.Views[m.current].Err)
-}
-
-func requestStatus(loading, previous bool, err error) string {
+	loading, previous, err := m.refreshing, m.views[m.current].loaded, m.snapshot.Views[m.current].Err
 	switch {
+	case loading && previous && compact:
+		return "Refreshing (stale)"
 	case loading && previous:
 		return "Refreshing… showing stale data"
 	case loading:
 		return "Loading…"
+	case err != nil && previous && compact:
+		return "Error (stale)"
+	case err != nil && compact:
+		return "Error"
 	case err != nil:
 		message := "Error: " + singleLine(err.Error())
 		if previous {

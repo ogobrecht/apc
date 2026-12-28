@@ -18,27 +18,34 @@ import (
 var dashboardTabs = [service.DashboardViewCount]string{"Services", "Images", "Ports", "Certificates", "Downloads", "Commands"}
 
 var dashboardBorder = lipgloss.Color("#53657A")
-var dashboardAccent = lipgloss.NewStyle().Foreground(lipgloss.Color("#87D7FF"))
-var dashboardMuted = lipgloss.NewStyle().Foreground(lipgloss.Color("#9CA8B7"))
 var dashboardActive = lipgloss.NewStyle().Bold(true).
 	Foreground(lipgloss.Color("#101C30")).Background(lipgloss.Color("#87D7FF"))
 var dashboardLabel = lipgloss.NewStyle().Bold(true)
 
+const filterLabel = "Filter: "
+
 func (m *dashboard) View() tea.View {
-	pod := dashboardLabel.Render("Pod "+singleLine(m.snapshot.PodName)) + "  " + dashboardAccent.Render(singleLine(m.snapshot.PodStatus))
+	pod := dashboardLabel.Render("Pod "+singleLine(m.snapshot.PodName)) + "  " + singleLine(m.snapshot.PodStatus)
 	if m.podLoaded && (m.refreshing || m.snapshot.PodErr != nil) {
 		pod += " (stale)"
 	}
-	status := m.viewStatus()
-	footer := m.footer()
-	height := m.layoutHeight(footer)
-	layout := m.resourceLayout(height)
-	filter := m.filterLine()
+	status := m.viewStatus(false)
+	layout := m.resourceLayout()
+	filter := m.filterLine(m.width)
 	if filter != "" && layout.listHeight < 2 {
 		if status != "" {
-			filter += " · " + status
+			const separator = " · "
+			const minFilterWidth = len(filterLabel) + 1
+			if lipgloss.Width(status+separator)+minFilterWidth > m.width {
+				status = m.viewStatus(true)
+			}
+			if width := m.width - lipgloss.Width(status+separator); width >= 2 {
+				status += separator + m.filterLine(width)
+			}
+		} else {
+			status = filter
 		}
-		status, filter = filter, ""
+		filter = ""
 	}
 	rows, selected := m.visibleRows()
 	columns := m.resourceColumns()
@@ -53,25 +60,29 @@ func (m *dashboard) View() tea.View {
 	lines := []string{
 		ansi.Truncate(pod, m.width, "…"),
 		ansi.Truncate(status, m.width, "…"),
-		lipgloss.NewStyle().Height(height).MaxHeight(height).Render(strings.Join(sections, "\n")),
-		footer,
+		lipgloss.NewStyle().Height(layout.height).MaxHeight(layout.height).Render(strings.Join(sections, "\n")),
+		layout.footer,
 	}
 	view := tea.NewView(lipgloss.NewStyle().MaxWidth(m.width).MaxHeight(m.height).Render(strings.Join(lines, "\n")))
 	view.AltScreen = true
 	return view
 }
 
-func (m *dashboard) footer() string {
+func (m *dashboard) footer(tabHeight int) string {
 	footer := "Tab Switch · ↑/↓ Select · PgUp/PgDn Preview · ? Help · q Quit"
 	if m.help {
 		footer = "Tab/Shift+Tab Switch · ↑/↓ or j/k Select · PgUp/PgDn Scroll preview\n/ Filter · Esc Clear filter · r Refresh · ? Hide help · q Quit"
 	}
 	style := lipgloss.NewStyle().Width(m.width)
 	formatted := style.Render(footer)
-	// Reserve a row each for the tabs, list, and preview after the two header lines.
+	// Try compact hints before collapsing the tabs. Reserve two header rows and both panes.
 	maxHeight := max(1, m.height-5)
+	fullTabBudget := m.height - 4 - tabHeight
+	compact := style.Render("Tab ↑/↓ PgUp/PgDn / r ? q")
+	if lipgloss.Height(formatted) > fullTabBudget && lipgloss.Height(compact) <= fullTabBudget {
+		formatted = compact
+	}
 	if lipgloss.Height(formatted) > maxHeight {
-		compact := "Tab ↑/↓ PgUp/PgDn / r ? q"
 		formatted = style.MaxHeight(maxHeight).Render(compact)
 	}
 	if m.editing {
@@ -85,22 +96,21 @@ func (m *dashboard) footer() string {
 	return formatted
 }
 
-func (m *dashboard) layoutHeight(footer string) int {
-	return max(1, m.height-2-lipgloss.Height(footer))
-}
-
-func (m *dashboard) filterLine() string {
-	const label = "Filter: "
+func (m *dashboard) filterLine(width int) string {
+	label := filterLabel
+	if width <= len(label) {
+		label = "/"
+	}
 	if m.editing {
 		input := string(m.filterDraft)
-		limit := max(0, m.width-len(label)-1)
+		limit := max(0, width-len(label)-1)
 		if cut := lipgloss.Width(input) - limit; cut > 0 {
 			input = ansi.TruncateLeft(input, cut, "")
 		}
-		return ansi.Truncate(label+input+"_", m.width, "…")
+		return ansi.Truncate(label+input+"_", width, "…")
 	}
 	if filter := m.views[m.current].filter; filter != "" {
-		return ansi.Truncate(label+singleLine(filter), m.width, "…")
+		return ansi.Truncate(label+singleLine(filter), width, "…")
 	}
 	return ""
 }
@@ -119,12 +129,16 @@ func (m *dashboard) emptyList() string {
 
 type resourceLayout struct {
 	tabs          string
+	footer        string
+	height        int
 	listHeight    int
 	previewHeight int
 }
 
-func (m *dashboard) resourceLayout(height int) resourceLayout {
+func (m *dashboard) resourceLayout() resourceLayout {
 	tabs := m.tabStrip()
+	footer := m.footer(lipgloss.Height(tabs))
+	height := max(1, m.height-2-lipgloss.Height(footer))
 	if m.width < lipgloss.Width(tabs) || height-lipgloss.Height(tabs) < 2 {
 		tabs = ansi.Truncate(dashboardActive.Render(" "+dashboardTabs[m.current]+" "), m.width, "…")
 	}
@@ -145,7 +159,7 @@ func (m *dashboard) resourceLayout(height int) resourceLayout {
 		listDemand = max(listDemand, rowCount)
 	}
 	listHeight := min(listDemand, remaining/2)
-	return resourceLayout{tabs: tabs, listHeight: listHeight, previewHeight: remaining - listHeight}
+	return resourceLayout{tabs: tabs, footer: footer, height: height, listHeight: listHeight, previewHeight: remaining - listHeight}
 }
 
 func (m *dashboard) resourceColumns() func(service.DashboardRow, lipgloss.Style) string {
@@ -161,8 +175,7 @@ func (m *dashboard) resourceColumns() func(service.DashboardRow, lipgloss.Style)
 	return func(row service.DashboardRow, nameStyle lipgloss.Style) string {
 		name := ansi.Truncate(singleLine(row.Name), nameWidth, "…")
 		status := ansi.Truncate(singleLine(row.Status), statusWidth, "…")
-		return nameStyle.Render(name) + strings.Repeat(" ", nameWidth-lipgloss.Width(name)+columnGap) +
-			dashboardMuted.Render(status)
+		return nameStyle.Render(name) + strings.Repeat(" ", nameWidth-lipgloss.Width(name)+columnGap) + status
 	}
 }
 
@@ -185,6 +198,12 @@ func (m *dashboard) resourceList(height int, filter string, rows []service.Dashb
 		lines = append(lines, "  "+columns(rows[i], nameStyle))
 	}
 	return lipgloss.NewStyle().Height(height).Render(strings.Join(lines, "\n"))
+}
+
+func (m *dashboard) previewViewport(layout resourceLayout) viewport.Model {
+	rows, selected := m.visibleRows()
+	preview, _ := m.resourcePreview(layout.previewHeight, rows, selected, m.resourceColumns())
+	return preview
 }
 
 func (m *dashboard) resourcePreview(height int, rows []service.DashboardRow, selected int, columns func(service.DashboardRow, lipgloss.Style) string) (viewport.Model, lipgloss.Style) {
@@ -211,7 +230,7 @@ func (m *dashboard) tabStrip() string {
 	var lines []string
 	line := ""
 	for i, label := range dashboardTabs {
-		style := dashboardMuted
+		style := lipgloss.NewStyle()
 		if i == int(m.current) {
 			style = dashboardActive
 		}

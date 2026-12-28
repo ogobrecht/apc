@@ -39,7 +39,7 @@ func TestDashboardAlignsAndScrollsPreview(t *testing.T) {
 		{100, 24, 3},
 		{40, 20, 9},
 		{25, 21, 9},
-		{40, 14, 1},
+		{40, 12, 1},
 	} {
 		t.Run(fmt.Sprintf("%dx%d", size.width, size.height), func(t *testing.T) {
 			fixture := &dashboardFixture{}
@@ -86,7 +86,7 @@ func TestDashboardAlignsAndScrollsPreview(t *testing.T) {
 					if top <= listStart || bottom <= top {
 						t.Fatalf("could not locate list and preview in %s\n%s", dashboardTabs[view], strings.Join(screen, "\n"))
 					}
-					space := model.layoutHeight(model.footer()) - size.tabHeight
+					space := model.resourceLayout().height - size.tabHeight
 					if wantList := min(len(rows), space/2); top-listStart != wantList || bottom-top+1 != space-wantList {
 						t.Fatalf("list and preview used %d and %d rows, want %d and %d", top-listStart, bottom-top+1, wantList, space-wantList)
 					}
@@ -250,4 +250,61 @@ func TestDashboardCompactHelpLeavesBothPanesVisible(t *testing.T) {
 	}
 	expectView(t, model, "Configured image: nginx")
 	expectSelectedResource(t, model, "web")
+}
+
+func TestDashboardCompactsFooterBeforeCollapsingTabs(t *testing.T) {
+	fixture := &dashboardFixture{snapshot: serviceFixture("Running", "running", "missing")}
+	model := newDashboard(t.Context(), fixture)
+	model.Update(model.Init()())
+	model.Update(tea.WindowSizeMsg{Width: 40, Height: 14})
+	for _, help := range []bool{false, true} {
+		t.Run(fmt.Sprint(help), func(t *testing.T) {
+			model.help = help
+			expectView(t, model, "Certificates", "Downloads", "Commands", "Tab ↑/↓", "db")
+			expectSelectedResource(t, model, "db")
+			if layout := model.resourceLayout(); layout.listHeight != 1 || layout.previewHeight != 1 {
+				t.Fatalf("want one row for each pane, got list %d and preview %d", layout.listHeight, layout.previewHeight)
+			}
+		})
+	}
+}
+
+func TestDashboardFilterKeepsRefreshStatusVisible(t *testing.T) {
+	for _, size := range []tea.WindowSizeMsg{{Width: 100, Height: 9}, {Width: 32, Height: 6}, {Width: 25, Height: 6}} {
+		t.Run(fmt.Sprintf("%dx%d", size.Width, size.Height), func(t *testing.T) {
+			fixture := &dashboardFixture{snapshot: serviceFixture("Running", "running", "missing")}
+			model := newDashboard(t.Context(), fixture)
+			model.Update(model.Init()())
+			model.Update(size)
+			_, refresh := model.Update(tea.KeyPressMsg{Code: 'r'})
+			model.Update(tea.KeyPressMsg{Code: '/'})
+			filter := strings.Repeat("x", 120) + "tail"
+			model.Update(tea.PasteMsg{Content: filter})
+			label := "Filter:"
+			if size.Width == 25 {
+				label = "/"
+			}
+			expectView(t, model, "Refreshing", "stale", label, "l_")
+			model.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+			fixture.err = fmt.Errorf("backend unavailable with a long diagnostic that competes for space")
+			model.Update(refresh())
+			expectView(t, model, "Error", "stale", "Filter:")
+			if got := model.views[service.ServicesView].filter; got != filter {
+				t.Fatalf("filter changed to %q", got)
+			}
+		})
+	}
+}
+
+func TestDashboardUsesTerminalForegroundForUnselectedText(t *testing.T) {
+	fixture := &dashboardFixture{snapshot: serviceFixture("Running", "running", "missing")}
+	model := newDashboard(t.Context(), fixture)
+	model.Update(model.Init()())
+	model.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
+	screen := model.View().Content
+	for _, fragment := range []string{"  Running", "web  missing", " Images "} {
+		if !strings.Contains(screen, fragment) {
+			t.Errorf("expected %q in the terminal foreground, got:\n%s", fragment, screen)
+		}
+	}
 }

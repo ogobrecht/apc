@@ -85,6 +85,44 @@ func TestDashboardPreviewAndKeys(t *testing.T) {
 	}
 }
 
+func TestDashboardPreservesScrollForSelectedResource(t *testing.T) {
+	fixture := &dashboardFixture{snapshot: serviceFixture("Running", "running", "missing")}
+	mounts := make(service.DashboardMounts, 24)
+	for i := range mounts {
+		mounts[i] = "/project/mount:/container/mount"
+	}
+	fixture.snapshot.Views[service.ServicesView].Rows[0].Details = map[string]any{"Configured mounts": mounts}
+	model := newDashboard(t.Context(), fixture)
+	model.Update(model.Init()())
+	model.Update(tea.WindowSizeMsg{Width: 40, Height: 11})
+	model.Update(tea.KeyPressMsg{Code: tea.KeyPgDown})
+	offset := model.previewOffset
+	if offset <= 0 {
+		t.Fatal("PgDn did not scroll the preview")
+	}
+	for _, key := range []rune{'x', '?', tea.KeyUp, 'r'} {
+		_, command := model.Update(tea.KeyPressMsg{Code: key})
+		if command != nil {
+			model.Update(command())
+		}
+		if model.previewOffset != offset {
+			t.Fatalf("key %q changed preview offset from %d to %d", key, offset, model.previewOffset)
+		}
+	}
+	model.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	if model.previewOffset != 0 {
+		t.Fatal("changing the selection did not reset the preview")
+	}
+	model.Update(tea.KeyPressMsg{Code: tea.KeyUp})
+	model.Update(tea.KeyPressMsg{Code: tea.KeyPgDown})
+	_, refresh := model.Update(tea.KeyPressMsg{Code: 'r'})
+	fixture.snapshot.Views[service.ServicesView].Rows[0].Details = nil
+	model.Update(refresh())
+	if model.previewOffset >= offset {
+		t.Fatalf("shorter refreshed preview did not clamp offset %d", model.previewOffset)
+	}
+}
+
 func TestDashboardEmptyAndInitialError(t *testing.T) {
 	fixture := &dashboardFixture{
 		snapshot: service.DashboardSnapshot{PodName: "demo", PodStatus: "unknown"},
