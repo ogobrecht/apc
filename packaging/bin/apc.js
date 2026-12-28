@@ -1,9 +1,11 @@
 #!/usr/bin/env node
-'use strict';
 
-const { spawn } = require('node:child_process');
-const { constants } = require('node:os');
-const { name, optionalDependencies } = require('./package.json');
+import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { constants } from 'node:os';
+
+const require = createRequire(import.meta.url);
+const { name, optionalDependencies } = require('../package.json');
 
 const { platform, arch } = process;
 const packageName = `${name}-${platform}-${arch}`;

@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { packageName, platforms, releaseVersion, repository } from './distribution.mjs';
 
 const homepage = `https://github.com/${repository}`;
@@ -33,7 +33,8 @@ async function build(tag, assets, destination) {
   await mkdir(tarballDir);
   const license = await readFile(new URL('../LICENSE', import.meta.url));
   const readme = await readFile(new URL('../README.md', import.meta.url));
-  const launcher = await readFile(new URL('./launcher.cjs', import.meta.url));
+  const launcherPath = 'bin/apc.js';
+  const launcher = await readFile(new URL(launcherPath, import.meta.url));
   const dependencies = {};
   const packages = [];
   for (const release of releases) {
@@ -51,9 +52,9 @@ async function build(tag, assets, destination) {
   }
   packages.push(await pack(packageName, {
     description: 'Manage a local Podman pod from an apc.toml project configuration',
-    engines: { node: '>=22' }, bin: { apc: 'launcher.cjs' },
-    files: ['launcher.cjs'], optionalDependencies: dependencies,
-  }, 'launcher.cjs', launcher));
+    engines: { node: '>=22' }, type: 'module', bin: { apc: launcherPath },
+    files: [launcherPath], optionalDependencies: dependencies,
+  }, launcherPath, launcher));
   await writeFile(join(tarballDir, 'packages.json'), `${JSON.stringify(packages, null, 2)}\n`);
   await mkdir(join(output, 'Formula'));
   const systems = [['macos', 'darwin'], ['linux', 'linux']].map(([system, os]) => {
@@ -83,7 +84,7 @@ end
 
   async function pack(name, metadata, file, contents) {
     const stage = join(output, name.slice('@ogobrecht/'.length));
-    await mkdir(stage);
+    await mkdir(join(stage, dirname(file)), { recursive: true });
     const manifest = {
       name, version, license: 'MIT', repository: { type: 'git', url: `git+${homepage}.git` },
       ...metadata,
