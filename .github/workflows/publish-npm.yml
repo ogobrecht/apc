@@ -9,7 +9,7 @@ on:
         type: string
 
 concurrency:
-  group: apc-npm-publish
+  group: apc-distribution-publish
   cancel-in-progress: false
 
 permissions:

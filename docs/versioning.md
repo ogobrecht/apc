@@ -129,8 +129,14 @@ A fully published matching artifact can be retried after npm's latest tag
 advances. The publisher checks that each platform package is available before
 publishing the launcher. npm scans uploads before making them installable. If a
 run stops partway through, let npm finish processing any accepted uploads, then
-rerun the failed publish job so it reuses the tested artifact. After publishing,
-confirm that the README renders for the new version on the
+rerun the failed jobs in the original workflow run to reuse the tested artifacts.
+A fresh dispatch rebuilds the packages. If the rebuilt tarballs differ from
+those already published to npm for that version, the integrity check stops the
+run before the Homebrew job.
+
+On the next stable release, confirm in the workflow run that npm publication
+succeeds before the Homebrew job opens or reuses the tap PR. Confirm that the
+README renders for the new version on the
 [`@ogobrecht/apc` npm package page](https://www.npmjs.com/package/@ogobrecht/apc).
 
 ### Review and merge the Homebrew tap PR
@@ -149,9 +155,9 @@ Review the formula and merge the PR to make the version available in the tap.
 If the tap advances while the PR is open, verify the version against the
 current tap before merging.
 
-Rerun the failed PR job to reuse its tested artifact. A retry reuses a matching
-branch or open PR. If the tap already offers the same formula, the workflow
-reports that in the run summary.
+If the PR job fails, rerun it in the original workflow run. A retry reuses a
+matching branch or open PR. If the tap already offers the same formula, the
+workflow reports that in the run summary.
 
 After merging, run `brew update`, then `brew install ogobrecht/tap/apc` for a
 fresh installation or `brew upgrade ogobrecht/tap/apc` for an existing one.
