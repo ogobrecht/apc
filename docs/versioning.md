@@ -85,8 +85,9 @@ tarballs and the Homebrew formula once and tests those artifacts. It installs
 the npm package from a temporary registry on all six platforms and installs
 the formula from a temporary tap on macOS and Linux, each on both architectures.
 The npm launcher requires Node.js 22 or newer and npm optional dependencies.
-The smoke test checks redirected streams on every runner. On Linux and macOS,
-it checks terminal attachment and interruption through the installed launcher,
+The smoke test checks that the installed launcher package contains the project
+README and verifies redirected streams on every runner. On Linux and macOS, it
+checks terminal attachment and interruption through the installed launcher,
 including interruption through the spawn fallback. Verify native Windows
 interactive console behavior for `1.x.x` releases as part of the manual gate.
 
@@ -101,19 +102,20 @@ node packaging/build.mjs "$tag" "$scratch/assets" "$scratch/distribution"
 node packaging/smoke-test.mjs "$scratch/distribution/npm"
 ```
 
-### Publish to npm
+### Publish to npm and open the Homebrew tap PR
 
 In GitHub Actions, open
-[Publish APC to npm](https://github.com/ogobrecht/apc/actions/workflows/publish-npm.yml),
+[Publish APC to npm and Homebrew](https://github.com/ogobrecht/apc/actions/workflows/publish-npm.yml),
 select **Run workflow**, choose `main`, and enter the published stable release
-tag. To publish `v0.5.0` with the GitHub CLI, run the following command.
+tag. To use the GitHub CLI, replace `vMAJOR.MINOR.PATCH` with the release tag.
 
 ```sh
-gh workflow run publish-npm.yml --repo ogobrecht/apc --ref main -f tag=v0.5.0
+gh workflow run publish-npm.yml --repo ogobrecht/apc --ref main -f tag=vMAJOR.MINOR.PATCH
 ```
 
-The workflow runs the distribution checks and then publishes the tested npm
-tarballs. A separate **Check distribution packages** run is optional.
+The workflow runs the distribution checks once, publishes the tested npm
+tarballs, and then opens or reuses the Homebrew tap PR with the tested formula.
+A separate **Check distribution packages** run is optional.
 All seven packages use [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/).
 Their trusted publisher settings identify GitHub owner `ogobrecht`, repository
 `apc`, workflow filename `publish-npm.yml`, and environment `npm-publish`,
@@ -127,9 +129,11 @@ A fully published matching artifact can be retried after npm's latest tag
 advances. The publisher checks that each platform package is available before
 publishing the launcher. npm scans uploads before making them installable. If a
 run stops partway through, let npm finish processing any accepted uploads, then
-rerun the failed publish job so it reuses the tested artifact.
+rerun the failed publish job so it reuses the tested artifact. After publishing,
+confirm that the README renders for the new version on the
+[`@ogobrecht/apc` npm package page](https://www.npmjs.com/package/@ogobrecht/apc).
 
-### Update the Homebrew tap
+### Review and merge the Homebrew tap PR
 
 Set up the `homebrew-publish` GitHub Actions environment in `ogobrecht/apc`
 and restrict deployments to the `main` branch. Add an environment secret named
@@ -138,18 +142,9 @@ and restrict deployments to the `main` branch. Add an environment secret named
 with resource owner `ogobrecht`, repository access limited to `homebrew-tap`,
 and read and write access to **Contents** and **Pull requests**.
 
-On `main`, manually run
-[Publish APC to Homebrew](../.github/workflows/publish-homebrew.yml)
-with the same published release tag used for npm. This command runs the
-workflow for `v0.5.0`.
-
-```sh
-gh workflow run publish-homebrew.yml --repo ogobrecht/apc --ref main -f tag=v0.5.0
-```
-
-The workflow runs the distribution checks independently and opens a PR against
-[`ogobrecht/homebrew-tap`](https://github.com/ogobrecht/homebrew-tap) with the
-tested `Formula/apc.rb` from that run. It links the PR in the run summary.
+The `open-tap-pr` job opens the PR against
+[`ogobrecht/homebrew-tap`](https://github.com/ogobrecht/homebrew-tap) and links
+it in the run summary.
 Review the formula and merge the PR to make the version available in the tap.
 If the tap advances while the PR is open, verify the version against the
 current tap before merging.

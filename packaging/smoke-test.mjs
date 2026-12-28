@@ -3,7 +3,7 @@ import { exec, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { createReadStream } from 'node:fs';
-import { access, copyFile, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { access, copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 
@@ -117,10 +117,16 @@ raise SystemExit(os.waitstatus_to_exitcode(status))
   }
 
   const { stdout: modules } = await run('npm root -g');
-  const installed = join(modules.trim(), '@ogobrecht', 'apc', 'launcher.cjs');
-  await copyFile(join(dirname(installed), 'package.json'), join(workspace, 'package.json'));
-  await copyFile(installed, join(workspace, 'missing.cjs'));
-  const missing = await run('node missing.cjs --version', { status: 1 });
+  const installed = join(modules.trim(), '@ogobrecht', 'apc');
+  const packagedReadme = await readFile(join(installed, 'README.md'), 'utf8');
+  const projectReadme = await readFile(new URL('../README.md', import.meta.url), 'utf8');
+  assert.equal(packagedReadme.replaceAll('\r\n', '\n'), projectReadme.replaceAll('\r\n', '\n'));
+
+  const isolatedLauncher = join(workspace, launcher.bin.apc);
+  await mkdir(dirname(isolatedLauncher), { recursive: true });
+  await copyFile(join(installed, 'package.json'), join(workspace, 'package.json'));
+  await copyFile(join(installed, launcher.bin.apc), isolatedLauncher);
+  const missing = await run(`node ${launcher.bin.apc} --version`, { status: 1 });
   assert.match(missing.stderr, /executable package .* is missing.*--include=optional/);
   console.log(`npm install verified on ${process.platform}/${process.arch} for ${launcher.version}`);
 } finally {
