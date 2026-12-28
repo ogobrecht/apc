@@ -80,13 +80,13 @@ func (d Dashboard) configureResources(snapshot *DashboardSnapshot) {
 		}
 		details := map[string]any{
 			"Target":          target,
-			"Command entries": command.Command,
+			"Command entries": DashboardCommandEntries(command.Command),
 		}
 		if description := strings.Trim(command.DisplayDescription(), "\r\n\v\f\u0085\u2028\u2029"); description != "" {
 			details["Description"] = description
 		}
 		if len(command.Arguments) > 0 {
-			details["Argument labels"] = command.Arguments
+			details["Argument labels"] = DashboardArgumentLabels(command.Arguments)
 		}
 		snapshot.Views[CommandsView].Rows = append(snapshot.Views[CommandsView].Rows, dashboardRow(command.Name, target, details))
 	}
@@ -167,6 +167,7 @@ func dashboardPublishedPorts(pod podman.PodInspection) ([]DashboardRow, error) {
 				"Host IP":        *address.HostIP,
 				"Host port":      port.HostFirst,
 			})
+			row.PublishedBinding = true
 			rows = append(rows, row)
 		}
 	}

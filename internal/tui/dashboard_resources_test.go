@@ -76,16 +76,23 @@ func TestDashboardRendersCommandDetails(t *testing.T) {
 			name: "description and argument labels are readable",
 			details: map[string]any{
 				"Description":     "Check the endpoint.",
-				"Argument labels": []string{"<request path>", "[extra options]"},
+				"Argument labels": service.DashboardArgumentLabels{"<request path>", "[extra options]"},
 			},
 			want: []string{"Check the endpoint.", "<request path>", "[extra options]"},
 		},
 		{
 			name: "control characters are escaped",
 			details: map[string]any{
-				"Command entries": []string{"printf", "two words", "A\u0085B\u007fC\nD"},
+				"Command entries": service.DashboardCommandEntries{"printf", "two words", "A\u0085B\u007fC\nD"},
 			},
 			want: []string{`"two words"`, `"A\u0085B\x7fC\nD"`},
+		},
+		{
+			name: "literal quote, backslash, and empty arguments retain their boundaries",
+			details: map[string]any{
+				"Command entries": service.DashboardCommandEntries{"echo", "\"two", "words\"", `a\b`, ""},
+			},
+			want: []string{`Command entries: echo "\"two" "words\"" "a\\b" ""`},
 		},
 	}
 	for _, tt := range tests {

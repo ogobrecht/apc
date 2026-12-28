@@ -141,7 +141,12 @@ func (m *dashboard) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	}
 
 	if key == "pgup" || key == "pgdown" {
-		_, preview := m.bottomPreview(m.layoutHeight(m.footer()))
+		layout := m.resourceLayout(m.layoutHeight(m.footer()))
+		if layout.previewHeight == 0 {
+			return nil
+		}
+		rows, selected := m.visibleRows()
+		preview, _ := m.resourcePreview(layout.previewHeight, rows, selected, m.resourceColumns())
 		if key == "pgup" {
 			preview.PageUp()
 		} else {

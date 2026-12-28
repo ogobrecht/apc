@@ -121,9 +121,9 @@ func TestDashboardSharesListHeightAcrossViews(t *testing.T) {
 		{"capped at half", 20, 12, 0, 0, 10, 10},
 		{"limited by largest view", 20, 7, 0, 0, 7, 13},
 		{"odd row goes to preview", 19, 12, 0, 0, 9, 10},
-		{"empty views reserve a message row", 20, 0, 0, 0, 1, 19},
+		{"empty views reserve a prompt and message row", 20, 0, 0, 0, 2, 18},
 		{"configured ports determine the split", 20, 2, 4, 8, 4, 16},
-		{"published ports alone yield one list row", 20, 0, 0, 8, 1, 19},
+		{"published ports alone yield the minimum list height", 20, 0, 0, 8, 2, 18},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			fixture := &dashboardFixture{}
@@ -139,7 +139,7 @@ func TestDashboardSharesListHeightAcrossViews(t *testing.T) {
 			}
 			for i := range tt.publishedPorts {
 				name := fmt.Sprintf("published-port-%d", i)
-				ports.Rows = append(ports.Rows, service.DashboardRow{ID: name, Name: name, Status: "published"})
+				ports.Rows = append(ports.Rows, service.DashboardRow{ID: name, Name: name, Status: "published", PublishedBinding: true})
 			}
 			model := newDashboard(t.Context(), fixture)
 			model.Update(model.Init()())
@@ -162,11 +162,13 @@ func TestDashboardSharesListHeightAcrossViews(t *testing.T) {
 			check()
 			model.Update(tea.KeyPressMsg{Code: '/'})
 			model.Update(tea.PasteMsg{Content: "unmatched"})
-			if list := check(); !strings.HasPrefix(list, "Filter: unmatched") {
-				t.Fatalf("missing filter prompt in %q", list)
+			if list := check(); !strings.HasPrefix(list, "Filter: unmatched") || !strings.Contains(list, "No matching Images") {
+				t.Fatalf("missing filter prompt or empty-state message in %q", list)
 			}
 			model.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-			check()
+			if list := check(); !strings.Contains(list, "No matching Images") {
+				t.Fatalf("missing applied filter empty-state message in %q", list)
+			}
 			if tt.publishedPorts > 0 {
 				model.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 				for i := 1; i < len(ports.Rows); i++ {
@@ -178,4 +180,45 @@ func TestDashboardSharesListHeightAcrossViews(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDashboardFiltersSingleService(t *testing.T) {
+	for _, height := range []int{24, 9} {
+		t.Run(fmt.Sprint(height), func(t *testing.T) {
+			fixture := &dashboardFixture{}
+			fixture.snapshot.Views[service.ServicesView].Rows = []service.DashboardRow{
+				{ID: "web", Name: "web", Status: "running"},
+			}
+			model := newDashboard(t.Context(), fixture)
+			model.Update(model.Init()())
+			model.Update(tea.WindowSizeMsg{Width: 100, Height: height})
+			if height == 9 {
+				expectView(t, model, "› web", "Certificates", "Downloads", "Commands")
+			}
+			model.Update(tea.KeyPressMsg{Code: '/'})
+			model.Update(tea.PasteMsg{Content: "we"})
+			expectView(t, model, "Filter: we_", "› web")
+			model.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+			expectView(t, model, "Filter: we", "› web")
+			model.Update(tea.KeyPressMsg{Code: '/'})
+			model.Update(tea.PasteMsg{Content: "x"})
+			expectView(t, model, "Filter: wex_", "No matching Services")
+		})
+	}
+}
+
+func TestDashboardCompactHelpLeavesBothPanesVisible(t *testing.T) {
+	fixture := &dashboardFixture{}
+	fixture.snapshot.Views[service.ServicesView].Rows = []service.DashboardRow{
+		{ID: "web", Name: "web", Status: "running", Details: map[string]any{"Configured image": "nginx"}},
+	}
+	model := newDashboard(t.Context(), fixture)
+	model.Update(model.Init()())
+	model.Update(tea.WindowSizeMsg{Width: 32, Height: 8})
+	model.Update(tea.KeyPressMsg{Code: '?'})
+	expectView(t, model, "Services", "› web", "Tab ↑/↓")
+	for range 3 {
+		model.Update(tea.KeyPressMsg{Code: tea.KeyPgDown})
+	}
+	expectView(t, model, "› web", "Configured image: nginx")
 }

@@ -50,12 +50,23 @@ type DashboardObservation struct {
 }
 
 // DashboardRow describes a resource. ID is stable across refreshes in its view.
+// PublishedBinding identifies a port reported by Podman.
 type DashboardRow struct {
-	ID      string
-	Name    string
-	Status  string
-	Details map[string]any
+	ID               string
+	Name             string
+	Status           string
+	Details          map[string]any
+	PublishedBinding bool
 }
+
+// DashboardCommandEntries holds the ordered arguments of a configured command.
+type DashboardCommandEntries []string
+
+// DashboardMounts holds configured volume mounts.
+type DashboardMounts []string
+
+// DashboardArgumentLabels holds display labels for custom command arguments.
+type DashboardArgumentLabels []string
 
 func dashboardRow(name, status string, details map[string]any) DashboardRow {
 	return DashboardRow{ID: name, Name: name, Status: status, Details: details}
@@ -73,10 +84,10 @@ func (d Dashboard) Configured() DashboardSnapshot {
 		service := d.project.Services[name]
 		details := map[string]any{"Configured image": service.Image}
 		if len(service.Command) > 0 {
-			details["Configured command"] = service.Command
+			details["Configured command"] = DashboardCommandEntries(service.Command)
 		}
 		if len(service.Volumes) > 0 {
-			details["Configured mounts"] = service.Volumes
+			details["Configured mounts"] = DashboardMounts(service.Volumes)
 		}
 		snapshot.Views[ServicesView].Rows = append(snapshot.Views[ServicesView].Rows, dashboardRow(name, "unknown", details))
 	}

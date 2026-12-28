@@ -51,7 +51,7 @@ func TestDashboardPreviewAndKeys(t *testing.T) {
 	fixture := &dashboardFixture{snapshot: serviceFixture("present", "running", "exited")}
 	fixture.snapshot.Views[service.ServicesView].Rows[1].Details = map[string]any{
 		"Configured image":  "web-image",
-		"Configured mounts": []string{"mount-1", "mount-2", "mount-3", "mount-4", "mount-5", "mount-6", "mount-7", "mount-8"},
+		"Configured mounts": service.DashboardMounts{"mount-1", "mount-2", "mount-3", "mount-4", "mount-5", "mount-6", "mount-7", "mount-8"},
 	}
 	model := newDashboard(t.Context(), fixture)
 	model.Update(model.Init()())

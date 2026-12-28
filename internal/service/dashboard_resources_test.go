@@ -45,7 +45,7 @@ func TestDashboardResources(t *testing.T) {
 		}
 	}
 	wantEntries := []string{"curl", "--cacert", "/tmp/apc-root-ca.crt", "--fail", "https://localhost:8443/"}
-	if got, _ := commandDetails["Command entries"].([]string); !slices.Equal(got, wantEntries) {
+	if got, _ := commandDetails["Command entries"].(DashboardCommandEntries); !slices.Equal(got, wantEntries) {
 		t.Errorf("command entries = %q, want %q", got, wantEntries)
 	}
 	if _, ok := commandDetails["Executable"]; ok {
@@ -54,7 +54,7 @@ func TestDashboardResources(t *testing.T) {
 	if _, ok := commandDetails["Entries after the first"]; ok {
 		t.Error("command details display a redundant entry count")
 	}
-	if got, _ := commandDetails["Argument labels"].([]string); !slices.Equal(got, []string{"[curl options...]"}) {
+	if got, _ := commandDetails["Argument labels"].(DashboardArgumentLabels); !slices.Equal(got, []string{"[curl options...]"}) {
 		t.Errorf("command argument labels = %q", got)
 	}
 	if got := configured.Views[CertificatesView].Rows[0].Details["Configured key algorithm"]; got != "ecdsa" {
@@ -137,7 +137,7 @@ description = "\u2028\r\nCheck the endpoint.\nUse HTTPS.\u0085\u2029"
 	snapshot := query.Configured()
 	assertDashboardRows(t, snapshot, CommandsView, "check=Client probe")
 	details := snapshot.Views[CommandsView].Rows[0].Details
-	if got, _ := details["Command entries"].([]string); !slices.Equal(got, []string{"https://example.invalid/health"}) {
+	if got, _ := details["Command entries"].(DashboardCommandEntries); !slices.Equal(got, []string{"https://example.invalid/health"}) {
 		t.Errorf("expanded command entries = %q", got)
 	}
 	if got, want := details["Description"], "Check the endpoint.\nUse HTTPS."; got != want {

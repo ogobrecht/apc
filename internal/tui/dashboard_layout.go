@@ -32,11 +32,28 @@ func (m *dashboard) View() tea.View {
 	status := m.viewStatus()
 	footer := m.footer()
 	height := m.layoutHeight(footer)
-	content, _ := m.bottomPreview(height)
+	layout := m.resourceLayout(height)
+	filter := m.filterLine()
+	if filter != "" && layout.listHeight < 2 {
+		if status != "" {
+			filter += " · " + status
+		}
+		status, filter = filter, ""
+	}
+	rows, selected := m.visibleRows()
+	columns := m.resourceColumns()
+	sections := []string{layout.tabs}
+	if layout.listHeight > 0 {
+		sections = append(sections, m.resourceList(layout.listHeight, filter, rows, selected, columns))
+	}
+	if layout.previewHeight > 0 {
+		preview, frame := m.resourcePreview(layout.previewHeight, rows, selected, columns)
+		sections = append(sections, frame.Render(preview.View()))
+	}
 	lines := []string{
 		ansi.Truncate(pod, m.width, "…"),
 		ansi.Truncate(status, m.width, "…"),
-		lipgloss.NewStyle().Height(height).MaxHeight(height).Render(content),
+		lipgloss.NewStyle().Height(height).MaxHeight(height).Render(strings.Join(sections, "\n")),
 		footer,
 	}
 	view := tea.NewView(lipgloss.NewStyle().MaxWidth(m.width).MaxHeight(m.height).Render(strings.Join(lines, "\n")))
@@ -45,15 +62,25 @@ func (m *dashboard) View() tea.View {
 }
 
 func (m *dashboard) footer() string {
-	help := "Tab/Shift+Tab Switch · ↑/↓ or j/k Select · PgUp/PgDn Scroll preview\n/ Filter · Esc Clear filter · r Refresh · ? Hide help · q Quit"
 	footer := "Tab Switch · ↑/↓ Select · PgUp/PgDn Preview · ? Help · q Quit"
 	if m.help {
-		footer = help
+		footer = "Tab/Shift+Tab Switch · ↑/↓ or j/k Select · PgUp/PgDn Scroll preview\n/ Filter · Esc Clear filter · r Refresh · ? Hide help · q Quit"
 	}
 	style := lipgloss.NewStyle().Width(m.width)
 	formatted := style.Render(footer)
+	// Reserve a row each for the tabs, list, and preview after the two header lines.
+	maxHeight := max(1, m.height-5)
+	if lipgloss.Height(formatted) > maxHeight {
+		compact := "Tab ↑/↓ PgUp/PgDn / r ? q"
+		formatted = style.MaxHeight(maxHeight).Render(compact)
+	}
 	if m.editing {
-		return style.Height(lipgloss.Height(formatted)).Render("Enter Apply · Esc Cancel · Ctrl+C Quit")
+		height := lipgloss.Height(formatted)
+		hints := "Enter Apply · Esc Cancel · Ctrl+C Quit"
+		if lipgloss.Height(style.Render(hints)) > height {
+			hints = "Enter Esc Ctrl+C"
+		}
+		return style.Height(height).MaxHeight(height).Render(hints)
 	}
 	return formatted
 }
@@ -90,24 +117,27 @@ func (m *dashboard) emptyList() string {
 	}
 }
 
-func (m *dashboard) bottomPreview(height int) (string, viewport.Model) {
-	const borderHeight = 2
+type resourceLayout struct {
+	tabs          string
+	listHeight    int
+	previewHeight int
+}
+
+func (m *dashboard) resourceLayout(height int) resourceLayout {
 	tabs := m.tabStrip()
-	// Wrapped tabs can fill a short terminal. Keep the active view and leave room for both panes.
-	if m.width < lipgloss.Width(tabs) || height-lipgloss.Height(tabs) < 4 {
+	if m.width < lipgloss.Width(tabs) || height-lipgloss.Height(tabs) < 2 {
 		tabs = ansi.Truncate(dashboardActive.Render(" "+dashboardTabs[m.current]+" "), m.width, "…")
 	}
 	remaining := max(0, height-lipgloss.Height(tabs))
-	// Reserve room for an empty-state message and keep the preview steady
-	// when switching views or filtering.
-	listDemand := 1
+	// Keep room for the filter prompt and a match or empty-state message.
+	listDemand := 2
 	for i, view := range m.snapshot.Views {
 		rowCount := len(view.Rows)
 		if i == int(service.PortsView) {
 			// Published bindings can add multiple rows per configured mapping.
 			rowCount = 0
 			for _, row := range view.Rows {
-				if row.Status == "configured" {
+				if !row.PublishedBinding {
 					rowCount++
 				}
 			}
@@ -115,14 +145,10 @@ func (m *dashboard) bottomPreview(height int) (string, viewport.Model) {
 		listDemand = max(listDemand, rowCount)
 	}
 	listHeight := min(listDemand, remaining/2)
-	detailsHeight := remaining - listHeight
-	sections := []string{tabs}
-	rowLimit := listHeight
-	if filter := m.filterLine(); filter != "" && rowLimit > 0 {
-		sections = append(sections, filter)
-		rowLimit--
-	}
+	return resourceLayout{tabs: tabs, listHeight: listHeight, previewHeight: remaining - listHeight}
+}
 
+func (m *dashboard) resourceColumns() func(service.DashboardRow, lipgloss.Style) string {
 	width := max(1, m.width-4)
 	nameWidth, statusWidth := 0, 0
 	for _, row := range m.snapshot.Views[m.current].Rows {
@@ -132,51 +158,54 @@ func (m *dashboard) bottomPreview(height int) (string, viewport.Model) {
 	columnGap := min(2, width-1)
 	nameWidth = min(nameWidth, max(1, width-columnGap-statusWidth))
 	statusWidth = max(0, width-nameWidth-columnGap)
-	columns := func(row service.DashboardRow, nameStyle lipgloss.Style) string {
+	return func(row service.DashboardRow, nameStyle lipgloss.Style) string {
 		name := ansi.Truncate(singleLine(row.Name), nameWidth, "…")
 		status := ansi.Truncate(singleLine(row.Status), statusWidth, "…")
 		return nameStyle.Render(name) + strings.Repeat(" ", nameWidth-lipgloss.Width(name)+columnGap) +
 			dashboardMuted.Render(status)
 	}
+}
 
-	rows, selected := m.visibleRows()
+func (m *dashboard) resourceList(height int, filter string, rows []service.DashboardRow, selected int, columns func(service.DashboardRow, lipgloss.Style) string) string {
+	rowLimit := height
 	var lines []string
-	if rowLimit > 0 {
-		if len(rows) == 0 {
-			lines = append(lines, ansi.Truncate(m.emptyList(), m.width, "…"))
-		}
-		start := max(0, selected-rowLimit+1)
-		selectedStyle := dashboardAccent.Bold(true)
-		for i := start; i < min(len(rows), start+rowLimit); i++ {
-			if i == selected {
-				lines = append(lines, selectedStyle.Render("› ")+columns(rows[i], selectedStyle))
-			} else {
-				lines = append(lines, "  "+columns(rows[i], lipgloss.NewStyle()))
-			}
-		}
-		sections = append(sections, lipgloss.NewStyle().Height(rowLimit).Render(strings.Join(lines, "\n")))
+	if filter != "" {
+		lines = append(lines, filter)
+		rowLimit--
 	}
+	if len(rows) == 0 {
+		lines = append(lines, ansi.Truncate(m.emptyList(), m.width, "…"))
+	}
+	start := max(0, selected-rowLimit+1)
+	selectedStyle := dashboardAccent.Bold(true)
+	for i := start; i < min(len(rows), start+rowLimit); i++ {
+		if i == selected {
+			lines = append(lines, selectedStyle.Render("› ")+columns(rows[i], selectedStyle))
+		} else {
+			lines = append(lines, "  "+columns(rows[i], lipgloss.NewStyle()))
+		}
+	}
+	return lipgloss.NewStyle().Height(height).Render(strings.Join(lines, "\n"))
+}
 
+func (m *dashboard) resourcePreview(height int, rows []service.DashboardRow, selected int, columns func(service.DashboardRow, lipgloss.Style) string) (viewport.Model, lipgloss.Style) {
 	body := "No resource selected"
 	if len(rows) > 0 {
 		row := rows[selected]
 		body = columns(row, dashboardLabel) + "\n\n" + dashboardFields(row.Details)
 	}
 	frame := lipgloss.NewStyle().Padding(0, 2)
-	previewHeight := detailsHeight
-	if detailsHeight > borderHeight {
+	const borderHeight = 2
+	if height > borderHeight {
 		frame = frame.Padding(0, 1).Border(lipgloss.RoundedBorder()).
 			BorderForeground(dashboardBorder)
-		previewHeight -= borderHeight
+		height -= borderHeight
 	}
-	preview := viewport.New(viewport.WithWidth(width), viewport.WithHeight(previewHeight))
+	preview := viewport.New(viewport.WithWidth(max(1, m.width-4)), viewport.WithHeight(height))
 	preview.SoftWrap = true
 	preview.SetContent(body)
 	preview.SetYOffset(m.previewOffset)
-	if detailsHeight > 0 {
-		sections = append(sections, frame.Render(preview.View()))
-	}
-	return strings.Join(sections, "\n"), preview
+	return preview, frame
 }
 
 func (m *dashboard) tabStrip() string {
@@ -211,33 +240,37 @@ func dashboardFields(fields map[string]any) string {
 	for _, key := range slices.Sorted(maps.Keys(fields)) {
 		label := "- " + dashboardLabel.Render(key) + ":"
 		switch value := fields[key].(type) {
-		case []string:
-			if key == "Configured mounts" {
-				lines = append(lines, label)
-				for _, mount := range value {
-					lines = append(lines, "  - "+dashboardValue(mount))
-				}
-				continue
+		case service.DashboardMounts:
+			lines = append(lines, label)
+			for _, mount := range value {
+				lines = append(lines, "  - "+dashboardValue(mount))
 			}
+		case service.DashboardCommandEntries:
 			entries := make([]string, len(value))
 			for i, entry := range value {
 				entries[i] = dashboardValue(entry)
-				if entries[i] == entry && (key == "Command entries" || key == "Configured command") &&
-					strings.ContainsFunc(entry, unicode.IsSpace) {
+				if entries[i] == entry && (strings.ContainsFunc(entry, unicode.IsSpace) || strings.ContainsAny(entry, "'\"\\")) {
 					entries[i] = strconv.Quote(entry)
 				}
 			}
-			separator := ", "
-			switch key {
-			case "Command entries", "Configured command", "Argument labels":
-				separator = " "
-			}
-			lines = append(lines, label+" "+strings.Join(entries, separator))
+			lines = append(lines, label+" "+strings.Join(entries, " "))
+		case service.DashboardArgumentLabels:
+			lines = append(lines, label+" "+strings.Join(dashboardValues(value), " "))
+		case []string:
+			lines = append(lines, label+" "+strings.Join(dashboardValues(value), ", "))
 		default:
 			lines = append(lines, label+" "+dashboardValue(fmt.Sprint(value)))
 		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+func dashboardValues(values []string) []string {
+	entries := make([]string, len(values))
+	for i, value := range values {
+		entries[i] = dashboardValue(value)
+	}
+	return entries
 }
 
 func dashboardValue(value string) string {
