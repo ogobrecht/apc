@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/ogobrecht/apc/internal/config"
@@ -49,8 +50,11 @@ func TestDashboardObservations(t *testing.T) {
 		Directory: dir,
 		Pod:       config.Pod{Name: backend.pod.Name},
 		Services: map[string]config.Container{
-			"base": {Ports: []string{"9000:80", "20000:80"}},
-			"db":   {},
+			"base": {
+				Image: "base:latest", Command: []string{"serve", "two words"},
+				Volumes: []string{"data:/data"}, Ports: []string{"9000:80", "20000:80"},
+			},
+			"db": {},
 		},
 		Clients: map[string]config.Container{
 			"probe": {Ports: []string{"19000:80"}},
@@ -63,6 +67,13 @@ func TestDashboardObservations(t *testing.T) {
 	backend.podErr = podman.ErrPodMissing
 	got := query.Refresh(t.Context())
 	assertDashboardRows(t, got, ServicesView, "base=missing", "db=missing")
+	details := got.Views[ServicesView].Rows[0].Details
+	if details["Configured image"] != "base:latest" ||
+		!slices.Equal(details["Configured command"].(DashboardCommandEntries), []string{"serve", "two words"}) ||
+		!slices.Equal(details["Configured mounts"].(DashboardMounts), []string{"data:/data"}) {
+		t.Fatalf("missing Service lost configured details: %v", details)
+	}
+
 	assertDashboardRows(t, got, PortsView, configuredPorts...)
 	if got.PodErr != nil || got.PodStatus != "missing" || backend.containerCalls != 0 {
 		t.Fatalf("absent pod = %+v; container lookups = %d", got, backend.containerCalls)
@@ -77,16 +88,19 @@ func TestDashboardObservations(t *testing.T) {
 	assertDashboardRows(t, got, ServicesView, "base=running", "db=missing")
 	assertDashboardRows(t, got, PortsView, append(configuredPorts,
 		"127.0.0.1:18081:8081/udp=published", "18080:8080/tcp=published")...)
+	if got.ConfiguredPortCount != len(configuredPorts) {
+		t.Errorf("configured port count = %d, want %d", got.ConfiguredPortCount, len(configuredPorts))
+	}
 	if got.PodErr != nil || got.PodStatus != "Running" || got.Views[ServicesView].Err != nil || got.Views[PortsView].Err != nil {
 		t.Fatalf("verified pod = %+v", got)
 	}
 
-	inspection, err := query.Inspect(t.Context(), "base")
-	if err != nil || string(inspection) != string(backend.container.JSON) {
+	inspection, _, err := InspectProjectServices(t.Context(), &backend, project, []string{"base"})
+	if err != nil || len(inspection) != 1 || string(inspection[0]) != string(backend.container.JSON) {
 		t.Fatalf("verified inspection differs from capture: %v", err)
 	}
 	backend.container.PodID = "another-pod"
-	inspection, err = query.Inspect(t.Context(), "base")
+	inspection, _, err = InspectProjectServices(t.Context(), &backend, project, []string{"base"})
 	if err == nil || len(inspection) != 0 {
 		t.Fatalf("unverified inspection returned data or no error: %v", err)
 	}

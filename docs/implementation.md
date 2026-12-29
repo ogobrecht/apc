@@ -231,25 +231,31 @@ The [Linux CLI integration check](experiments/test-client-command.sh) ran the AP
 
 ## TUI
 
-- The Service view shows the configured pod and all configured Services in name order. Confirmed absence appears as `missing`. The detail view shows the original verified container inspection as scrollable JSON.
+- The Service view shows the configured pod and all configured Services in name order. Confirmed absence appears as `missing`. The bottom preview shows the configured image, command, and volume mounts alongside the last observed runtime state. Configured values are available even when the Service is missing. Use `apc inspect` to see the full verified container inspection as JSON.
 - The shared service layer uses the same pod selection and Service membership checks as `apc inspect`. The Images view shows local availability for each unique Service or Client image. The Ports view shows each configured Service or Client mapping and the published bindings reported by the verified pod, including host ports assigned by Podman. Configured mappings appear first, followed by published bindings. Each group sorts lexicographically by the full displayed mapping. Published bindings belong to the shared pod network namespace and can remain visible when a Service is stopped.
 - Certificates shows the configured leaf paths, additional SANs, and configured key algorithm, including the `ecdsa` default. Downloads shows the configured destinations, fetch policy, and local source or HTTP(S) origin. Both views observe file or directory presence. `incomplete` means one of two configured outputs exists. These observations check entry types and presence only.
-- Commands shows each custom command's execution target and all expanded entries from its configured `command` array in order. Command details escape control characters in JSON. The view also shows any argument labels and any nonblank description, with leading and trailing line breaks trimmed.
-- Bubble Tea commands perform observations asynchronously. Views with runtime or filesystem observations show loading and errors and mark their last successful observation as stale during refresh or after failure. Successful observations in other views still update. Commands shows configuration loaded on entry. Pressing `r` during Service inspection also refreshes the selected inspection.
+- Commands shows each custom command's execution target and all expanded entries from its configured `command` array in order. The preview quotes empty entries and entries containing whitespace, quotes, backslashes, or control characters to make argument boundaries visible. The view also shows any argument labels and any nonblank description, with leading and trailing line breaks trimmed.
+- Bubble Tea commands perform observations asynchronously. Views with runtime or filesystem observations show loading and errors and mark their last successful observation as stale during refresh or after failure. Successful observations in other views still update. Commands shows configuration loaded on entry.
 - The project is loaded on entry, including the usual `.apc/config.json` export. Refresh rechecks Podman and local output entries. Reopen the dashboard to load TOML changes.
 - When configuration fields or CLI behavior change, review the affected views, including details and runtime observations. Update their implementation, documented behavior, and regression coverage in the same change when needed.
+
+The dashboard uses boxed tabs above the resource list and a persistent bottom preview. Column widths come from the active view’s unfiltered rows, and long names truncate to leave room for the status or target. The list scrolls as the selection moves. Its height comes from the largest unfiltered row count, with a minimum of two rows when space permits and a cap of half the rows available below the tabs, rounded down. The Ports view contributes only its configured mappings to that count. Published bindings remain accessible by scrolling. The preview uses the remaining rows, including its border when there is room for one. Its scroll position follows the selected resource and clamps to the available content after a refresh. Changing the selection or view returns the preview to the top. The list height stays stable when switching views or filtering. A visible filter prompt uses a list row when the list can also show a match or empty-state message. In a shorter terminal, the prompt shares the status line. Loading, error, and stale-data notices take priority, and the dashboard shortens the displayed filter without changing its value. The footer switches to compact key hints to keep the boxed tabs and both panes visible when space permits. Tabs collapse to the active tab if they still cannot fit.
+
+Tab borders share one color. The active tab label and selected resource name share the same foreground and background colors.
+
+When a backend error shares a line with the filter, the dashboard keeps the error notice and the start of the diagnostic visible where space permits. Compact help shows additional shortcuts for clearing the filter and moving the selection.
 
 While editing a filter, printable keys such as `r`, `?`, and `q` enter text. Apply or cancel the filter to resume navigation and shortcuts. `Ctrl+C` quits in any mode.
 
 | Key | Action |
 | --- | --- |
 | `Tab` / `Shift+Tab` | Switch to the next or previous view from the list. |
-| `↑` / `↓` or `k` / `j` | Select a row or scroll its details. |
-| `PgUp` / `PgDn` | Scroll details a page at a time. |
+| `↑` / `↓` or `k` / `j` | Select a row and update the preview. |
+| `PgUp` / `PgDn` | Scroll the bottom preview a page at a time. |
 | `/` | Edit the case-insensitive name and status filter from the list. The list previews matches as you type. |
 | `Backspace` / `Ctrl+U` | Delete the last character or erase the filter text during editing. |
-| `Enter` | Apply an edited filter or inspect the selected row. |
-| `Esc` | Cancel editing, return from details, or clear the current filter. |
+| `Enter` | Apply an edited filter. |
+| `Esc` | Cancel editing or clear the current filter. |
 | `r` | Refresh observations. |
 | `?` | Toggle help. |
 | `q` / `Ctrl+C` | Quit. Use `Ctrl+C` while editing a filter. |
@@ -260,8 +266,8 @@ Copy the example project to a fresh directory and open two terminals there. The 
 
 1. Run `apc dashboard` in the first terminal. The `web` Service, leaf certificate, and Download show as missing on a fresh project. The Ports view already shows the configured loopback mapping.
 2. Run `apc certificates` and then `apc start web` in the second terminal. Check the HTTPS response with `curl --cacert certificates/root-ca.crt https://localhost:18443/`.
-3. Press `r` in the dashboard. Inspect `web` for its container JSON. Press `Esc` to return to the list, then use `Tab` to see the local Nginx image, the published port, and the certificate and Download outputs. In Images, type `/nginx` and press `Enter` to show only the Nginx reference. Press `Esc` to clear the filter.
-4. Open Commands and inspect `check` to see its Client target, description, and optional argument label. Run `apc check` in the second terminal to make the HTTPS request from inside the pod. Refresh the dashboard to see the Client image's local availability.
+3. Press `r` in the dashboard. Select `web` to see its configured settings and observed state. For the full container JSON, run `apc inspect web` in the second terminal. Use `Tab` to see the local Nginx image, the published port, and the certificate and Download outputs. In Images, type `/nginx` and press `Enter` to show only the Nginx reference. Press `Esc` to clear the filter.
+4. Open Commands and select `check` to see its Client target, description, and optional argument label. Run `apc check` in the second terminal to make the HTTPS request from inside the pod. Refresh the dashboard to see the Client image's local availability.
 
 Linux arm64 terminal checks used live Podman 4.3.1 for the missing pod and local image queries. The checks exercised view switching, filters, inspection, refresh after certificate generation and Download target creation, and terminal restoration. Runtime fixtures cover verified Service states and published ports. The [maintainer-approved stack](https://github.com/ogobrecht/apc/issues/37) uses Bubble Tea v2, the Bubbles viewport, and Lip Gloss v2. See the upstream [Bubble Tea release notes](https://github.com/charmbracelet/bubbletea/releases), [Bubbles compatibility guide](https://github.com/charmbracelet/bubbles/blob/main/UPGRADE_GUIDE_V2.md), and [Lip Gloss release notes](https://github.com/charmbracelet/lipgloss/releases).
 

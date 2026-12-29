@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -38,10 +37,11 @@ const (
 
 // DashboardSnapshot describes the configured project and its observed state.
 type DashboardSnapshot struct {
-	PodName   string
-	PodStatus string
-	PodErr    error
-	Views     [DashboardViewCount]DashboardObservation
+	PodName             string
+	PodStatus           string
+	PodErr              error
+	ConfiguredPortCount int
+	Views               [DashboardViewCount]DashboardObservation
 }
 
 // DashboardObservation holds the rows and any observation error for a view.
@@ -58,6 +58,15 @@ type DashboardRow struct {
 	Details map[string]any
 }
 
+// DashboardCommandEntries holds the ordered arguments of a configured command.
+type DashboardCommandEntries []string
+
+// DashboardMounts holds configured volume mounts.
+type DashboardMounts []string
+
+// DashboardArgumentLabels holds display labels for custom command arguments.
+type DashboardArgumentLabels []string
+
 func dashboardRow(name, status string, details map[string]any) DashboardRow {
 	return DashboardRow{ID: name, Name: name, Status: status, Details: details}
 }
@@ -71,7 +80,15 @@ func NewDashboard(adapter DashboardInspector, project *config.Project) Dashboard
 func (d Dashboard) Configured() DashboardSnapshot {
 	snapshot := DashboardSnapshot{PodName: d.project.Pod.Name, PodStatus: "unknown"}
 	for _, name := range sortedServiceNames(d.project) {
-		snapshot.Views[ServicesView].Rows = append(snapshot.Views[ServicesView].Rows, dashboardRow(name, "unknown", nil))
+		service := d.project.Services[name]
+		details := map[string]any{"Configured image": service.Image}
+		if len(service.Command) > 0 {
+			details["Configured command"] = DashboardCommandEntries(service.Command)
+		}
+		if len(service.Volumes) > 0 {
+			details["Configured mounts"] = DashboardMounts(service.Volumes)
+		}
+		snapshot.Views[ServicesView].Rows = append(snapshot.Views[ServicesView].Rows, dashboardRow(name, "unknown", details))
 	}
 	d.configureResources(&snapshot)
 	return snapshot
@@ -138,14 +155,4 @@ func (d Dashboard) observeServices(ctx context.Context, pod verifiedPod, service
 		row.Status = status
 	}
 	services.Err = errors.Join(failures...)
-}
-
-// Inspect returns one Service's original JSON after fresh pod selection and membership checks.
-func (d Dashboard) Inspect(ctx context.Context, name string) (json.RawMessage, error) {
-	objects, _, err := InspectProjectServices(ctx, d.adapter, d.project, []string{name})
-	if err != nil {
-		return nil, err
-	}
-	// A successful explicit selection returns one object per requested Service.
-	return objects[0], nil
 }

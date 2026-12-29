@@ -10,7 +10,7 @@ import (
 	"github.com/ogobrecht/apc/internal/service"
 )
 
-func TestDashboardFilterNavigationAndInspection(t *testing.T) {
+func TestDashboardFilterNavigationAndPreview(t *testing.T) {
 	fixture := &dashboardFixture{snapshot: service.DashboardSnapshot{PodName: "demo", PodStatus: "Running"}}
 	fixture.snapshot.Views[service.ImagesView].Rows = []service.DashboardRow{
 		{ID: "db", Name: "db", Status: "present"},
@@ -28,44 +28,49 @@ func TestDashboardFilterNavigationAndInspection(t *testing.T) {
 		return cmd
 	}
 	key(tea.KeyTab)
-	expectView(t, model, "Images", "> db")
+	expectView(t, model, "Images")
+	expectSelectedResource(t, model, "db")
 	key(tea.KeyDown)
 	key('/')
 	for _, letter := range "WEB" {
 		key(letter)
 	}
 	key(tea.KeyEnter)
-	expectView(t, model, "WEB", "> web")
+	expectView(t, model, "WEB")
+	expectSelectedResource(t, model, "web")
 	if strings.Contains(model.View().Content, "db") {
 		t.Fatal("filter kept nonmatching image")
 	}
-	key(tea.KeyEnter)
-	expectView(t, model, "Inspect web", "frontend", "missing")
-	key(tea.KeyEscape)
+	expectView(t, model, "Services: frontend", "missing")
 
 	fixture.snapshot.Views[service.ImagesView].Err = errors.New("image backend failed")
 	fixture.snapshot.Views[service.ImagesView].Rows[1].Status = "unknown"
 	fixture.snapshot.Views[service.DownloadsView].Rows[0].Status = "present"
 	model.Update(key('r')())
-	expectView(t, model, "stale", "image backend failed", "> web  missing")
+	expectView(t, model, "stale", "image backend failed", "  web  missing")
+	expectSelectedResource(t, model, "web")
 	for range 3 {
 		key(tea.KeyTab)
 	}
-	expectView(t, model, "Downloads", "> archive  present")
+	expectView(t, model, "Downloads", "  archive  present")
+	expectSelectedResource(t, model, "archive")
 	if strings.Contains(model.View().Content, "stale") {
 		t.Fatal("unrelated image error marked downloads stale")
 	}
 	for range 3 {
 		model.Update(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
 	}
-	expectView(t, model, "WEB", "> web")
+	expectView(t, model, "WEB")
+	expectSelectedResource(t, model, "web")
 	key('/')
 	key('x')
 	expectView(t, model, "No matching")
 	key(tea.KeyEscape)
-	expectView(t, model, "WEB", "> web")
+	expectView(t, model, "WEB")
+	expectSelectedResource(t, model, "web")
 	key(tea.KeyEscape)
-	expectView(t, model, "db", "> web")
+	expectView(t, model, "db")
+	expectSelectedResource(t, model, "web")
 }
 
 func TestDashboardRendersCommandDetails(t *testing.T) {
@@ -78,16 +83,23 @@ func TestDashboardRendersCommandDetails(t *testing.T) {
 			name: "description and argument labels are readable",
 			details: map[string]any{
 				"Description":     "Check the endpoint.",
-				"Argument labels": []string{"<request path>", "[extra options]"},
+				"Argument labels": service.DashboardArgumentLabels{"<request path>", "[extra options]"},
 			},
 			want: []string{"Check the endpoint.", "<request path>", "[extra options]"},
 		},
 		{
 			name: "control characters are escaped",
 			details: map[string]any{
-				"Command entries": []string{"printf", "A\u0085B\u007fC\nD"},
+				"Command entries": service.DashboardCommandEntries{"printf", "two words", "A\u0085B\u007fC\nD"},
 			},
-			want: []string{`"A\u0085B\u007fC\nD"`},
+			want: []string{`"two words"`, `"A\u0085B\x7fC\nD"`},
+		},
+		{
+			name: "literal quote, backslash, and empty arguments retain their boundaries",
+			details: map[string]any{
+				"Command entries": service.DashboardCommandEntries{"echo", "\"two", "words\"", `a\b`, ""},
+			},
+			want: []string{`Command entries: echo "\"two" "words\"" "a\\b" ""`},
 		},
 	}
 	for _, tt := range tests {
@@ -99,8 +111,7 @@ func TestDashboardRendersCommandDetails(t *testing.T) {
 			model := newDashboard(t.Context(), fixture)
 			model.Update(model.Init()())
 			model.Update(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
-			model.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-			expectView(t, model, "Inspect check")
+			expectSelectedResource(t, model, "check")
 			expectView(t, model, tt.want...)
 		})
 	}

@@ -42,6 +42,7 @@ func (d Dashboard) configureResources(snapshot *DashboardSnapshot) {
 	ports := &snapshot.Views[PortsView]
 	addConfiguredPorts(ports, "Service", d.project.Services)
 	addConfiguredPorts(ports, "Client", d.project.Clients)
+	snapshot.ConfiguredPortCount = len(ports.Rows)
 	slices.SortStableFunc(ports.Rows, func(a, b DashboardRow) int { return strings.Compare(a.Name, b.Name) })
 
 	for _, name := range slices.Sorted(maps.Keys(d.project.Certificates)) {
@@ -80,13 +81,13 @@ func (d Dashboard) configureResources(snapshot *DashboardSnapshot) {
 		}
 		details := map[string]any{
 			"Target":          target,
-			"Command entries": command.Command,
+			"Command entries": DashboardCommandEntries(command.Command),
 		}
 		if description := strings.Trim(command.DisplayDescription(), "\r\n\v\f\u0085\u2028\u2029"); description != "" {
 			details["Description"] = description
 		}
 		if len(command.Arguments) > 0 {
-			details["Argument labels"] = command.Arguments
+			details["Argument labels"] = DashboardArgumentLabels(command.Arguments)
 		}
 		snapshot.Views[CommandsView].Rows = append(snapshot.Views[CommandsView].Rows, dashboardRow(command.Name, target, details))
 	}
