@@ -158,13 +158,14 @@ func TestDashboardSharesListHeightAcrossViews(t *testing.T) {
 					service.DashboardRow{ID: name, Name: name})
 			}
 			ports := &fixture.snapshot.Views[service.PortsView]
+			fixture.snapshot.ConfiguredPortCount = tt.configuredPorts
 			for i := range tt.configuredPorts {
 				name := fmt.Sprintf("configured-port-%d", i)
 				ports.Rows = append(ports.Rows, service.DashboardRow{ID: name, Name: name, Status: "configured"})
 			}
 			for i := range tt.publishedPorts {
 				name := fmt.Sprintf("published-port-%d", i)
-				ports.Rows = append(ports.Rows, service.DashboardRow{ID: name, Name: name, Status: "published", PublishedBinding: true})
+				ports.Rows = append(ports.Rows, service.DashboardRow{ID: name, Name: name, Status: "published"})
 			}
 			model := newDashboard(t.Context(), fixture)
 			model.Update(model.Init()())
@@ -257,20 +258,22 @@ func TestDashboardCompactsFooterBeforeCollapsingTabs(t *testing.T) {
 	model := newDashboard(t.Context(), fixture)
 	model.Update(model.Init()())
 	model.Update(tea.WindowSizeMsg{Width: 40, Height: 14})
-	for _, help := range []bool{false, true} {
-		t.Run(fmt.Sprint(help), func(t *testing.T) {
-			model.help = help
-			expectView(t, model, "Certificates", "Downloads", "Commands", "Tab ↑/↓", "db")
-			expectSelectedResource(t, model, "db")
-			if layout := model.resourceLayout(); layout.listHeight != 1 || layout.previewHeight != 1 {
-				t.Fatalf("want one row for each pane, got list %d and preview %d", layout.listHeight, layout.previewHeight)
-			}
-		})
+	expectView(t, model, "Certificates", "Downloads", "Commands", "Tab ↑/↓", "db")
+	before := model.View().Content
+	model.Update(tea.KeyPressMsg{Code: '?'})
+	expectView(t, model, "Certificates", "Downloads", "Commands", "j/k", "Esc", "db")
+	expectSelectedResource(t, model, "db")
+	if layout := model.resourceLayout(); layout.listHeight != 1 || layout.previewHeight != 1 {
+		t.Fatalf("want one row for each pane, got list %d and preview %d", layout.listHeight, layout.previewHeight)
+	}
+	model.Update(tea.KeyPressMsg{Code: '?'})
+	if model.View().Content != before {
+		t.Fatal("closing help did not restore the normal view")
 	}
 }
 
 func TestDashboardFilterKeepsRefreshStatusVisible(t *testing.T) {
-	for _, size := range []tea.WindowSizeMsg{{Width: 100, Height: 9}, {Width: 32, Height: 6}, {Width: 25, Height: 6}} {
+	for _, size := range []tea.WindowSizeMsg{{Width: 100, Height: 9}, {Width: 32, Height: 6}, {Width: 25, Height: 6}, {Width: 22, Height: 6}} {
 		t.Run(fmt.Sprintf("%dx%d", size.Width, size.Height), func(t *testing.T) {
 			fixture := &dashboardFixture{snapshot: serviceFixture("Running", "running", "missing")}
 			model := newDashboard(t.Context(), fixture)
@@ -281,18 +284,66 @@ func TestDashboardFilterKeepsRefreshStatusVisible(t *testing.T) {
 			filter := strings.Repeat("x", 120) + "tail"
 			model.Update(tea.PasteMsg{Content: filter})
 			label := "Filter:"
-			if size.Width == 25 {
+			if size.Width <= 25 {
 				label = "/"
 			}
-			expectView(t, model, "Refreshing", "stale", label, "l_")
+			statusLine := func() string {
+				lines := strings.SplitN(ansi.Strip(model.View().Content), "\n", 3)
+				return lines[1]
+			}
+			if status := statusLine(); !strings.Contains(status, "Refreshing") || !strings.Contains(status, "stale") ||
+				!strings.Contains(status, label) || !strings.Contains(status, "l_") {
+				t.Errorf("status line lost the refresh notice or filter prompt: %q", status)
+			}
 			model.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 			fixture.err = fmt.Errorf("backend unavailable with a long diagnostic that competes for space")
 			model.Update(refresh())
-			expectView(t, model, "Error", "stale", "Filter:")
+			diagnostic := "backend"
+			if size.Width <= 25 {
+				diagnostic = "bac"
+			}
+			if size.Width <= 32 {
+				label = "/"
+			}
+			if status := statusLine(); !strings.Contains(status, "Error") || !strings.Contains(status, "stale") ||
+				!strings.Contains(status, diagnostic) || !strings.Contains(status, label) {
+				t.Errorf("status line lost the diagnostic or filter: %q", status)
+			}
 			if got := model.views[service.ServicesView].filter; got != filter {
 				t.Fatalf("filter changed to %q", got)
 			}
 		})
+	}
+}
+
+func TestDashboardPagesThroughWideCommandArgument(t *testing.T) {
+	var argument strings.Builder
+	for i := range 160 {
+		argument.WriteRune('一' + rune(i))
+	}
+	fixture := &dashboardFixture{}
+	fixture.snapshot.Views[service.CommandsView].Rows = []service.DashboardRow{
+		{ID: "wide", Name: "wide", Status: "Host", Details: map[string]any{
+			"Command entries": service.DashboardCommandEntries{"echo", argument.String()},
+		}},
+	}
+	model := newDashboard(t.Context(), fixture)
+	model.Update(model.Init()())
+	model.Update(tea.WindowSizeMsg{Width: 41, Height: 12})
+	model.Update(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
+	var rendered strings.Builder
+	for {
+		rendered.WriteString(ansi.Strip(model.View().Content))
+		offset := model.previewOffset
+		model.Update(tea.KeyPressMsg{Code: tea.KeyPgDown})
+		if model.previewOffset == offset {
+			break
+		}
+	}
+	for _, char := range argument.String() {
+		if !strings.ContainsRune(rendered.String(), char) {
+			t.Errorf("paging skipped %q", char)
+		}
 	}
 }
 

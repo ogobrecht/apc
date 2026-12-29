@@ -37,10 +37,11 @@ const (
 
 // DashboardSnapshot describes the configured project and its observed state.
 type DashboardSnapshot struct {
-	PodName   string
-	PodStatus string
-	PodErr    error
-	Views     [DashboardViewCount]DashboardObservation
+	PodName             string
+	PodStatus           string
+	PodErr              error
+	ConfiguredPortCount int
+	Views               [DashboardViewCount]DashboardObservation
 }
 
 // DashboardObservation holds the rows and any observation error for a view.
@@ -50,13 +51,11 @@ type DashboardObservation struct {
 }
 
 // DashboardRow describes a resource. ID is stable across refreshes in its view.
-// PublishedBinding identifies a port reported by Podman.
 type DashboardRow struct {
-	ID               string
-	Name             string
-	Status           string
-	Details          map[string]any
-	PublishedBinding bool
+	ID      string
+	Name    string
+	Status  string
+	Details map[string]any
 }
 
 // DashboardCommandEntries holds the ordered arguments of a configured command.

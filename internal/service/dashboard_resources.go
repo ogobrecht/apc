@@ -42,6 +42,7 @@ func (d Dashboard) configureResources(snapshot *DashboardSnapshot) {
 	ports := &snapshot.Views[PortsView]
 	addConfiguredPorts(ports, "Service", d.project.Services)
 	addConfiguredPorts(ports, "Client", d.project.Clients)
+	snapshot.ConfiguredPortCount = len(ports.Rows)
 	slices.SortStableFunc(ports.Rows, func(a, b DashboardRow) int { return strings.Compare(a.Name, b.Name) })
 
 	for _, name := range slices.Sorted(maps.Keys(d.project.Certificates)) {
@@ -167,7 +168,6 @@ func dashboardPublishedPorts(pod podman.PodInspection) ([]DashboardRow, error) {
 				"Host IP":        *address.HostIP,
 				"Host port":      port.HostFirst,
 			})
-			row.PublishedBinding = true
 			rows = append(rows, row)
 		}
 	}

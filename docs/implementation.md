@@ -243,6 +243,8 @@ The dashboard uses boxed tabs above the resource list and a persistent bottom pr
 
 Tab borders share one color. The active tab label and selected resource name share the same foreground and background colors.
 
+When a backend error shares a line with the filter, the dashboard keeps the error notice and the start of the diagnostic visible where space permits. Compact help shows additional shortcuts for clearing the filter and moving the selection.
+
 While editing a filter, printable keys such as `r`, `?`, and `q` enter text. Apply or cancel the filter to resume navigation and shortcuts. `Ctrl+C` quits in any mode.
 
 | Key | Action |

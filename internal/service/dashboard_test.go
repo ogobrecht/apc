@@ -88,10 +88,8 @@ func TestDashboardObservations(t *testing.T) {
 	assertDashboardRows(t, got, ServicesView, "base=running", "db=missing")
 	assertDashboardRows(t, got, PortsView, append(configuredPorts,
 		"127.0.0.1:18081:8081/udp=published", "18080:8080/tcp=published")...)
-	for i, row := range got.Views[PortsView].Rows {
-		if row.PublishedBinding != (i >= len(configuredPorts)) {
-			t.Errorf("port %q has incorrect published binding flag", row.Name)
-		}
+	if got.ConfiguredPortCount != len(configuredPorts) {
+		t.Errorf("configured port count = %d, want %d", got.ConfiguredPortCount, len(configuredPorts))
 	}
 	if got.PodErr != nil || got.PodStatus != "Running" || got.Views[ServicesView].Err != nil || got.Views[PortsView].Err != nil {
 		t.Fatalf("verified pod = %+v", got)

@@ -271,30 +271,26 @@ func (m *dashboard) moveSelection(offset int) {
 	}
 }
 
-func (m *dashboard) viewStatus(compact bool) string {
+func (m *dashboard) viewStatus(compact bool) (notice, diagnostic string) {
 	if m.current == service.CommandsView {
-		return ""
+		return "", ""
 	}
 	loading, previous, err := m.refreshing, m.views[m.current].loaded, m.snapshot.Views[m.current].Err
 	switch {
 	case loading && previous && compact:
-		return "Refreshing (stale)"
+		return "Refreshing (stale)", ""
 	case loading && previous:
-		return "Refreshing… showing stale data"
+		return "Refreshing… showing stale data", ""
 	case loading:
-		return "Loading…"
+		return "Loading…", ""
 	case err != nil && previous && compact:
-		return "Error (stale)"
-	case err != nil && compact:
-		return "Error"
+		return "Error (stale)", singleLine(err.Error())
+	case err != nil && previous:
+		return "Showing stale data. Error", singleLine(err.Error())
 	case err != nil:
-		message := "Error: " + singleLine(err.Error())
-		if previous {
-			message = "Showing stale data. " + message
-		}
-		return message
+		return "Error", singleLine(err.Error())
 	default:
-		return ""
+		return "", ""
 	}
 }
 

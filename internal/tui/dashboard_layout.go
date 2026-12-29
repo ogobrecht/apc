@@ -29,32 +29,20 @@ func (m *dashboard) View() tea.View {
 	if m.podLoaded && (m.refreshing || m.snapshot.PodErr != nil) {
 		pod += " (stale)"
 	}
-	status := m.viewStatus(false)
 	layout := m.resourceLayout()
 	filter := m.filterLine(m.width)
-	if filter != "" && layout.listHeight < 2 {
-		if status != "" {
-			const separator = " · "
-			const minFilterWidth = len(filterLabel) + 1
-			if lipgloss.Width(status+separator)+minFilterWidth > m.width {
-				status = m.viewStatus(true)
-			}
-			if width := m.width - lipgloss.Width(status+separator); width >= 2 {
-				status += separator + m.filterLine(width)
-			}
-		} else {
-			status = filter
-		}
+	shareStatus := filter != "" && layout.listHeight < 2
+	status := m.statusLine(shareStatus)
+	if shareStatus {
 		filter = ""
 	}
-	rows, selected := m.visibleRows()
-	columns := m.resourceColumns()
+	resources := m.resourceSelection()
 	sections := []string{layout.tabs}
 	if layout.listHeight > 0 {
-		sections = append(sections, m.resourceList(layout.listHeight, filter, rows, selected, columns))
+		sections = append(sections, m.resourceList(layout.listHeight, filter, resources))
 	}
 	if layout.previewHeight > 0 {
-		preview, frame := m.resourcePreview(layout.previewHeight, rows, selected, columns)
+		preview, frame := m.resourcePreview(layout.previewHeight, resources)
 		sections = append(sections, frame.Render(preview.View()))
 	}
 	lines := []string{
@@ -68,22 +56,60 @@ func (m *dashboard) View() tea.View {
 	return view
 }
 
+func (m *dashboard) statusLine(shareFilter bool) string {
+	notice, diagnostic := m.viewStatus(false)
+	status := notice
+	if diagnostic != "" {
+		status += ": " + diagnostic
+	}
+	if !shareFilter && lipgloss.Width(status) <= m.width {
+		return status
+	}
+	if status == "" {
+		return m.filterLine(m.width)
+	}
+	const separator = " · "
+	if space := m.width - lipgloss.Width(status+separator); shareFilter && space > len(filterLabel) {
+		return status + separator + m.filterLine(space)
+	}
+
+	notice, diagnostic = m.viewStatus(true)
+	status = notice
+	minStatusWidth := lipgloss.Width(notice)
+	if diagnostic != "" {
+		status += ": " + diagnostic
+		// Keep room for the start of the reason after the notice.
+		minStatusWidth += len(": ") + 2
+	}
+	const compactSeparator = " "
+	const minFilterWidth = 2 // The slash and a character or editing cursor.
+	budget := m.width - len(compactSeparator) - minFilterWidth
+	if !shareFilter || budget < minStatusWidth {
+		return status
+	}
+	status = ansi.Truncate(status, budget, "…")
+	space := m.width - lipgloss.Width(status+compactSeparator)
+	return status + compactSeparator + m.filterLine(space)
+}
+
 func (m *dashboard) footer(tabHeight int) string {
 	footer := "Tab Switch · ↑/↓ Select · PgUp/PgDn Preview · ? Help · q Quit"
+	hints := "Tab ↑/↓ PgUp/PgDn / r ? q"
 	if m.help {
 		footer = "Tab/Shift+Tab Switch · ↑/↓ or j/k Select · PgUp/PgDn Scroll preview\n/ Filter · Esc Clear filter · r Refresh · ? Hide help · q Quit"
+		hints = "Help · Tab ↑/↓ j/k PgUp/PgDn / Esc r ? q"
 	}
 	style := lipgloss.NewStyle().Width(m.width)
 	formatted := style.Render(footer)
 	// Try compact hints before collapsing the tabs. Reserve two header rows and both panes.
 	maxHeight := max(1, m.height-5)
 	fullTabBudget := m.height - 4 - tabHeight
-	compact := style.Render("Tab ↑/↓ PgUp/PgDn / r ? q")
+	compact := style.Render(ansi.Truncate(hints, m.width, "…"))
 	if lipgloss.Height(formatted) > fullTabBudget && lipgloss.Height(compact) <= fullTabBudget {
 		formatted = compact
 	}
 	if lipgloss.Height(formatted) > maxHeight {
-		formatted = style.MaxHeight(maxHeight).Render(compact)
+		formatted = compact
 	}
 	if m.editing {
 		height := lipgloss.Height(formatted)
@@ -148,13 +174,7 @@ func (m *dashboard) resourceLayout() resourceLayout {
 	for i, view := range m.snapshot.Views {
 		rowCount := len(view.Rows)
 		if i == int(service.PortsView) {
-			// Published bindings can add multiple rows per configured mapping.
-			rowCount = 0
-			for _, row := range view.Rows {
-				if !row.PublishedBinding {
-					rowCount++
-				}
-			}
+			rowCount = m.snapshot.ConfiguredPortCount
 		}
 		listDemand = max(listDemand, rowCount)
 	}
@@ -179,38 +199,48 @@ func (m *dashboard) resourceColumns() func(service.DashboardRow, lipgloss.Style)
 	}
 }
 
-func (m *dashboard) resourceList(height int, filter string, rows []service.DashboardRow, selected int, columns func(service.DashboardRow, lipgloss.Style) string) string {
+type resourceSelection struct {
+	rows     []service.DashboardRow
+	selected int
+	columns  func(service.DashboardRow, lipgloss.Style) string
+}
+
+func (m *dashboard) resourceSelection() resourceSelection {
+	rows, selected := m.visibleRows()
+	return resourceSelection{rows: rows, selected: selected, columns: m.resourceColumns()}
+}
+
+func (m *dashboard) resourceList(height int, filter string, resources resourceSelection) string {
 	rowLimit := height
 	var lines []string
 	if filter != "" {
 		lines = append(lines, filter)
 		rowLimit--
 	}
-	if len(rows) == 0 {
+	if len(resources.rows) == 0 {
 		lines = append(lines, ansi.Truncate(m.emptyList(), m.width, "…"))
 	}
-	start := max(0, selected-rowLimit+1)
-	for i := start; i < min(len(rows), start+rowLimit); i++ {
+	start := max(0, resources.selected-rowLimit+1)
+	for i := start; i < min(len(resources.rows), start+rowLimit); i++ {
 		nameStyle := lipgloss.NewStyle()
-		if i == selected {
+		if i == resources.selected {
 			nameStyle = dashboardActive
 		}
-		lines = append(lines, "  "+columns(rows[i], nameStyle))
+		lines = append(lines, "  "+resources.columns(resources.rows[i], nameStyle))
 	}
 	return lipgloss.NewStyle().Height(height).Render(strings.Join(lines, "\n"))
 }
 
 func (m *dashboard) previewViewport(layout resourceLayout) viewport.Model {
-	rows, selected := m.visibleRows()
-	preview, _ := m.resourcePreview(layout.previewHeight, rows, selected, m.resourceColumns())
+	preview, _ := m.resourcePreview(layout.previewHeight, m.resourceSelection())
 	return preview
 }
 
-func (m *dashboard) resourcePreview(height int, rows []service.DashboardRow, selected int, columns func(service.DashboardRow, lipgloss.Style) string) (viewport.Model, lipgloss.Style) {
+func (m *dashboard) resourcePreview(height int, resources resourceSelection) (viewport.Model, lipgloss.Style) {
 	body := "No resource selected"
-	if len(rows) > 0 {
-		row := rows[selected]
-		body = columns(row, dashboardLabel) + "\n\n" + dashboardFields(row.Details)
+	if len(resources.rows) > 0 {
+		row := resources.rows[resources.selected]
+		body = resources.columns(row, dashboardLabel) + "\n\n" + dashboardFields(row.Details)
 	}
 	frame := lipgloss.NewStyle().Padding(0, 2)
 	const borderHeight = 2
@@ -219,9 +249,10 @@ func (m *dashboard) resourcePreview(height int, rows []service.DashboardRow, sel
 			BorderForeground(dashboardBorder)
 		height -= borderHeight
 	}
-	preview := viewport.New(viewport.WithWidth(max(1, m.width-4)), viewport.WithHeight(height))
-	preview.SoftWrap = true
-	preview.SetContent(body)
+	width := max(1, m.width-4)
+	preview := viewport.New(viewport.WithWidth(width), viewport.WithHeight(height))
+	// Page through the same physical lines that the terminal displays.
+	preview.SetContent(ansi.Hardwrap(body, width, true))
 	preview.SetYOffset(m.previewOffset)
 	return preview, frame
 }
